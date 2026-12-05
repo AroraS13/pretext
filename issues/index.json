@@ -1,0 +1,100 @@
+[
+  {
+    "id": "A1",
+    "lane": "generation",
+    "role": "owner",
+    "title": "[A1] Constrained mystery generator with structured output",
+    "body_file": "issues/A1.md"
+  },
+  {
+    "id": "A2",
+    "lane": "generation",
+    "role": "owner",
+    "title": "[A2] Independent detective critic and bounded revision loop",
+    "body_file": "issues/A2.md"
+  },
+  {
+    "id": "A3",
+    "lane": "generation",
+    "role": "owner",
+    "title": "[A3] Gold generation evaluations and usage metrics",
+    "body_file": "issues/A3.md"
+  },
+  {
+    "id": "B1",
+    "lane": "suspects",
+    "role": "teammate",
+    "title": "[B1] Stateful suspect agent and private context",
+    "body_file": "issues/B1.md"
+  },
+  {
+    "id": "B2",
+    "lane": "suspects",
+    "role": "teammate",
+    "title": "[B2] SDK guardrail and state-change protection",
+    "body_file": "issues/B2.md"
+  },
+  {
+    "id": "B3",
+    "lane": "suspects",
+    "role": "teammate",
+    "title": "[B3] Gold suspect evaluations and bounded live runner",
+    "body_file": "issues/B3.md"
+  },
+  {
+    "id": "C1",
+    "lane": "exploration-ui",
+    "role": "owner",
+    "title": "[C1] Polished point-and-click manor and evidence board",
+    "body_file": "issues/C1.md"
+  },
+  {
+    "id": "C2",
+    "lane": "exploration-ui",
+    "role": "owner",
+    "title": "[C2] Safe puzzle, accusation and redacted trace view",
+    "body_file": "issues/C2.md"
+  },
+  {
+    "id": "D1",
+    "lane": "interrogation-ui",
+    "role": "teammate",
+    "title": "[D1] Suspect interrogation interface",
+    "body_file": "issues/D1.md"
+  },
+  {
+    "id": "D2",
+    "lane": "interrogation-ui",
+    "role": "teammate",
+    "title": "[D2] Evidence confrontation and responsive interaction",
+    "body_file": "issues/D2.md"
+  },
+  {
+    "id": "E1",
+    "lane": "integration",
+    "role": "owner",
+    "title": "[E1] Integrate four PRs and run end-to-end tests",
+    "body_file": "issues/E1.md"
+  },
+  {
+    "id": "E2",
+    "lane": "integration",
+    "role": "owner",
+    "title": "[E2] Cloud Run continuous deployment and access verification",
+    "body_file": "issues/E2.md"
+  },
+  {
+    "id": "E3",
+    "lane": "integration",
+    "role": "teammate",
+    "title": "[E3] Final evaluation, README and grader tasks",
+    "body_file": "issues/E3.md"
+  },
+  {
+    "id": "E4",
+    "lane": "integration",
+    "role": "owner",
+    "title": "[E4] Human documentation and submission/presentation gate",
+    "body_file": "issues/E4.md"
+  }
+]

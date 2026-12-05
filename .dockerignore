@@ -1,0 +1,11 @@
+.git
+.venv
+course-reference
+.worktrees
+__pycache__
+.pytest_cache
+.env*
+evaluation
+issues
+tests
+docs

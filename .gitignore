@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+.DS_Store
+course-reference/
+.worktrees/
+evaluation/results/local/
