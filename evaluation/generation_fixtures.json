@@ -1,0 +1,76 @@
+{
+  "gold": [
+    {
+      "expected_culprit": "curator",
+      "expected_code": "319",
+      "draft": {
+        "culprit_id": "curator",
+        "access_candidates": ["curator", "butler", "collector"],
+        "sighting_candidates": ["investor", "curator"],
+        "red_herring_id": "butler",
+        "motive": "career",
+        "red_herring_secret": "forged_receipt",
+        "safe_code": "319"
+      }
+    },
+    {
+      "expected_culprit": "collector",
+      "expected_code": "083",
+      "draft": {
+        "culprit_id": "collector",
+        "access_candidates": ["investor", "collector"],
+        "sighting_candidates": ["collector", "butler", "curator"],
+        "red_herring_id": "investor",
+        "motive": "private_collection",
+        "red_herring_secret": "secret_letter",
+        "safe_code": "083"
+      }
+    },
+    {
+      "expected_culprit": "butler",
+      "expected_code": "604",
+      "draft": {
+        "culprit_id": "butler",
+        "access_candidates": ["collector", "butler"],
+        "sighting_candidates": ["curator", "butler"],
+        "red_herring_id": "curator",
+        "motive": "revenge",
+        "red_herring_secret": "unpaid_debt",
+        "safe_code": "604"
+      }
+    },
+    {
+      "expected_culprit": "investor",
+      "expected_code": "527",
+      "draft": {
+        "culprit_id": "investor",
+        "access_candidates": ["investor", "curator"],
+        "sighting_candidates": ["investor", "butler"],
+        "red_herring_id": "collector",
+        "motive": "debt",
+        "red_herring_secret": "replica_purchase",
+        "safe_code": "527"
+      }
+    }
+  ],
+  "invalid": {
+    "ambiguous": {
+      "culprit_id": "investor",
+      "access_candidates": ["investor", "curator"],
+      "sighting_candidates": ["curator", "investor"],
+      "red_herring_id": "collector",
+      "motive": "debt",
+      "red_herring_secret": "replica_purchase",
+      "safe_code": "527"
+    },
+    "malformed": {
+      "culprit_id": "collector",
+      "access_candidates": ["collector", "curator"],
+      "sighting_candidates": ["collector", "butler"],
+      "red_herring_id": "investor",
+      "motive": "private_collection",
+      "red_herring_secret": "secret_letter",
+      "safe_code": 83
+    }
+  }
+}
