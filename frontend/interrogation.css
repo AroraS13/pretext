@@ -1,0 +1,108 @@
+.iv-panel {
+  --iv-accent: #dbb985;
+  --iv-border: #605241;
+  --iv-muted: #c0b5a3;
+  --iv-surface: #24211d;
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+  background: radial-gradient(ellipse at top right, #393027, transparent 70%), var(--panel);
+  overflow-wrap: anywhere;
+}
+
+.iv-panel :is(h2, h3, p) { margin: 0; }
+.iv-panel h3 { font-size: 1.15rem; }
+.iv-panel .iv-title { color: var(--iv-accent); font-size: 1.65rem; }
+.iv-panel .iv-muted { color: var(--iv-muted); }
+
+.iv-suspects {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .55rem;
+}
+
+.iv-panel button { min-height: 2.75rem; margin: 0; }
+.iv-panel :is(button, input, textarea):focus-visible {
+  outline: 2px solid var(--iv-accent);
+  outline-offset: 3px;
+}
+
+.iv-panel .iv-suspect {
+  display: grid;
+  align-content: center;
+  gap: .25rem;
+  min-height: 3.8rem;
+  padding: .65rem .75rem;
+  text-align: left;
+  background: var(--iv-surface);
+  border: 1px solid var(--iv-border);
+}
+
+.iv-suspect[aria-pressed="true"] {
+  border-color: var(--iv-accent);
+  background: #463827;
+  box-shadow: inset 3px 0 var(--iv-accent);
+}
+
+.iv-name { font-weight: bold; }
+.iv-role { color: var(--iv-muted); font-size: .88rem; }
+.iv-profile { display: grid; gap: .35rem; }
+.iv-form { display: grid; gap: .75rem; }
+.iv-question-label { display: grid; gap: .4rem; }
+
+.iv-question {
+  min-width: 0;
+  width: 100%;
+  padding: .65rem .75rem;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.4;
+  color: var(--ink);
+  background: var(--iv-surface);
+  border: 1px solid #827252;
+  border-radius: 3px;
+}
+
+.iv-prompts, .iv-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.iv-panel .iv-prompt {
+  border-color: var(--iv-border);
+  background: var(--iv-surface);
+  color: var(--iv-muted);
+  font-size: .88rem;
+  text-align: left;
+}
+
+.iv-clues {
+  display: grid;
+  gap: .2rem;
+  min-width: 0;
+  margin: 0;
+  padding: .4rem .75rem .6rem;
+  border: 1px solid var(--iv-border);
+  border-radius: 3px;
+}
+
+.iv-clues legend { padding: 0 .25rem; }
+.iv-clue { display: flex; gap: .55rem; align-items: center; min-height: 2.75rem; }
+.iv-clue input { flex: none; margin: 0; accent-color: var(--iv-accent); }
+.iv-panel .iv-ask { background: #cfaa73; border-color: var(--iv-accent); color: #20190f; }
+.iv-panel .iv-confront { border-color: var(--iv-accent); }
+.iv-panel button:hover:not(:disabled) { filter: brightness(1.17); }
+.iv-status { color: var(--iv-accent); }
+.iv-status:empty { display: none; }
+.iv-panel .iv-error { color: #f0ad94; }
+.iv-transcript { display: grid; gap: .55rem; }
+.iv-history { display: grid; gap: .6rem; list-style: none; margin: 0; padding: 0; }
+.iv-entry { padding: .7rem .8rem; border-left: 2px solid var(--iv-border); background: var(--iv-surface); }
+.iv-panel .iv-speaker { color: var(--iv-accent); font-size: .85rem; }
+.iv-panel .iv-dialogue { white-space: pre-wrap; }
+.iv-dialogue + .iv-speaker { margin-top: .65rem; }
+
+@media (max-width: 380px) {
+  .iv-panel .iv-actions > button { width: 100%; }
+}
