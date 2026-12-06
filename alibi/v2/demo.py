@@ -19,6 +19,19 @@ TOPICS = {
 
 
 async def scripted_suspect(context: SuspectContext) -> SuspectDecision:
+    # Reference profiles author a pause line. The generated templates have their own topics.
+    if not any(phrase.id == "pause" for phrase in context.phrases):
+        from alibi_agents.v2_critic import simulate_witness
+
+        decision = simulate_witness(context)
+        # A single eligible confrontation can answer a generic question about a presented clue.
+        confronted = [line for line in context.allowed_claims if line.confronted]
+        if decision.segments[0].kind == "phrase" and len(confronted) == 1:
+            return SuspectDecision(segments=(
+                DialogueSegment(kind="claim", id=confronted[0].id),
+            ))
+        return decision
+
     words = set(re.findall(r"[a-z0-9]+", context.question.lower()))
     matched = [line for line in context.allowed_claims if words & TOPICS.get(line.topic, set())]
     # Prefer an eligible confrontation over opening dialogue when both match the question.
