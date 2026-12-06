@@ -7,22 +7,26 @@ from itertools import product
 from random import Random
 
 import pytest
-from agents import ModelSettings
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from alibi.v2.contracts import AccusationRequest, InterrogateRequest, UnlockRequest
+from alibi.v2.contracts import AccusationRequest, InterrogateRequest, ProofGroup, UnlockRequest
 from alibi.v2.engine import GameSession, SessionStore
 from alibi.v2.routes import create_router
 from alibi.v2.validation import combination, hypotheses, indexed, reachable, validate_case
 from alibi_agents.v2_critic import MAX_BATCHES, CriticInvestigation, Inquiry, simulate_witness
 from alibi_agents.v2_critic_review import review_filing
-from alibi_agents.v2_generation import V2Generator
-from alibi_agents.v2_generation_case import SCENARIO_BRIEFS, compile_mystery
+from alibi_agents.v2_generation import V2Generator, load_pregenerated, save_pregenerated
+from alibi_agents.v2_generation_case import compile_mystery
+from alibi_agents.v2_generation_creative import ESSENTIAL, compile_creative
+from alibi_agents.v2_generation_draft import MysteryDraft
+from alibi_agents.v2_generation_writer import PresentationOverlay, apply_overlay, fact_packets
 from evaluation.generation_fake import ScriptedModel
 from evaluation.v2_generation_eval import invalid_cases, offline_eval
-from evaluation.v2_generation_fixtures import GOLD, OfflineModels, draft, investigation_steps
-from evaluation.v2_narrative_fixtures import MockNarrativeDetective
+from evaluation.v2_generation_creative_fixtures import (
+    DRAFTS, CreativeModels, MockDetective, MockVerifier, MockWriter, mock_writer_edits, walkthrough,
+)
+from evaluation.v2_generation_fixtures import GOLD, draft, investigation_steps
 
 
 @pytest.mark.parametrize("scenario,sitting,lead", tuple(product(GOLD, ("early", "late"), ("artifact", "guests"))))
@@ -69,8 +73,8 @@ def test_validator_rejects_entire_candidate_before_an_interview(monkeypatch):
     def bad_compile(*args):
         validate_case(invalid)
 
-    monkeypatch.setattr("alibi_agents.v2_generation.compile_mystery", bad_compile)
-    models = OfflineModels(drafts=[draft("wren_clock").model_dump_json(), draft("greyhaven_seal").model_dump_json()])
+    monkeypatch.setattr("alibi_agents.v2_generation.compile_creative", bad_compile)
+    models = CreativeModels(drafts=DRAFTS)
     outcome = asyncio.run(V2Generator(models)())
     assert models.calls == ["generator", "generator"]
     assert outcome.source == "fallback"
@@ -117,19 +121,17 @@ def test_public_investigation_enforces_locks_gates_and_supersession():
 
 
 @pytest.mark.parametrize("bad_axis,wrong_value", [
-    ("suspect_id", "investor"), ("method_id", "front_rail"), ("motive_id", "sell_clock"),
+    ("suspect_id", "investor"), ("method_id", "glass_lid"), ("motive_id", "insurance"),
 ])
 def test_critic_must_match_each_axis(bad_axis, wrong_value):
-    case = compile_mystery(draft("wren_clock"), Random(5))
-    detective = MockNarrativeDetective("wren_clock")
-    verdict = detective.verdict
-    detective.verdict = verdict.model_copy(update={"theory": verdict.theory.model_copy(update={bad_axis: wrong_value})})
-    models = OfflineModels(drafts=[draft("wren_clock").model_dump_json()] * 2, critics=[detective])
-    outcome = asyncio.run(V2Generator(models)())
-    # The harness rejects the first review and disallows resubmitting the same template.
-    assert outcome.source == "fallback"
-    assert models.calls == ["generator", "critic", "generator"]
-    assert [e.event for e in outcome.trace] == ["validated", "rejected", "rejected"]
+    first, second = DRAFTS
+    verdict = walkthrough(first).verdict()
+    wrong = verdict.theory.model_copy(update={bad_axis: wrong_value})
+    models = CreativeModels(drafts=DRAFTS, critics=[MockDetective(first, theory=wrong), MockDetective(second)])
+    outcome, run = asyncio.run(V2Generator(models).generate())
+    assert outcome.source == "generated" and outcome.case.title == second.title
+    assert run.attempts[0].logic == "wrong_theory"
+    assert run.attempts[1].logic == "pass"
 
 
 def test_proof_must_be_obtained_current_and_grouped_by_deduction():
@@ -162,9 +164,9 @@ class StallingCritic(ScriptedModel):
 def test_stage_timeout_cancels_and_preserves_completed_usage(caplog):
     caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
     critic = StallingCritic([("investigate", {"interviews": [], "locks": []})])
-    models = OfflineModels(drafts=[draft("wren_clock").model_dump_json()], critics=[critic])
+    models = CreativeModels(drafts=[DRAFTS[0]], critics=[critic])
     outcome = asyncio.run(V2Generator(models, critic_timeout=0.1)())
-    assert outcome.source == "fallback" and models.calls == ["generator", "critic"]
+    assert outcome.source == "fallback" and models.calls == ["generator", "writer", "verifier", "critic"]
     assert outcome.trace[-1].event == "unavailable" and outcome.trace[-1].requests == 1
     assert "reason=timeout" in caplog.text
 
@@ -172,7 +174,7 @@ def test_stage_timeout_cancels_and_preserves_completed_usage(caplog):
 def test_malformed_draft_and_raw_provider_error_are_redacted(caplog):
     caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
     sentinel = "PRIVATE_PAYLOAD_NEVER_RETURNED"
-    models = OfflineModels(drafts=[json.dumps({"prose": sentinel}), RuntimeError(sentinel)])
+    models = CreativeModels(drafts=[json.dumps({"prose": sentinel}), RuntimeError(sentinel)])
     outcome = asyncio.run(V2Generator(models)())
     assert outcome.source == "fallback" and models.calls == ["generator", "generator"]
     assert [event.event for event in outcome.trace] == ["rejected", "unavailable"]
@@ -180,9 +182,11 @@ def test_malformed_draft_and_raw_provider_error_are_redacted(caplog):
 
 
 def test_generated_game_starts_clean_and_can_be_solved_via_http():
-    scenario = "winter_prism"
-    detective = MockNarrativeDetective(scenario)
-    models = OfflineModels(drafts=[draft(scenario).model_dump_json()], critics=[detective])
+    premise = DRAFTS[1]
+    detective = MockDetective(premise)
+    gold = walkthrough(premise)
+    verdict = gold.verdict()
+    models = CreativeModels(drafts=[premise], critics=[detective])
 
     async def witness(context):
         return simulate_witness(context)
@@ -210,7 +214,7 @@ def test_generated_game_starts_clean_and_can_be_solved_via_http():
         else:
             locks[item["puzzle_id"]] = item
 
-    steps = investigation_steps(GOLD[scenario], client.get(base).json(), detective.verdict)
+    steps = investigation_steps(gold, client.get(base).json(), verdict)
     claims = set()
     for _, actions in steps[:2]:
         for request in actions["locks"]:
@@ -227,8 +231,8 @@ def test_generated_game_starts_clean_and_can_be_solved_via_http():
             result = action("interrogate", request.model_dump())
             claims.update(item["id"] for item in result["view"]["claims"])
 
-    refs = set().union(*(set(ids) for _, ids in GOLD[scenario].proof))
-    filing = AccusationRequest(**detective.verdict.theory.model_dump(), evidence_ids=sorted(refs - claims),
+    refs = set().union(*(set(ids) for _, ids in gold.proof))
+    filing = AccusationRequest(**verdict.theory.model_dump(), evidence_ids=sorted(refs - claims),
                               claim_ids=sorted(refs & claims))
     assert action("accuse", filing.model_dump())["result"] is None
     solved = action("accuse", filing.model_copy(update={"confirmed": True}).model_dump())
@@ -237,19 +241,129 @@ def test_generated_game_starts_clean_and_can_be_solved_via_http():
                for trace in solved["trace"])
 
 
-def test_revision_prompt_contains_scoped_feedback_only():
-    draft_output = draft("wren_clock").model_dump_json()
-    judge = MockNarrativeDetective("wren_clock", investigate=False)
-    revised = ScriptedModel([draft("greyhaven_seal").model_dump_json()])
-    generators = iter((ScriptedModel([draft_output]), revised))
-    critics = iter((judge, MockNarrativeDetective("greyhaven_seal")))
+@pytest.mark.parametrize("premise", DRAFTS)
+def test_creative_mechanism_has_four_essential_revelations(premise):
+    case = compile_creative(premise, Random(4))
+    reached = reachable(case)
+    assert len(case.characters) == 4 and len(case.rooms) == 5
+    assert len(reached.evidence) == 14 and len(reached.puzzles) == 2
+    assert len({row[0] for row in hypotheses(case, reached.evidence)}) == 2
+    assert len(hypotheses(case, reached.evidence | reached.claims)) == 1
+    for claim in ESSENTIAL:
+        partial = reachable(case, blocked=frozenset({claim}))
+        assert len(hypotheses(case, partial.evidence | partial.claims)) > 1
 
-    def factory(role):
-        return next(generators if role == "generator" else critics), ModelSettings()
 
-    outcome = asyncio.run(V2Generator(factory, rng=Random(10))())
-    prompt = json.loads(revised.requests[0][1][0]["content"])
-    assert outcome.source == "generated"
-    assert "cite" in prompt["revision_feedback"]
-    assert {item["id"] for item in prompt["offered_scenarios"]} == set(SCENARIO_BRIEFS) - {"wren_clock"}
-    assert "curator" not in json.dumps(prompt)
+def test_same_mechanism_supports_different_premises_and_all_four_cast_positions():
+    first, second = (compile_creative(premise, Random(4)) for premise in DRAFTS)
+    assert first.crime.theory.method_id == second.crime.theory.method_id
+    assert first.crime.theory.suspect_id != second.crime.theory.suspect_id
+    assert first.motives != second.motives
+    assert first.briefing != second.briefing
+    assert indexed(first.evidence)["archive_letter"].text != indexed(second.evidence)["archive_letter"].text
+    for role in ("butler", "investor"):
+        extra = DRAFTS[0].model_copy(update={"culprit": role})
+        models = CreativeModels(drafts=[extra], critics=[MockDetective(extra)])
+        assert asyncio.run(V2Generator(models)()).source == "generated"
+
+
+def test_draft_rejects_mechanical_fields_duplicate_guests_and_secret_names():
+    raw = DRAFTS[0].model_dump()
+    for modified in (
+        raw | {"puzzle_code": "531"}, raw | {"guests": raw["guests"][:1] * 4},
+        raw | {"public_significance": "Edward Crane took the exhibit at 8"},
+        raw | {"player_stakes": "A second sentence. Change the conditions"},
+    ):
+        with pytest.raises(ValueError):
+            MysteryDraft.model_validate(modified)
+
+
+@pytest.mark.parametrize("invalid_key", ["evidence:archive_letter", "evidence:recorder_index", "statement:objection_account",
+                                         "puzzle:playback_drawer", "briefing"])
+def test_writer_rejects_unknown_locked_and_duplicate_slots(invalid_key):
+    case = compile_creative(DRAFTS[0], Random(7))
+    packets = fact_packets(case)
+    edits = mock_writer_edits([packet.model_dump() for packet in packets])
+    overlay = PresentationOverlay(edits=[*edits, {"key": invalid_key, "text": "An unauthorized edit."}])
+    with pytest.raises(ValueError, match="authorized presentation ID"):
+        apply_overlay(case, packets, overlay)
+
+
+def test_writer_preserves_exact_quote_and_ignores_cross_slot_details():
+    case = compile_creative(DRAFTS[0], Random(7))
+    packets = fact_packets(case)
+    edits = mock_writer_edits([packet.model_dump() for packet in packets])
+    photo = next(packet for packet in packets if packet.key == "evidence:mount_photo")
+    overlay = PresentationOverlay(edits=[*edits, {"key": photo.key, "text": photo.source.replace("First", "Second")}])
+    with pytest.raises(ValueError, match="quoted records"):
+        apply_overlay(case, packets, overlay)
+    serialized = json.dumps([packet.model_dump() for packet in packets], ensure_ascii=False)
+    assert case.crime.reconstruction not in serialized
+    assert "archive_letter" not in serialized and "objection_account" not in serialized
+    assert "playback_drawer" not in serialized and "display_trace" not in serialized
+    assert DRAFTS[0].exposure not in serialized
+
+
+def test_fidelity_rejection_revises_same_writer_input_and_never_reaches_critic():
+    first, _ = DRAFTS
+    writer_a, writer_b = MockWriter(), MockWriter()
+    verifier = MockVerifier("premature_disclosure")
+    models = CreativeModels(drafts=[first], writers=[writer_a, writer_b], verifiers=[verifier, MockVerifier()],
+                            critics=[MockDetective(first)])
+    outcome, run = asyncio.run(V2Generator(models, rng=Random(10)).generate())
+    assert outcome.source == "generated" and len(run.attempts) == 2
+    assert models.calls == ["generator", "writer", "verifier", "writer", "verifier", "critic"]
+    prompts = [json.loads(writer.requests[0][1][0]["content"]) for writer in (writer_a, writer_b)]
+    assert prompts[0]["packets"] == prompts[1]["packets"]
+    assert prompts[1]["revision_feedback"]["edits"][0] == {"key": "briefing", "issue": "premature_disclosure"}
+    review = json.loads(verifier.requests[0][1][0]["content"])
+    assert all(set(pair) == {"key", "source", "candidate"} for pair in review["passages"])
+    assert "culprit" not in review["architect_fragments"]
+    assert "archive_letter" not in json.dumps(review)
+
+
+def test_draft_audit_rejection_returns_specific_revision_to_architect():
+    first, second = DRAFTS
+    draft_issue = {"field": "decision", "correction": "Explain what the guests can authorize after the comparison."}
+    models = CreativeModels(drafts=DRAFTS, verifiers=[MockVerifier(draft_issue=draft_issue), MockVerifier()],
+                            critics=[MockDetective(second)])
+    outcome, run = asyncio.run(V2Generator(models).generate())
+    assert outcome.source == "generated" and outcome.case.title == second.title
+    assert run.metrics[2].reason == "draft_rejected"
+    assert models.calls.count("critic") == 1
+
+
+def test_critic_requires_proof_even_if_player_can_file_without_support(monkeypatch):
+    premise = DRAFTS[0]
+    case = compile_creative(premise, Random(5))
+    session = GameSession(case)
+    detective = CriticInvestigation(session)
+    gold = walkthrough(premise)
+    verdict = gold.verdict()
+    for _, batch in investigation_steps(gold, json.loads(detective.opening()), verdict)[:2]:
+        detective.batch([UnlockRequest.model_validate(item) for item in batch["locks"]],
+                        [Inquiry.model_validate(item) for item in batch["interviews"]])
+    monkeypatch.setattr(session, "accuse", lambda _: pytest.fail("Critic must never call the player filing endpoint"))
+    assert review_filing(session, verdict) is None
+    session.case = case.model_copy(update={"proof": (*case.proof, ProofGroup(alternatives=(("decision_account",),)))})
+    assert review_filing(session, verdict) == "unsupported_proof"
+
+
+def test_pregenerated_outcome_retains_trace_without_requesting_models(tmp_path, monkeypatch):
+    premise = DRAFTS[0]
+    outcome, run = asyncio.run(V2Generator(CreativeModels(drafts=[premise], critics=[MockDetective(premise)])).generate())
+    artifact = tmp_path / "case.json"
+    save_pregenerated(artifact, outcome, run)
+    assert artifact.stat().st_mode & 0o777 == 0o600
+    assert load_pregenerated(artifact) == outcome
+    with pytest.raises(FileExistsError):
+        save_pregenerated(artifact, outcome, run)
+    monkeypatch.setenv("ALIBI_V2_PREGENERATED_PATH", str(artifact))
+    models = CreativeModels()
+    assert asyncio.run(V2Generator(models)()) == outcome
+    changed = json.loads(artifact.read_text())
+    changed["outcome"]["case"]["briefing"] = "Manually rewritten."
+    artifact.write_text(json.dumps(changed))
+    fallback = asyncio.run(V2Generator(models)())
+    assert fallback.source == "fallback" and fallback.case.id == "meridian_at_blackwood"
+    assert models.calls == []

@@ -18,6 +18,7 @@ from alibi_agents.v2_narrative_fidelity import FidelityFinding, FidelityVerdict,
 from alibi_agents.v2_narrative_review import NarrativeNote, NarrativeReview, review_narrative
 from evaluation.generation_fake import ScriptedModel
 from evaluation.v2_generation_fixtures import GOLD, OfflineModels, draft
+from evaluation.v2_generation_creative_fixtures import DRAFTS, CreativeModels, MockDetective, MockWriter, walkthrough
 from evaluation.v2_narrative_fixtures import BRIEFING, EXAMPLES, STATEMENT, MockNarrativeDetective, mock_narrative_verdict
 
 SCENARIO = "wren_clock"
@@ -182,36 +183,38 @@ def test_narrative_quotes_must_match_public_sources(case):
 
 
 @pytest.mark.parametrize("repeat_blocker", [True, False])
-def test_narrative_blocker_uses_existing_revision_and_redacts_reviews(caplog, repeat_blocker):
+def test_narrative_blocker_revises_writing_with_scoped_feedback(caplog, repeat_blocker):
     caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
     secret = "PRIVATE CRITIC NOTES MUST STAY SERVER SIDE"
-
-    def blocker(excerpt):
-        return NarrativeNote(criterion="opening", impact="blocking", reference="briefing", excerpt=excerpt,
-                             observation=secret, revision="Make the player's personal stake explicit.")
-
-    models = OfflineModels(
-        drafts=[draft(SCENARIO).model_dump_json(), draft("greyhaven_seal").model_dump_json()],
-        critics=[MockNarrativeDetective(SCENARIO, opening=blocker("The Wren Clock vanished")),
-                 MockNarrativeDetective("greyhaven_seal", **(
-                     {"opening": blocker("The Greyhaven Seal left")} if repeat_blocker else {}
-                 ))],
+    premise = DRAFTS[0]
+    blocker = NarrativeNote(
+        criterion="opening", impact="blocking", reference="briefing", excerpt="Someone stole",
+        observation=secret, revision="Make the player's personal stake explicit.",
     )
-    outcome = asyncio.run(V2Generator(models, rng=Random(10))())
-    assert models.calls == ["generator", "critic", "generator", "critic"]
+    revised_writer = MockWriter()
+    models = CreativeModels(
+        drafts=[premise], writers=[MockWriter(), revised_writer],
+        critics=[MockDetective(premise, opening=blocker),
+                 MockDetective(premise, opening=blocker if repeat_blocker else None)],
+    )
+    outcome, run = asyncio.run(V2Generator(models, rng=Random(10)).generate())
+    assert models.calls == ["generator", "writer", "verifier", "critic", "writer", "verifier", "critic"]
     assert outcome.source == ("fallback" if repeat_blocker else "generated")
-    assert [event.event for event in outcome.trace] == [
-        "validated", "rejected", "validated", "rejected" if repeat_blocker else "review_passed",
-    ]
-    assert "reason=narrative_quality" in caplog.text
-    assert secret not in outcome.model_dump_json() and secret not in caplog.text
+    assert run.attempts[0].logic == "pass" and run.attempts[0].narrative == "narrative_quality"
+    assert run.attempts[1].narrative == ("narrative_quality" if repeat_blocker else "pass")
+    prompt = json.loads(revised_writer.requests[0][1][0]["content"])
+    assert prompt["revision_feedback"]["edits"][0]["key"] == "briefing"
+    assert "personal stake" in prompt["revision_feedback"]["edits"][0]["instruction"]
+    assert secret not in json.dumps(prompt) and secret not in outcome.model_dump_json() and secret not in caplog.text
 
 
 def test_missing_narrative_review_is_a_rejected_structured_output(caplog):
     caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
-    detective = ScriptedModel([GOLD[SCENARIO].verdict().model_dump_json()])
-    models = OfflineModels(drafts=[draft(SCENARIO).model_dump_json()] * 2, critics=[detective])
-    outcome = asyncio.run(V2Generator(models)())
+    premise = DRAFTS[0]
+    detective = ScriptedModel([walkthrough(premise).verdict().model_dump_json()])
+    models = CreativeModels(drafts=[premise], critics=[detective, ScriptedModel([TimeoutError()])])
+    outcome, run = asyncio.run(V2Generator(models).generate())
     assert outcome.source == "fallback"
-    assert [event.event for event in outcome.trace] == ["validated", "rejected", "rejected"]
-    assert "reason=invalid_review" in caplog.text
+    assert run.attempts[0].logic == run.attempts[0].narrative == "invalid_review"
+    assert run.metrics[-1].reason == "timeout"
+    assert "reason=invalid_output" in caplog.text

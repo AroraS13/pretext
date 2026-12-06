@@ -1,34 +1,62 @@
-# V2 generation and critic handoff
+# V2 creative generation and evaluation
 
-## Integration for the shared owner
+The online architect invents the exhibit, the gathering and the player's stake, the historical dispute, the guests' relationships and secrets, and the reason the culprit wants to stop the comparison. The compiler assigns the timeline, rear-shelf theft, access, alibis, lock codes, interview gates and proof. The current mechanism uses four suspects, five existing rooms, 14 clues and two locks. Four statements are essential to the full who, how and why proof. A false lead resolves through an unrelated delivery, a cash receipt identifies a separate transaction, and the archive and witness account expose the motive behind the theft. The three existing offline samples and the authored *Widow’s Ruby* fallback remain available through the same launcher.
 
-Pass an `alibi_agents.v2_generation.V2Generator()` instance as `generator` to `alibi.v2.routes.create_router` for the existing V2 store. Use the integrated #23 suspect runner and wording verifier for generated games. The foundation’s reference dialogue script only recognizes the starter’s topics. `simulate_witness` in this lane is the critic’s local witness simulation. It has also been exercised as an injected test double for the public API.
+The writer gets stable presentation IDs and local fact packets. It must rewrite the opening and at least one evidence passage and one statement. The overlay preserves puzzle instructions, exact quotes, private ledger and proof. The archive letter, recorder trace and final motive statement remain compiler-rendered. The factual verifier audits the architect's fragments as well as proposed edits. The independent detective sees the surveys, lock hints and observations available through a fresh player session. The harness checks its actual citations against all three hypothesis axes and the canonical proof groups, independently of the player filing flow in issue #38. The detective's five narrative ratings are evaluated separately from factual fidelity and logical support.
 
-Connect the shared New Case control to `POST /api/v2/sessions/generated` and display the resulting `source` on the session. The endpoint returns the usual `GameView`. The critic is finished before a generated session is registered and each actual player starts with an empty casebook. A failed run loads the handcrafted case under `source: fallback`. Explicitly label this outcome and let the player retry. The companion `trace` contains allowlisted stage events, elapsed milliseconds and SDK-reported request and token counts. A failed transport can report zero SDK requests even when an attempt was made. The evaluation budget also counts requests reserved before transport.
+An attempt can trigger one revision. Writer revisions reuse the same compiled case and receive slot-specific feedback. Draft or logical failures can request a new architecture. The production deadline is 68 seconds inside the route's 75-second timeout. Each architect, writer and verifier stage has a one-turn cap. The detective gets up to four tool batches and a final verdict. Provider retries are disabled. The public trace uses the existing generator and critic labels. Local logs and evaluation reports distinguish the four stages and include elapsed time, reported usage and redacted failures.
 
-For an offline integration run, inject a `V2Generator` using the mocked model factory in `evaluation/v2_generation_fixtures.py`. `tests/test_v2_generation.py` walks through the injected router with the public API. Under production wiring the author and critic use the shared Vertex adapter. `ALIBI_CRITIC_MODEL` defaults to `vertex_ai/gemini-3.5-flash` and can select `vertex_ai/gemini-3.5-flash-lite` for a separately approved benchmark. `ALIBI_MODEL` independently selects the author.
+| Stage | Environment override | Default |
+| --- | --- | --- |
+| Architect | `ALIBI_V2_GENERATOR_MODEL` | `vertex_ai/gemini-3.5-flash-lite` |
+| Writer | `ALIBI_V2_WRITER_MODEL` | `vertex_ai/gemini-3.5-flash` |
+| Factual verifier | `ALIBI_V2_VERIFIER_MODEL` | `vertex_ai/gemini-3.5-flash` |
+| Detective critic | `ALIBI_V2_CRITIC_MODEL` | Existing `ALIBI_CRITIC_MODEL`, otherwise `vertex_ai/gemini-3.5-flash` |
+| Characters | `ALIBI_MODEL` | `vertex_ai/gemini-3.5-flash-lite` |
 
-## Case variation and review
-
-- **The Wren Clock’s Last Strike** uses rehearsal timing, a scenery lift, reflected sightlines and a falsified conservation invoice.
-- **The Greyhaven Dispatch** uses basket chains, a rail diversion, disputed cuff custody and a sealed family affidavit.
-- **The False Light of Winter** uses a projected decoy, a rear mounting release, a disputed rubbing and the hearing over the staff cottages.
-
-The model selects a scenario, sitting and opening lead through a structured draft. The compiler writes the timelines, public records, cover stories, statement prerequisites, hypothesis rules and proof groups from authored templates. Each scenario has 17 physical clues, two evidence-dependent locks, two pressure checkpoints and three physically viable suspects before testimony. Both lock codes vary across sessions, and the selectable sittings change the timeline consistently. The current catalog has three culprit, method and motive combinations. Alternate sittings and leads vary presentation within those combinations.
-
-Each critic starts in a fresh private game session. A local room sweep inspects unlocked objects and requests the visible hints. One tool batches lock attempts and interviews. The tool uses engine-authorized actions and discloses only observed records and witness statements. Newly discovered items can be presented in the next batch. The critic does not receive the template selections, private ledger, gate definitions, proof groups or expected verdict. The harness checks each declared deduction’s citations against the corresponding hypothesis axis, then runs the engine’s unconfirmed filing check. The model reviews the meaning and coherence of the public prose. The harness validates the cited proof structure and independent verdict.
-
-There is one initial attempt and at most one revision using a different scenario and allowlisted feedback. Stage limits are 10 seconds for authoring and 22 seconds for review, inside a 68-second lane deadline and the router’s 75-second timeout. The author has one SDK turn, the critic has up to five turns and four investigation batches, and the Vertex adapter uses per-request timeouts with retries disabled. Each golden path used one authoring request and three critic requests offline. Actual latency, live critic accuracy, the 15–30 second target, and cold player difficulty remain unmeasured.
-
-## Evaluation
+## Offline regression
 
 ```sh
-uv run pytest -q
+ALIBI_V2_LIVE_GENERATION=0 ALIBI_V2_LIVE_CHARACTERS=0 uv run pytest -q
 uv run python -m evaluation.v2_generation_eval
 ```
 
-The offline suite covers all three solutions, physical giveaways, a contradictory inference, ambiguous final hypotheses, unreachable testimony, an incorrect critic verdict, guessed references, timeout, revision, fallback and the generated case’s public HTTP filing flow. The pinned Vertex adapter is exercised through mocked HTTP and ADC for both critic settings.
+The offline evaluator replays two different creative premises. It also checks rejection of unearned proof, a successful same-case rewrite after fidelity rejection, and honest fallback after a timeout. Vertex regression replaces ADC and HTTP transport and exercises the real SDK schemas, tools and request settings. These tests measure enforcement and game reachability with mocked responses. Human play time, editorial quality and provider latency still need observation.
 
-The same detective run also returns five grounded narrative notes. See the editorial acceptance rules, writer fidelity interface and cold-play card in [V2 narrative review](v2_narrative_notes.md).
+## First live generation, after explicit budget approval
 
-A live benchmark requires explicit owner approval plus positive `--samples`, `--max-calls` and `--max-tokens` passed with `--live`. The same caps and sample count should be used for a Flash and Flash-Lite comparison. The existing evaluation budget reserves the full Vertex input context bound and the configured output cap before each call, then settles against reported usage where available. Unreported or canceled calls keep their reservation. Compare fallback rates, stage timings, request counts and cited-proof acceptance across both models. The evaluation here ran offline.
+Set up existing course Vertex ADC and an authorized `GOOGLE_CLOUD_PROJECT`. The following proposes one sample, at most 16 model calls, and a total input-plus-output reservation limit of 1.2 million tokens. Each call reserves the supported models' full input window and configured output cap before dispatch, then settles against reported usage. Failed or unaccounted calls keep their reservation, which can stop later calls. The approved token ceiling and any approved spend limit should determine the final arguments.
+
+```sh
+umask 077
+alibi_eval_dir="$(mktemp -d)"
+uv run python -m evaluation.v2_generation_eval --live --samples 1 \
+  --max-calls 16 --max-tokens 1200000 --deadline 68 \
+  --save-case "$alibi_eval_dir/case.json" > "$alibi_eval_dir/generation.json"
+```
+
+Use `--rates /path/to/approved-vertex-rates.json` to include estimated USD per stage. That file maps exact model IDs to `[input USD per million, output USD per million]` for the billing tier and date. Estimates use reported input and output counts. Use the provider billing record for requests with unknown usage or charges outside those figures. The report contains elapsed time, actual model IDs, stage outcomes, token counts, whether proof and fidelity passed, and the five narrative ratings.
+
+Compare the observed synchronous result with the 68-second budget. If generation is too slow, use a separately approved run with `--deadline 150` to pre-generate an accepted case. Keep the resulting case JSON private. It contains the full solution and must live outside the frontend and git. Its stored digest checks for accidental edits. Loading is intended for trusted evaluator artifacts.
+
+```sh
+ALIBI_V2_LIVE_GENERATION=1 ALIBI_V2_LIVE_CHARACTERS=0 \
+  ALIBI_V2_PREGENERATED_PATH="$alibi_eval_dir/case.json" \
+  uv run uvicorn app:app --host 127.0.0.1 --port 8878
+```
+
+In this configuration **AI-generated mystery** opens a new session from the already reviewed case, retaining its generated source and trace with zero generation requests. A missing or invalid configured artifact loads the labeled reference fallback.
+
+## Paired writer pilot, after separate budget approval
+
+The command below generates one shared architecture and runs a Flash-Lite writer and a Flash writer using the same fact packets and evaluation criteria. Each arm has one attempt. The report contains the shared packet digest and the arm's elapsed time plus the shared architecture cost in time. Stage-level usage and cost attribution keep the shared architect call counted once.
+
+```sh
+umask 077
+alibi_writer_dir="$(mktemp -d)"
+uv run python -m evaluation.v2_generation_eval --live --compare-writers --samples 1 \
+  --max-calls 15 --max-tokens 1200000 --deadline 68 \
+  --save-arms "$alibi_writer_dir" > "$alibi_writer_dir/comparison.json"
+```
+
+Use the same optional rates file for both arms. Keep outputs private, mask which model wrote each arm for editorial preference, and give each cold player only one arm because the solution is shared. Record completion time and stalls. The release case should be an accepted generated artifact and pass a fresh human playtest within the intended 15–30 minutes. No live trial or comparative quality claim is included in this change.

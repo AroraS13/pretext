@@ -2,8 +2,7 @@
 
 from typing import Literal
 
-from alibi.v2.contracts import AccusationRequest
-from alibi.v2.engine import GameError, GameSession
+from alibi.v2.engine import GameSession
 from alibi.v2.validation import hypotheses
 from alibi_agents.v2_critic import CriticVerdict
 
@@ -35,11 +34,9 @@ def review_filing(session: GameSession, verdict: CriticVerdict) -> ReviewFailure
         if supported != {solution[axis]}:
             return "unsupported_proof"
         all_citations.update(cited)
-    try:
-        session.accuse(AccusationRequest(
-            **expected.model_dump(), evidence_ids=sorted(evidence & all_citations),
-            claim_ids=sorted(claims & all_citations), confirmed=False,
-        ))
-    except GameError:
+    # Player filing may intentionally accept weak support. Independent acceptance still
+    # requires a complete canonical proof path and a uniquely supported solution.
+    if not all(any(set(path) <= all_citations for path in group.alternatives)
+               for group in session.case.proof):
         return "unsupported_proof"
     return None
