@@ -18,6 +18,12 @@
     }
   ],
   [
+    "inspect",
+    {
+      "object_id": "prop_shutter_trace"
+    }
+  ],
+  [
     "events/respond",
     {
       "event_id": "envelope_doubt",
@@ -61,7 +67,7 @@
     "interrogate",
     {
       "suspect_id": "collector",
-      "question": "Explain the replica on this invoice.",
+      "question": "Why did you order a copy of the bell?",
       "presented_evidence_ids": [
         "replica_invoice"
       ],
@@ -116,9 +122,9 @@
     "interrogate",
     {
       "suspect_id": "collector",
-      "question": "Who was holding the lantern hood?",
+      "question": "Who held the shutter during the reading?",
       "presented_evidence_ids": [
-        "cue_sheet"
+        "shutter_trace"
       ],
       "presented_claim_ids": []
     }
@@ -142,6 +148,17 @@
     }
   ],
   [
+    "interrogate",
+    {
+      "suspect_id": "curator",
+      "question": "What did the hotel say when they called?",
+      "presented_evidence_ids": [
+        "market_book"
+      ],
+      "presented_claim_ids": []
+    }
+  ],
+  [
     "unlock",
     {
       "puzzle_id": "study_safe",
@@ -151,16 +168,16 @@
   [
     "inspect",
     {
-      "object_id": "prop_underwriting_rider"
+      "object_id": "prop_teacher_letter"
     }
   ],
   [
     "interrogate",
     {
       "suspect_id": "curator",
-      "question": "Who signed the C17 rider?",
+      "question": "Who else read Mrs Vale’s letter?",
       "presented_evidence_ids": [
-        "underwriting_rider"
+        "teacher_letter"
       ],
       "presented_claim_ids": []
     }
@@ -204,23 +221,23 @@
     {
       "suspect_id": "investor",
       "method_id": "tray_exchange",
-      "motive_id": "delay_audit",
+      "motive_id": "hide_receipt",
       "evidence_ids": [
         "opening_plate",
         "display_case",
         "tray_log",
         "duet_cylinder",
         "passage_plan",
-        "cue_sheet",
+        "shutter_trace",
         "return_notice",
-        "underwriting_rider",
-        "market_book",
-        "replica_invoice"
+        "teacher_letter",
+        "market_book"
       ],
       "claim_ids": [
         "butler_mirror",
-        "collector_rope",
-        "curator_c17"
+        "collector_lantern",
+        "curator_letter",
+        "curator_offer"
       ],
       "confirmed": false
     }
@@ -230,23 +247,23 @@
     {
       "suspect_id": "investor",
       "method_id": "tray_exchange",
-      "motive_id": "delay_audit",
+      "motive_id": "hide_receipt",
       "evidence_ids": [
         "opening_plate",
         "display_case",
         "tray_log",
         "duet_cylinder",
         "passage_plan",
-        "cue_sheet",
+        "shutter_trace",
         "return_notice",
-        "underwriting_rider",
-        "market_book",
-        "replica_invoice"
+        "teacher_letter",
+        "market_book"
       ],
       "claim_ids": [
         "butler_mirror",
-        "collector_rope",
-        "curator_c17"
+        "collector_lantern",
+        "curator_letter",
+        "curator_offer"
       ],
       "confirmed": true
     }

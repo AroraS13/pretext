@@ -13,252 +13,265 @@ def clue(id, room, label, text, *facts, puzzle=None, marks=None, title=None):
 
 
 def event(id, start, end, room, actors, fact):
-    # Everything in the ledger takes place on the evening of the exhibition.
     return LedgerEvent(id=id, minute=start, end_minute=end, room_id=room, actors=actors, fact=fact)
 
 
 def reference_case() -> CaseDefinition:
     return CaseDefinition(
-        id="meridian_at_blackwood",
-        title="The Meridian at Blackwood",
+        id="meridian_at_blackwood",  # Stable reference slot used by the offline generation evaluator.
+        title="The Bell for West Street",
         briefing=(
-            "The Meridian Dial, a brass tide instrument on loan to Blackwood Manor, went on display "
-            "before tonight’s lantern recital. At the end of the recital, the dial in the case was a copy. "
-            "The other guests are taking accounts before the household calls the constable. You were "
-            "invited to read the tide table aloud, and your movements are under scrutiny too."
+            "The bell you rang on your last day at West Street School has been stolen from Blackwood Manor. "
+            "You came tonight to take it home. The families trying to reopen the school asked you to sign "
+            "for it, and your signature is already on the handover. There’s a copy under the glass now. "
+            "Before the constable arrives, find out who took the bell you promised to bring back."
         ),
         player_alibi=(
-            "You spent the entire blackout in the music room with Thomas Wells. You read the tide table "
-            "while he worked the cylinder recorder and read back every line. Your chair faced the music stand."
+            "You spent the entire blackout in the music room with Thomas Wells. You took turns reading "
+            "the names of former pupils into the recorder. He read the very first name and you read the last."
         ),
         start_room_id="gallery",
         rooms=(
             Room(id="gallery", name="Exhibition Gallery",
-                 description="A lantern hangs over the display. A velvet screen divides it from the serving hatch."),
+                 description="Somebody has left flowers by the glass. A velvet screen hides the lantern shutter."),
             Room(id="library", name="Library",
-                 description="The exhibition’s shipping papers share a table with old accession records."),
+                 description="The packing table is still covered in parcels for the guests."),
             Room(id="security", name="Security Office",
-                 description="Paper timing drums track the lantern and the old exhibition cabinet."),
+                 description="A narrow desk sits beneath a plan of the old house."),
             Room(id="study", name="Private Study",
-                 description="A dial safe sits below the merchant’s book."),
+                 description="A banker’s lamp lights an order book. The safe is set into the wall."),
             Room(id="music", name="Music Room",
-                 description="A cylinder recorder sits between two chairs. A serving mirror faces the far wall."),
+                 description="The list of names is still on your chair. The recorder sits between the two seats."),
         ),
         characters=(
             Character(id="curator", name="Edward Crane", role="Curator",
-                      introduction="He catalogued the dial and arranged the lantern recital."),
+                      introduction="He put the exhibition together. He used to let you into the gallery before opening."),
             Character(id="collector", name="Evelyn Ashford", role="Collector",
-                      introduction="She tried to buy the dial before the loan was announced."),
+                      introduction="She lent pieces from her collection for the show. Her daughter Nell went to West Street too."),
             Character(id="butler", name="Thomas Wells", role="Butler",
-                      introduction="He knows the house and prepared its rooms for the recital."),
+                      introduction="He takes care of the house. He offered to record the names with you tonight."),
             Character(id="investor", name="Julian Mercer", role="Investor",
-                      introduction="His firm paid for tonight’s exhibition and secured the display cabinet."),
+                      introduction="His family lent the bell. He’s due to sign the sale of the old school building tomorrow."),
         ),
         methods=(
-            Choice(id="early_switch", label="Substituted a replica before the exhibition opened"),
-            Choice(id="lift_glass", label="Lifted the display glass during the blackout"),
-            Choice(id="tray_exchange", label="Exchanged the dial through the service tray"),
+            Choice(id="early_switch", label="Put a copy in the cabinet before the photograph"),
+            Choice(id="lift_glass", label="Lifted the glass and switched the bells"),
+            Choice(id="tray_exchange", label="Switched the bells on the cabinet’s serving tray"),
         ),
         motives=(
-            Choice(id="private_sale", label="Complete a private sale of the original"),
-            Choice(id="delay_audit", label="Delay a collateral inspection"),
-            Choice(id="block_return", label="Prevent the dial’s return to the lending trust"),
+            Choice(id="private_sale", label="Sell the bell to the hotel"),
+            Choice(id="hide_receipt", label="Protect the school sale"),
+            Choice(id="insurance", label="Collect insurance on the missing bell"),
         ),
         ledger=(
-            event("loan_agreement", 1180, 1180, "library", (),
-                  "The return deed is already executed. Physical loss triggers recovery and cannot stop transfer."),
-            event("stage_order", 1190, 1190, "library", ("collector",),
-                  "Ashford paid for a hollow theatre replica for her unauthorized miniature performance."),
-            event("rider_delivery", 1200, 1200, "study", ("curator", "investor"),
-                  "Crane witnessed Mercer sign the exhibition counterfoil for the already funded C17 draw. Mercer asked what a missing dial would do to morning authentication."),
-            event("sale_catalog", 1205, 1205, "study", ("collector",),
-                  "Lot H is Ashford’s hollow replica. She was considering an offer for it after the performance."),
-            event("cue_rehearsal", 1240, 1240, "gallery", ("curator", "butler"),
-                  "The hood must be held shut manually for the whole reading. The tray release is inside the service recess."),
-            event("wage_envelope", 1247, 1247, "music", ("butler", "player", "investor"),
-                  "Wells privately passed the player a sealed envelope to witness a wage complaint."),
+            event("cover_begins", 1130, 1130, "library", (),
+                  "The transit policy covers loss only after the carrier collects the bell tomorrow."),
+            event("hotel_offer", 1140, 1140, "study", ("curator",),
+                  "The hotel offered to buy the original bell for its lobby, then withdrew by telephone "
+                  "because they had found a bell in York."),
+            event("ashford_order", 1190, 1190, "library", ("collector",),
+                  "Ashford collected a small copy for Nell to take when she moves to her father's. "
+                  "She left the bill and outer packaging on the library table."),
+            event("letter_delivered", 1200, 1200, "study", ("curator", "investor"),
+                  "The school secretary wrote to Crane that the parents' signed purchase receipt was hidden "
+                  "under the felt on the original bell's wooden base. Crane had shown Mercer the letter three days earlier. "
+                  "Mercer said the buyers would walk away if they saw the receipt, and his men were owed a week's wages. "
+                  "Crane put the letter in the study safe."),
+            event("light_rehearsal", 1240, 1240, "gallery", ("curator", "butler"),
+                  "The spring opens the shutter when released. Crane promised Wells he would fix it. "
+                  "The recorder keeps a strip of every cabinet movement and shutter release."),
+            event("petition_envelope", 1247, 1247, "music", ("butler", "player", "investor"),
+                  "Mercer saw Wells pass the player a sealed petition from West Street families opposing the sale. "
+                  "Wells asked the player to take it home without opening it."),
             event("original_display", 1266, 1266, "gallery", ("curator",),
-                  "Crane photographed the original in place. The original rim has a split maker’s punch."),
+                  "Crane photographed the original bell. It has a dent in its lip from a fall in the school yard."),
             event("box_sealed", 1267, 1267, "gallery", ("curator",),
-                  "Crane bridged the glass seam with a wax seal and applied no seal to the service tray."),
-            event("duet_reading", 1272, 1273, "music", ("butler", "player"),
-                  "The player and Wells read alternating lines at the cylinder, across the house from the service recess."),
-            event("behind_screen", 1272, 1273, "gallery", ("collector",),
-                  "Ashford adjusted the screws of the hollow replica behind the gallery screen. Wells could see her continuously in the serving mirror from the music room."),
-            event("hold_hood", 1272, 1273, "gallery", ("curator", "collector"),
-                  "Crane held the spring-loaded hood shut throughout the cue. Ashford saw his face under the hood’s inspection lamp from behind the screen."),
+                  "Crane sealed the seam of the display glass with wax. The serving tray could still be turned "
+                  "with the handle behind the cabinet."),
+            event("names_read", 1272, 1273, "music", ("butler", "player"),
+                  "The player and Wells read alternate names at the recorder from the first bell to the second. "
+                  "Wells sat facing the serving mirror, which showed the floor behind the gallery screen."),
+            event("nell_gift", 1272, 1273, "gallery", ("collector",),
+                  "Ashford wrapped Nell's palm-sized gift behind the screen. Wells saw her there from bell to bell."),
+            event("hold_shutter", 1272, 1273, "gallery", ("curator", "collector"),
+                  "Crane held both shutter handles for the full reading. Ashford saw him from behind the screen. "
+                  "Crane had taken over so Wells would not be blamed for the broken latch."),
             event("exchange", 1272, 1273, "gallery", ("investor",),
-                  "Mercer walked into the recess, rotated the tray, pocketed the original and installed a weighted copy. He wanted a delay before the serial check exposed his false pledge."),
+                  "Mercer turned the tray from behind the cabinet and exchanged the bell for a full-size copy "
+                  "he had asked the mill's metalworker to make. "
+                  "He hid the original with its base in the coal cupboard before anyone saw the copy. "
+                  "He meant to keep the receipt away from the buyers until they signed."),
             event("copy_discovered", 1274, 1274, "gallery", ("curator",),
-                  "Crane found the smooth-rimmed copy. The glass seal was intact. The copy and Ashford’s hollow prop are different objects."),
+                  "Crane found an undented full-size bell on an intact wax-sealed display."),
+            event("bell_recovered", 1310, 1310, "gallery", (),
+                  "The constable recovered the bell and its base, and the receipt stopped the sale."),
         ),
         crime=Crime(
-            theory=Theory(suspect_id="investor", method_id="tray_exchange", motive_id="delay_audit"),
+            theory=Theory(suspect_id="investor", method_id="tray_exchange", motive_id="hide_receipt"),
             event_id="exchange",
             reconstruction=(
-                "At 9:12 Julian Mercer used the service recess to turn the display tray. He pocketed the "
-                "original, set a weighted copy in its place, and left the wax across the glass intact. "
-                "Wells and you were on the cylinder. Wells’s view through the serving mirror places "
-                "Ashford behind the screen, hiding her hollow theatre prop. From there, Ashford could "
-                "see Crane holding the spring hood shut throughout the cue. Crane had privately witnessed "
-                "Mercer sign C17, the funded pledge that treated the loaned dial as Mercer’s property. "
-                "The theft bought him time before the lender could check the serial on the back."
+                "At 9:12 Julian Mercer turned the cabinet tray from the passage and lifted out the bell and its base. "
+                "He’d had a full-size copy made at the mill. It kept the theft quiet long enough for him to hide the "
+                "original in the coal cupboard. Under "
+                "its felt was the signed receipt proving the West Street families had already bought the school. "
+                "Crane had shown Mercer the letter. Mercer needed the morning sale to make payroll and meant to keep "
+                "the receipt out of the buyers’ hands until they signed. While you and Wells read, Wells saw Ashford "
+                "wrapping Nell’s gift. From behind the screen, Ashford could see Crane holding the broken shutter shut. "
+                "The constable brought the bell back and the buyers called off the sale. On the first morning "
+                "back at West Street, the children asked you to ring it."
             ),
         ),
         evidence=(
             clue("display_case", "gallery", "Display cabinet",
-                 "The dial has a smooth rim and feels solid. A wax bridge still spans the join between the "
-                 "glass and its frame. The recessed service tray runs beneath that seam.",
+                 "The bell under the glass has a smooth lip. The wax seal across the glass is whole.",
                  "box_sealed", "copy_discovered"),
             clue("opening_plate", "gallery", "Opening photograph",
-                 "The 9:06 plate shows the dial through the cabinet glass. A split maker’s punch interrupts "
-                 "the rim just beside the noon mark.", "original_display"),
+                 "At 9:06 the bell was already under the glass. You can see the dent from the day a pupil "
+                 "dropped it in the school yard.", "original_display"),
             clue("cue_sheet", "gallery", "Lantern cue sheet",
-                 "From first bell to last bell (9:12–9:13), someone must hold the spring-loaded hood shut "
-                 "with both hands on the gallery floor. Letting go interrupts the blackout. Recorder playback "
-                 "follows the lighting cues in this order: white, slate, amber.", "cue_rehearsal", "hold_hood"),
+                 "Names read in darkness from the first bell at 9:12 to the second at 9:13. "
+                 "Recorder colours in order are white, slate, amber.", "light_rehearsal", "names_read"),
             clue("shutter_trace", "gallery", "Lantern drum slip",
-                 "The hood stayed shut for the entire recital. The drum is tripped by the spring at each "
-                 "release. The return test below the trace says the hood flies open unless held from the gallery floor.",
-                 "hold_hood"),
-            clue("replica_invoice", "library", "Theatre invoice",
-                 "E. Ashford bought a hollow brass dial for a miniature stage. Collection before tonight’s "
-                 "recital. Detachable rim, hollow back, prop screw marked Lot H.", "stage_order"),
-            clue("packing_insert", "library", "Empty shipping insert",
-                 "The inner mould marked Lot H takes only a hollow shell. Two loose screws remain in the "
-                 "fold. ‘E. Ashford: do keep this out of the patron’s photographs.’", "stage_order"),
-            clue("accession_card", "library", "Mount inventory",
-                 "Storage tally for the three materials listed on the safe’s index.", "cue_rehearsal",
-                 marks={"foam": 4, "glass": 7, "brass": 2}),
-            clue("return_notice", "library", "Executed return deed",
-                 "Title passes to the coastal trust at midnight under the signed deed. The loss of the "
-                 "instrument triggers recovery under the same deed. Renegotiation requires both parties.",
-                 "loan_agreement"),
+                 "The shutter stayed shut between the two bells. A note in pencil says, ‘Latch still broken. "
+                 "Keep both handles down or it springs open.’", "light_rehearsal", "hold_shutter"),
+            clue("replica_invoice", "library", "Metalworker’s invoice",
+                 "Paid in cash by E. Ashford for a copy of the West Street bell. ‘Please deliver to the side door.’",
+                 "ashford_order"),
+            clue("packing_insert", "library", "Parcel insert",
+                 "The wrapper is addressed to E. Ashford. The metalworker left a note inside. "
+                 "‘Here’s your copy of the West Street bell. Take care with the paint.’", "ashford_order"),
+            clue("accession_card", "library", "Packing inventory card",
+                 "The packing table’s numbered bins for felt, glass and brass.", "box_sealed",
+                 marks={"felt": 4, "glass": 7, "brass": 2}),
+            clue("return_notice", "library", "Insurance notice",
+                 "Mercer’s insurance starts at seven tomorrow morning, when the carrier collects the bell. "
+                 "The policy only covers the trip.", "cover_begins"),
             clue("passage_plan", "security", "Passage and sightline plan",
-                 "The service recess has one entrance from the west passage. It takes most of the recital "
-                 "to travel between the music room and that entrance. The serving mirror looks from the "
-                 "recorder chair through the hatch to the floor behind the gallery screen.", "cue_rehearsal"),
+                 "The tray handle is in the passage behind the cabinet, a full minute from the recorder chair. "
+                 "The mirror by the recorder shows the floor behind the velvet screen.", "light_rehearsal"),
             clue("logger_plate", "security", "Recorder legend",
-                 "Set the three playback wheels to the cue colours in recital order.", "cue_rehearsal",
+                 "Use the lantern colours in show order to open the playback drawer.", "light_rehearsal",
                  marks={"slate": 8, "amber": 3, "white": 6}),
             clue("tray_log", "security", "Playback compartment",
-                 "The 9:12–9:13 strip has one complete out-and-back turn of the display tray. The strip keys "
-                 "the turn to the recessed handle. The glass-lift switch stayed closed throughout.",
-                 "exchange", "box_sealed", puzzle="recorder", title="Display tray timing strip"),
+                 "The cabinet tray turned out into the passage and back at 9:12. Nothing else moved on the cabinet "
+                 "between the photograph and the second bell.", "exchange", "box_sealed", puzzle="recorder",
+                 title="Cabinet movement strip"),
             clue("safe_plate", "study", "Safe index",
-                 "Set the three wheels from the mount inventory, in this order: brass, glass, foam.",
-                 "rider_delivery"),
-            clue("underwriting_rider", "study", "Safe papers",
-                 "C17 drew funds this afternoon against the original Meridian Dial, declared as the signer’s "
-                 "property. Tomorrow at 9 a.m. the lender checks the serial on the reverse. If the "
-                 "original cannot be produced, inspection is adjourned and the draw stands until review. "
-                 "The signer’s name is on a separate exhibition counterfoil.", "rider_delivery",
-                 puzzle="study_safe", title="C17 underwriting rider"),
+                 "Use the packing bin numbers from the library. Read them in this order, brass, glass, felt.",
+                 "letter_delivered"),
+            clue("teacher_letter", "study", "Safe papers",
+                 "‘The parents paid for West Street School. I hid their signed receipt under the felt on the bell’s "
+                 "base. If the sale goes ahead, lift the felt before anyone signs. Please. — Mrs Vale, School Secretary’",
+                 "letter_delivered", puzzle="study_safe", title="Mrs Vale’s letter"),
             clue("market_book", "study", "Merchant’s book",
-                 "Tomorrow’s private viewing is for Lot H, a hollow brass stage dial. The buyer has "
-                 "asked to see its prop screw before paying.", "sale_catalog"),
+                 "The Imperial Hotel offered fifty pounds for the old school bell. A note beside the offer says, "
+                 "‘Crane took their call at seven.’", "hotel_offer"),
             clue("duet_cylinder", "music", "Recital cylinder",
-                 "A continuous recording between the two bells. You recognize your voice alternating "
-                 "lines with Wells. Just before the first bell he asks whether the envelope he left you is sealed.",
-                 "duet_reading", "wage_envelope"),
+                 "Before the first bell, Wells whispers, ‘Keep that envelope sealed for me.’ Then your voices "
+                 "alternate without a break until the second bell.", "names_read", "petition_envelope"),
         ),
         puzzles=(
             Puzzle(id="study_safe", requires=("accession_card", "safe_plate"),
-                   digits=(("accession_card", "brass"), ("accession_card", "glass"), ("accession_card", "foam")),
-                   hint="The safe index gives an order. Use the mount inventory in the library for the numbers."),
+                   digits=(("accession_card", "brass"), ("accession_card", "glass"), ("accession_card", "felt")),
+                   hint="Follow the order on the safe index. The packing inventory in the library has the numbers."),
             Puzzle(id="recorder", requires=("cue_sheet", "logger_plate"),
                    digits=(("logger_plate", "white"), ("logger_plate", "slate"), ("logger_plate", "amber")),
-                   hint="Read the lantern cue sheet in the gallery from first cue to last, then translate the colours here."),
+                   hint="The gallery cue sheet puts the colours in order. The recorder legend gives their numbers."),
         ),
         knowledge=(
             Knowledge(
-                suspect_id="curator", objective="Protect the museum’s reputation. Separate what you personally saw from speculation.",
-                concern="Crane left his security post to operate a recital hood he had failed to repair.",
-                relationships={"collector": "She values your advice about conservation.",
-                               "investor": "Mercer helped fund the exhibition. You keep the relationship professional."},
-                phrases=(Phrase(id="pause", text="Let me be precise."),
-                         Phrase(id="deflect", text="I would prefer to speak to something I can verify.")),
+                suspect_id="curator", objective="Be exact about the exhibits. Own up when the evidence speaks for itself.",
+                concern="Crane left his post to hold the broken shutter shut and fears Mercer will sack him.",
+                relationships={"collector": "She trusts you to look after the pieces she lends.",
+                               "investor": "You rely on his family to keep the exhibition open.",
+                               "butler": "Wells takes the blame for too much in this house."},
+                phrases=(Phrase(id="pause", text="All right. Put it down as I say it."),
+                         Phrase(id="deflect", text="I’d need something firmer before I answered that.")),
                 claims=(
                     Claim(id="curator_alibi", topic="alibi", kind="cover_story",
-                          text="I was in the study checking papers through the recital. I told the staff I’d be at the desk.",
-                          ledger_ids=("hold_hood",)),
-                    Claim(id="curator_c17", topic="rider", kind="observation",
-                          text="I witnessed Mercer sign the counterfoil marked C17. He asked whether inspection would "
-                               "be adjourned if the dial went missing. I thought he was asking about insurance.",
-                          ledger_ids=("rider_delivery",), gates=(Gate(present=("underwriting_rider",)),)),
+                          text="I was in the study through the reading. I’d told Mercer I’d stay with his papers.",
+                          ledger_ids=("hold_shutter",)),
+                    Claim(id="curator_letter", topic="letter", kind="observation",
+                          text="I showed Mercer that letter three days ago. He said the buyers would walk "
+                               "away if they saw the receipt. Then he said his men were owed a week’s wages.",
+                          ledger_ids=("letter_delivered",), gates=(Gate(present=("teacher_letter",)),)),
+                    Claim(id="curator_offer", topic="sale", kind="observation",
+                          text="The hotel called to withdraw its offer. They’d found another bell in York. "
+                               "I took the call myself.", ledger_ids=("hotel_offer",),
+                          gates=(Gate(present=("market_book",)),)),
                     Claim(id="curator_post", topic="alibi", kind="admission",
-                          text="Yes, I left the study and held the hood. I was meant to repair that spring before the show. "
-                               "I didn’t want the patron to know I’d manned it myself.",
-                          ledger_ids=("hold_hood",), gates=(Gate(present=("collector_rope",)),),
+                          text="I left the study to hold the shutter. I’d promised Wells I’d fix the latch. "
+                               "If the lights came up in the middle of the names, he’d have got the blame again.",
+                          ledger_ids=("hold_shutter",), gates=(Gate(present=("collector_lantern",)),),
                           supersedes=("curator_alibi",)),
                 ),
             ),
             Knowledge(
-                suspect_id="collector", objective="Keep private arrangements to yourself until faced with relevant evidence.",
-                concern="Ashford feared the patron would bar her from future loans for mocking the recital with a miniature performance.",
-                relationships={"curator": "Crane has caught you bending exhibition rules before. You still trust his eye for restoration.",
-                               "investor": "Mercer treated your purchase offer as an insult."},
-                phrases=(Phrase(id="pause", text="Well, you’ve done your reading."),
-                         Phrase(id="deflect", text="I’m afraid I can’t give you the answer you’re after.")),
+                suspect_id="collector", objective="Keep family business private. Answer plainly when asked about what you saw.",
+                concern="Nell is moving to her father's. Ashford wanted to give her a keepsake in private, without questions about the separation.",
+                relationships={"curator": "You trust him with your collection. He’s rather hard on himself.",
+                               "butler": "He is good at giving people a little privacy.",
+                               "investor": "You’ve argued with him about closing the school."},
+                phrases=(Phrase(id="pause", text="I was hoping to do this quietly."),
+                         Phrase(id="deflect", text="What exactly do you want me to answer?")),
                 claims=(
                     Claim(id="collector_alibi", topic="alibi", kind="cover_story",
-                          text="I had a seat in the front row. Ask anyone who wasn’t busy watching the lantern.",
-                          ledger_ids=("behind_screen",)),
+                          text="I was in the front row through the reading. I had a seat on the aisle.",
+                          ledger_ids=("nell_gift",)),
                     Claim(id="collector_prop", topic="replica", kind="admission",
-                          text="Lot H was mine. It was a hollow stage prop with a removable screw. During the recital "
-                               "I was behind the screen putting its rim back on. The last thing I wanted was a photograph.",
-                          ledger_ids=("stage_order", "behind_screen"),
+                          text="I had a bell made for Nell, small enough to fit in her palm. She’s moving to her "
+                               "father’s and wanted something from school to take with her. I wrapped it behind "
+                               "the screen by the lantern. I didn’t want the whole room asking why she was leaving.",
+                          ledger_ids=("ashford_order", "nell_gift"),
                           gates=(Gate(present=("replica_invoice",)), Gate(present=("packing_insert",))),
                           supersedes=("collector_alibi",)),
-                    Claim(id="collector_rope", topic="hood", kind="observation",
-                          text="From behind the screen I could see the small inspection lamp inside the hood. Crane’s "
-                               "face was in it from bell to bell. Both his hands were on the hood handles. "
-                               "He couldn’t have slipped away between bells.",
-                          ledger_ids=("hold_hood",),
-                          gates=(Gate(present=("cue_sheet",), recorded=("collector_prop",)),
-                                 Gate(present=("shutter_trace",), recorded=("collector_prop",)))),
+                    Claim(id="collector_lantern", topic="hood", kind="observation",
+                          text="I could see Crane from behind the screen. The little lamp lit his face. "
+                               "He had both hands on the shutter from the first bell to the second.",
+                          ledger_ids=("hold_shutter", "nell_gift"),
+                          gates=(Gate(present=("shutter_trace",), recorded=("collector_prop",)),)),
                 ),
             ),
             Knowledge(
-                suspect_id="butler", objective="Protect staff privacy and be precise about what you could see from your station.",
-                concern="Wells asked the player to witness a wage petition after staff pay went missing.",
-                relationships={"curator": "Crane has defended the staff before. You would still contradict him if pressed.",
-                               "collector": "You know her as a regular guest of the household.",
-                               "player": "You trust this guest to treat household business discreetly."},
-                phrases=(Phrase(id="pause", text="If you’re putting that on the record, please get it right."),
-                         Phrase(id="deflect", text="I can only answer for what I saw.")),
+                suspect_id="butler", objective="Protect the guests’ confidence. Say what you saw from your own chair.",
+                concern="Wells helped the West Street families circulate a petition and fears becoming the reason it is dismissed.",
+                relationships={"curator": "He’ll lend a hand when a job needs doing.",
+                               "collector": "You’ve known her and Nell since Nell was small.",
+                               "player": "You expected this guest to remember the names the others had forgotten."},
+                phrases=(Phrase(id="pause", text="If we’re putting it on the record."),
+                         Phrase(id="deflect", text="I can answer for what I saw from my chair.")),
                 claims=(
                     Claim(id="butler_alibi", topic="alibi", kind="observation",
-                          text="I worked the cylinder with you through both bells. You had your back to the serving hatch. "
-                               "I was looking straight at it.", ledger_ids=("duet_reading",)),
+                          text="You and I read every name between those bells. Your chair faced the list. "
+                               "Mine faced the mirror.", ledger_ids=("names_read",)),
                     Claim(id="butler_envelope", topic="envelope", kind="admission",
-                          text="The envelope held a wage petition. I asked you to witness the seal. I kept it quiet "
-                               "because the other staff had signed it.", ledger_ids=("wage_envelope",),
+                          text="It was a petition to keep West Street open. Some of the names are staff here. "
+                               "I’d promised to keep them out of Mr Mercer’s hands.", ledger_ids=("petition_envelope",),
                           gates=(Gate(present=("duet_cylinder",)),)),
                     Claim(id="butler_mirror", topic="mirror", kind="observation",
-                          text="The serving mirror showed Ashford behind the velvet screen the whole time you read. "
-                               "I watched her turn the tiny screws on a hollow dial through the reading. "
-                               "She was still there at the second bell.", ledger_ids=("behind_screen", "duet_reading"),
+                          text="I saw Mrs Ashford in the mirror. She was folding paper around a little bell the whole time "
+                               "we read. At the second bell she pulled the ribbon tight with her teeth.",
+                          ledger_ids=("nell_gift", "names_read"),
                           gates=(Gate(present=("passage_plan", "collector_prop")),)),
                 ),
             ),
             Knowledge(
-                suspect_id="investor", objective="Defend your account and steer the discussion toward the loan documents or other guests’ interests.",
-                concern="Mercer’s firm would have to repay a draw it could not cover if the collateral pledge failed.",
-                relationships={"curator": "You know him through your sponsorship of the exhibition.",
-                               "collector": "You and Ashford disagree about whether exhibitions need private backers.",
-                               "player": "You know the guest from this evening’s gathering."},
-                phrases=(Phrase(id="pause", text="You can understand how that might look."),
-                         Phrase(id="deflect", text="I’m afraid I can’t oblige you on that point.")),
+                suspect_id="investor", objective="Stay courteous and keep the discussion on what the others can account for.",
+                concern="Mercer needs tomorrow's school sale to cover the mill payroll.",
+                relationships={"curator": "You’ve left the exhibition in his hands for years.",
+                               "collector": "You and Ashford have different ideas about what the town can afford.",
+                               "player": "You know West Street trusts this guest to speak for them."},
+                phrases=(Phrase(id="pause", text="I hope you’ll put the same question to everyone."),
+                         Phrase(id="deflect", text="What bearing would that have on the missing bell?")),
                 claims=(
                     Claim(id="investor_alibi", topic="alibi", kind="cover_story",
-                          text="I stayed at the end of the west passage. I didn’t touch the display. In the dark I "
-                               "couldn’t see if anyone passed me.", ledger_ids=("exchange",)),
+                          text="I was at the far end of the passage. I stayed put when the lights went down. "
+                               "Anybody could have gone past me in there.", ledger_ids=("exchange",)),
                     Claim(id="investor_envelope", topic="envelope", kind="observation",
-                          text="Wells handed you a sealed envelope before the bell. You put it away as soon as I approached.",
-                          ledger_ids=("wage_envelope",)),
+                          text="Before the reading, Wells handed you an envelope. You put it away when I came over.",
+                          ledger_ids=("petition_envelope",)),
                     Claim(id="investor_market", topic="sale", kind="belief",
-                          text="I’d want to know what Ashford planned to show that buyer. She’s been asking about the dial all week."),
+                          text="The hotel had its eye on that bell. Fifty pounds would tempt somebody who needed it."),
                 ),
             ),
         ),
@@ -267,37 +280,32 @@ def reference_case() -> CaseDefinition:
             Rule(requires=("display_case", "tray_log"), methods=("early_switch", "tray_exchange")),
             Rule(requires=("duet_cylinder", "passage_plan"), suspects=("curator", "collector", "investor")),
             Rule(requires=("passage_plan", "butler_mirror"), suspects=("curator", "butler", "investor")),
-            Rule(requires=("cue_sheet", "collector_rope"), suspects=("collector", "butler", "investor")),
-            Rule(requires=("shutter_trace", "collector_rope"), suspects=("collector", "butler", "investor")),
-            Rule(requires=("return_notice",), motives=("private_sale", "delay_audit")),
-            Rule(requires=("underwriting_rider", "curator_c17", "market_book", "replica_invoice"),
-                 motives=("delay_audit", "block_return")),
-            Rule(requires=("underwriting_rider", "curator_c17", "market_book", "packing_insert"),
-                 motives=("delay_audit", "block_return")),
+            Rule(requires=("shutter_trace", "collector_lantern"), suspects=("collector", "butler", "investor")),
+            Rule(requires=("return_notice",), motives=("private_sale", "hide_receipt")),
+            Rule(requires=("teacher_letter", "curator_letter", "market_book", "curator_offer"),
+                 motives=("hide_receipt", "insurance")),
         ),
         proof=(
             ProofGroup(alternatives=(("opening_plate", "display_case", "tray_log"),)),
             ProofGroup(alternatives=(("duet_cylinder", "passage_plan", "butler_mirror"),)),
-            ProofGroup(alternatives=(("cue_sheet", "collector_rope"), ("shutter_trace", "collector_rope"))),
-            ProofGroup(alternatives=(
-                ("return_notice", "underwriting_rider", "curator_c17", "market_book", "replica_invoice"),
-                ("return_notice", "underwriting_rider", "curator_c17", "market_book", "packing_insert"),
-            )),
+            ProofGroup(alternatives=(("shutter_trace", "collector_lantern"),)),
+            ProofGroup(alternatives=(("return_notice", "teacher_letter", "curator_letter", "market_book", "curator_offer"),)),
         ),
         checkpoints=(
             Checkpoint(at=3, options=(
                 EventOption(id="envelope_doubt", actor_id="investor", target_id="player",
-                            claim="You pocketed something Wells passed you before the bell. Who can place you during the blackout?",
+                            claim="You took something from Wells before the lights went down. You’d already signed "
+                                  "for the bell. Can anyone say where you were when it went missing?",
                             requires=("opening_plate",), counterproof=(("duet_cylinder",), ("butler_alibi",)),
                             allows_personal_alibi=True),
             )),
             Checkpoint(at=8, options=(
                 EventOption(id="replica_doubt", actor_id="curator", target_id="collector",
-                            claim="Ashford ordered a copy and kept it out of sight. I’d like her to answer for that.",
+                            claim="Evelyn, you ordered a copy of that bell. I’d like to know where it is now.",
                             requires=("replica_invoice",),
                             counterproof=(("display_case", "collector_prop", "replica_invoice"),)),
                 EventOption(id="passage_doubt", actor_id="collector", target_id="investor",
-                            claim="Mercer puts himself in the west passage. That is awfully close to the service recess.",
+                            claim="Julian says he was in the passage. That puts him near the tray handle.",
                             requires=("investor_alibi", "passage_plan")),
             )),
         ),

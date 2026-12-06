@@ -115,7 +115,7 @@ async function bookRoundTrip() {
   await click("#ac-pin");
   await ui(() => {
     const note = document.querySelector("#ac-note");
-    note.value = "Before the first bell. Compare the rim under the lantern.";
+    note.value = "Before the first bell. Compare the dent in the photograph.";
     note.dispatchEvent(new Event("input"));
   });
   await click("#ac-save-note");
@@ -135,7 +135,7 @@ async function bookRoundTrip() {
   await click("#tab-interview");
   await click("#tab-casebook");
   assert.match(await read(".ac-timeline-list li:first-child"), /Lantern cue sheet|Opening photograph/);
-  assert.match(await read(".ac-timeline-list"), /Compare the rim/);
+  assert.match(await read(".ac-timeline-list"), /Compare the dent/);
 }
 
 async function play({wrong = false, mobile = false} = {}) {
@@ -157,7 +157,7 @@ async function play({wrong = false, mobile = false} = {}) {
   assert.equal(await ui(() => document.querySelectorAll(".ac-rooms button").length), fixtures.opening.rooms.length);
   assert.equal(await read("#ac-inspection-title"), "Look closer");
   assert.equal(await ui(() => writes.filter(({name}) => name === "inspect").length), 0);
-  assert.doesNotMatch(await read("#panel"), /smooth rim/);
+  assert.doesNotMatch(await read("#panel"), /smooth lip/);
   if (!mobile) await screenshot("01-exhibition-gallery");
   else {
     assert.equal(await ui(() => document.documentElement.scrollWidth), 390);
@@ -194,7 +194,7 @@ async function play({wrong = false, mobile = false} = {}) {
           assert.equal(hit, true);
           await click("#" + body.object_id);
           assert.equal(await ui(() => document.activeElement.id), "ac-inspection-title");
-          assert.doesNotMatch(await read("#ac-inspection"), /smooth rim/);
+          assert.doesNotMatch(await read("#ac-inspection"), /smooth lip/);
         } else await click("#" + body.object_id);
       }
       await click("#ac-examine");
@@ -315,7 +315,7 @@ async function play({wrong = false, mobile = false} = {}) {
     if (!mobile && !wrong) await screenshot("07-reconstruction-spoilers", true);
     assert.equal(await read("#tab-explore"), undefined);
     await click("#tab-casebook");
-    assert.match(await read(".ac-timeline-list"), /Compare the rim/);
+    assert.match(await read(".ac-timeline-list"), /Compare the dent/);
     assert.equal(await read("#ac-pin"), undefined);
   }
 }

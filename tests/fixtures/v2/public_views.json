@@ -6,35 +6,35 @@
     "source": "handcrafted",
     "interview_mode": "scripted",
     "director_mode": "scripted",
-    "title": "The Meridian at Blackwood",
-    "briefing": "The Meridian Dial, a brass tide instrument on loan to Blackwood Manor, went on display before tonight’s lantern recital. At the end of the recital, the dial in the case was a copy. The other guests are taking accounts before the household calls the constable. You were invited to read the tide table aloud, and your movements are under scrutiny too.",
-    "player_alibi": "You spent the entire blackout in the music room with Thomas Wells. You read the tide table while he worked the cylinder recorder and read back every line. Your chair faced the music stand.",
+    "title": "The Bell for West Street",
+    "briefing": "The bell you rang on your last day at West Street School has been stolen from Blackwood Manor. You came tonight to take it home. The families trying to reopen the school asked you to sign for it, and your signature is already on the handover. There’s a copy under the glass now. Before the constable arrives, find out who took the bell you promised to bring back.",
+    "player_alibi": "You spent the entire blackout in the music room with Thomas Wells. You took turns reading the names of former pupils into the recorder. He read the very first name and you read the last.",
     "current_room_id": "gallery",
     "rooms": [
       {
         "id": "gallery",
         "name": "Exhibition Gallery",
-        "description": "A lantern hangs over the display. A velvet screen divides it from the serving hatch."
+        "description": "Somebody has left flowers by the glass. A velvet screen hides the lantern shutter."
       },
       {
         "id": "library",
         "name": "Library",
-        "description": "The exhibition’s shipping papers share a table with old accession records."
+        "description": "The packing table is still covered in parcels for the guests."
       },
       {
         "id": "security",
         "name": "Security Office",
-        "description": "Paper timing drums track the lantern and the old exhibition cabinet."
+        "description": "A narrow desk sits beneath a plan of the old house."
       },
       {
         "id": "study",
         "name": "Private Study",
-        "description": "A dial safe sits below the merchant’s book."
+        "description": "A banker’s lamp lights an order book. The safe is set into the wall."
       },
       {
         "id": "music",
         "name": "Music Room",
-        "description": "A cylinder recorder sits between two chairs. A serving mirror faces the far wall."
+        "description": "The list of names is still on your chair. The recorder sits between the two seats."
       }
     ],
     "objects": [
@@ -73,7 +73,7 @@
       {
         "id": "prop_replica_invoice",
         "room_id": "library",
-        "name": "Theatre invoice",
+        "name": "Metalworker’s invoice",
         "puzzle_id": null,
         "unlocked": true,
         "collected": false
@@ -81,7 +81,7 @@
       {
         "id": "prop_packing_insert",
         "room_id": "library",
-        "name": "Empty shipping insert",
+        "name": "Parcel insert",
         "puzzle_id": null,
         "unlocked": true,
         "collected": false
@@ -89,7 +89,7 @@
       {
         "id": "prop_accession_card",
         "room_id": "library",
-        "name": "Mount inventory",
+        "name": "Packing inventory card",
         "puzzle_id": null,
         "unlocked": true,
         "collected": false
@@ -97,7 +97,7 @@
       {
         "id": "prop_return_notice",
         "room_id": "library",
-        "name": "Executed return deed",
+        "name": "Insurance notice",
         "puzzle_id": null,
         "unlocked": true,
         "collected": false
@@ -135,7 +135,7 @@
         "collected": false
       },
       {
-        "id": "prop_underwriting_rider",
+        "id": "prop_teacher_letter",
         "room_id": "study",
         "name": "Safe papers",
         "puzzle_id": "study_safe",
@@ -164,53 +164,53 @@
         "id": "curator",
         "name": "Edward Crane",
         "role": "Curator",
-        "introduction": "He catalogued the dial and arranged the lantern recital."
+        "introduction": "He put the exhibition together. He used to let you into the gallery before opening."
       },
       {
         "id": "collector",
         "name": "Evelyn Ashford",
         "role": "Collector",
-        "introduction": "She tried to buy the dial before the loan was announced."
+        "introduction": "She lent pieces from her collection for the show. Her daughter Nell went to West Street too."
       },
       {
         "id": "butler",
         "name": "Thomas Wells",
         "role": "Butler",
-        "introduction": "He knows the house and prepared its rooms for the recital."
+        "introduction": "He takes care of the house. He offered to record the names with you tonight."
       },
       {
         "id": "investor",
         "name": "Julian Mercer",
         "role": "Investor",
-        "introduction": "His firm paid for tonight’s exhibition and secured the display cabinet."
+        "introduction": "His family lent the bell. He’s due to sign the sale of the old school building tomorrow."
       }
     ],
     "methods": [
       {
         "id": "early_switch",
-        "label": "Substituted a replica before the exhibition opened"
+        "label": "Put a copy in the cabinet before the photograph"
       },
       {
         "id": "lift_glass",
-        "label": "Lifted the display glass during the blackout"
+        "label": "Lifted the glass and switched the bells"
       },
       {
         "id": "tray_exchange",
-        "label": "Exchanged the dial through the service tray"
+        "label": "Switched the bells on the cabinet’s serving tray"
       }
     ],
     "motives": [
       {
         "id": "private_sale",
-        "label": "Complete a private sale of the original"
+        "label": "Sell the bell to the hotel"
       },
       {
-        "id": "delay_audit",
-        "label": "Delay a collateral inspection"
+        "id": "hide_receipt",
+        "label": "Protect the school sale"
       },
       {
-        "id": "block_return",
-        "label": "Prevent the dial’s return to the lending trust"
+        "id": "insurance",
+        "label": "Collect insurance on the missing bell"
       }
     ],
     "evidence": [],
@@ -243,7 +243,7 @@
       "sequence": 1,
       "suspect_id": "collector",
       "question": "Where were you during the blackout?",
-      "reply": "I had a seat in the front row. Ask anyone who wasn’t busy watching the lantern.",
+      "reply": "I was in the front row through the reading. I had a seat on the aisle.",
       "attitude": "guarded",
       "claim_ids": [
         "collector_alibi"
@@ -256,35 +256,35 @@
       "source": "handcrafted",
       "interview_mode": "scripted",
       "director_mode": "scripted",
-      "title": "The Meridian at Blackwood",
-      "briefing": "The Meridian Dial, a brass tide instrument on loan to Blackwood Manor, went on display before tonight’s lantern recital. At the end of the recital, the dial in the case was a copy. The other guests are taking accounts before the household calls the constable. You were invited to read the tide table aloud, and your movements are under scrutiny too.",
-      "player_alibi": "You spent the entire blackout in the music room with Thomas Wells. You read the tide table while he worked the cylinder recorder and read back every line. Your chair faced the music stand.",
+      "title": "The Bell for West Street",
+      "briefing": "The bell you rang on your last day at West Street School has been stolen from Blackwood Manor. You came tonight to take it home. The families trying to reopen the school asked you to sign for it, and your signature is already on the handover. There’s a copy under the glass now. Before the constable arrives, find out who took the bell you promised to bring back.",
+      "player_alibi": "You spent the entire blackout in the music room with Thomas Wells. You took turns reading the names of former pupils into the recorder. He read the very first name and you read the last.",
       "current_room_id": "gallery",
       "rooms": [
         {
           "id": "gallery",
           "name": "Exhibition Gallery",
-          "description": "A lantern hangs over the display. A velvet screen divides it from the serving hatch."
+          "description": "Somebody has left flowers by the glass. A velvet screen hides the lantern shutter."
         },
         {
           "id": "library",
           "name": "Library",
-          "description": "The exhibition’s shipping papers share a table with old accession records."
+          "description": "The packing table is still covered in parcels for the guests."
         },
         {
           "id": "security",
           "name": "Security Office",
-          "description": "Paper timing drums track the lantern and the old exhibition cabinet."
+          "description": "A narrow desk sits beneath a plan of the old house."
         },
         {
           "id": "study",
           "name": "Private Study",
-          "description": "A dial safe sits below the merchant’s book."
+          "description": "A banker’s lamp lights an order book. The safe is set into the wall."
         },
         {
           "id": "music",
           "name": "Music Room",
-          "description": "A cylinder recorder sits between two chairs. A serving mirror faces the far wall."
+          "description": "The list of names is still on your chair. The recorder sits between the two seats."
         }
       ],
       "objects": [
@@ -318,12 +318,12 @@
           "name": "Lantern drum slip",
           "puzzle_id": null,
           "unlocked": true,
-          "collected": false
+          "collected": true
         },
         {
           "id": "prop_replica_invoice",
           "room_id": "library",
-          "name": "Theatre invoice",
+          "name": "Metalworker’s invoice",
           "puzzle_id": null,
           "unlocked": true,
           "collected": false
@@ -331,7 +331,7 @@
         {
           "id": "prop_packing_insert",
           "room_id": "library",
-          "name": "Empty shipping insert",
+          "name": "Parcel insert",
           "puzzle_id": null,
           "unlocked": true,
           "collected": false
@@ -339,7 +339,7 @@
         {
           "id": "prop_accession_card",
           "room_id": "library",
-          "name": "Mount inventory",
+          "name": "Packing inventory card",
           "puzzle_id": null,
           "unlocked": true,
           "collected": false
@@ -347,7 +347,7 @@
         {
           "id": "prop_return_notice",
           "room_id": "library",
-          "name": "Executed return deed",
+          "name": "Insurance notice",
           "puzzle_id": null,
           "unlocked": true,
           "collected": false
@@ -385,7 +385,7 @@
           "collected": false
         },
         {
-          "id": "prop_underwriting_rider",
+          "id": "prop_teacher_letter",
           "room_id": "study",
           "name": "Safe papers",
           "puzzle_id": "study_safe",
@@ -414,53 +414,53 @@
           "id": "curator",
           "name": "Edward Crane",
           "role": "Curator",
-          "introduction": "He catalogued the dial and arranged the lantern recital."
+          "introduction": "He put the exhibition together. He used to let you into the gallery before opening."
         },
         {
           "id": "collector",
           "name": "Evelyn Ashford",
           "role": "Collector",
-          "introduction": "She tried to buy the dial before the loan was announced."
+          "introduction": "She lent pieces from her collection for the show. Her daughter Nell went to West Street too."
         },
         {
           "id": "butler",
           "name": "Thomas Wells",
           "role": "Butler",
-          "introduction": "He knows the house and prepared its rooms for the recital."
+          "introduction": "He takes care of the house. He offered to record the names with you tonight."
         },
         {
           "id": "investor",
           "name": "Julian Mercer",
           "role": "Investor",
-          "introduction": "His firm paid for tonight’s exhibition and secured the display cabinet."
+          "introduction": "His family lent the bell. He’s due to sign the sale of the old school building tomorrow."
         }
       ],
       "methods": [
         {
           "id": "early_switch",
-          "label": "Substituted a replica before the exhibition opened"
+          "label": "Put a copy in the cabinet before the photograph"
         },
         {
           "id": "lift_glass",
-          "label": "Lifted the display glass during the blackout"
+          "label": "Lifted the glass and switched the bells"
         },
         {
           "id": "tray_exchange",
-          "label": "Exchanged the dial through the service tray"
+          "label": "Switched the bells on the cabinet’s serving tray"
         }
       ],
       "motives": [
         {
           "id": "private_sale",
-          "label": "Complete a private sale of the original"
+          "label": "Sell the bell to the hotel"
         },
         {
-          "id": "delay_audit",
-          "label": "Delay a collateral inspection"
+          "id": "hide_receipt",
+          "label": "Protect the school sale"
         },
         {
-          "id": "block_return",
-          "label": "Prevent the dial’s return to the lending trust"
+          "id": "insurance",
+          "label": "Collect insurance on the missing bell"
         }
       ],
       "evidence": [
@@ -469,28 +469,35 @@
           "room_id": "gallery",
           "object_id": "prop_display_case",
           "title": "Display cabinet",
-          "text": "The dial has a smooth rim and feels solid. A wax bridge still spans the join between the glass and its frame. The recessed service tray runs beneath that seam."
+          "text": "The bell under the glass has a smooth lip. The wax seal across the glass is whole."
         },
         {
           "id": "cue_sheet",
           "room_id": "gallery",
           "object_id": "prop_cue_sheet",
           "title": "Lantern cue sheet",
-          "text": "From first bell to last bell (9:12–9:13), someone must hold the spring-loaded hood shut with both hands on the gallery floor. Letting go interrupts the blackout. Recorder playback follows the lighting cues in this order: white, slate, amber."
+          "text": "Names read in darkness from the first bell at 9:12 to the second at 9:13. Recorder colours in order are white, slate, amber."
         },
         {
           "id": "opening_plate",
           "room_id": "gallery",
           "object_id": "prop_opening_plate",
           "title": "Opening photograph",
-          "text": "The 9:06 plate shows the dial through the cabinet glass. A split maker’s punch interrupts the rim just beside the noon mark."
+          "text": "At 9:06 the bell was already under the glass. You can see the dent from the day a pupil dropped it in the school yard."
+        },
+        {
+          "id": "shutter_trace",
+          "room_id": "gallery",
+          "object_id": "prop_shutter_trace",
+          "title": "Lantern drum slip",
+          "text": "The shutter stayed shut between the two bells. A note in pencil says, ‘Latch still broken. Keep both handles down or it springs open.’"
         }
       ],
       "claims": [
         {
           "id": "collector_alibi",
           "suspect_id": "collector",
-          "text": "I had a seat in the front row. Ask anyone who wasn’t busy watching the lantern.",
+          "text": "I was in the front row through the reading. I had a seat on the aisle.",
           "superseded": false
         }
       ],
@@ -499,7 +506,7 @@
           "sequence": 1,
           "suspect_id": "collector",
           "question": "Where were you during the blackout?",
-          "reply": "I had a seat in the front row. Ask anyone who wasn’t busy watching the lantern.",
+          "reply": "I was in the front row through the reading. I had a seat on the aisle.",
           "attitude": "guarded",
           "claim_ids": [
             "collector_alibi"
@@ -511,7 +518,7 @@
           "id": "envelope_doubt",
           "actor_id": "investor",
           "target_id": "player",
-          "claim": "You pocketed something Wells passed you before the bell. Who can place you during the blackout?",
+          "claim": "You took something from Wells before the lights went down. You’d already signed for the bell. Can anyone say where you were when it went missing?",
           "status": "deferred",
           "response": null
         }
@@ -524,8 +531,8 @@
         "player": 2
       },
       "progress": {
-        "actions": 5,
-        "discoveries": 3,
+        "actions": 6,
+        "discoveries": 4,
         "recorded_claims": 1,
         "interview_turns": 1
       },

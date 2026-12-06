@@ -62,8 +62,8 @@ def test_verified_conversation_uses_scoped_profile_and_memory_without_filing_cla
     initial = session.view()
     exchanges = (
         ("Who are you and what do you do?", "Thomas Wells. I’m the butler here."),
-        ("How do you know Edward Crane?", "I know Crane through the house. He has stood up for the staff before."),
-        ("You said you work here. Are you in charge of the rooms?", "I did. I’m the butler and prepared the rooms for the recital."),
+        ("How do you know Edward Crane?", "Crane works on the exhibition. He’s always willing to lend a hand."),
+        ("You said you work here. Are you in charge of the rooms?", "Yes, I look after the house."),
     )
     for i, (question, wording) in enumerate(exchanges):
         inquiry = request("butler", question)
@@ -104,8 +104,8 @@ def test_reviewed_paraphrase_records_canonical_admission_and_retracts_old_claim(
     session.inspect("prop_replica_invoice")
     inquiry = request("collector", "The invoice is yours. Where were you really?", "replica_invoice")
     wording = (
-        "All right, Lot H was mine. It’s a hollow stage prop with a removable screw. "
-        "I was putting its rim back on behind the screen during the recital, away from the cameras."
+        "I paid for a little bell for Nell to take when she moves in with her father. It fit in her hand. "
+        "I wrapped it behind the lantern screen during the reading. I wanted to spare her the questions."
     )
 
     async def verify(candidate):
@@ -139,7 +139,7 @@ def test_preflight_rejects_unpresented_or_foreign_claims_before_calling_verifier
     async def verify(_):
         pytest.fail("Invalid selections must fail before wording review")
 
-    for id in ("collector_prop", "curator_c17"):
+    for id in ("collector_prop", "curator_letter"):
         with pytest.raises(ReplyRejected):
             review(session, request("collector", "Tell me the truth."), proposed("I’ll tell you.", id), verify)
     assert session.view() == before
@@ -147,9 +147,9 @@ def test_preflight_rejects_unpresented_or_foreign_claims_before_calling_verifier
 
 @pytest.mark.parametrize("wording,code", [
     ("I work for the king as his locksmith.", "unsupported_assertion"),
-    ("The combination is printed in the staff wage petition.", "unauthorized_disclosure"),
+    ("The combination is printed on the petition to keep West Street open.", "unauthorized_disclosure"),
     ("I was in the front row all evening. I never handled the replica.", "contradiction"),
-    ("I'll admit it. I took the dial.", "false_admission"),
+    ("I'll admit it. I took the school bell.", "false_admission"),
     ("Words chosen to evade a clear interpretation.", "uncertain"),
 ])
 def test_semantic_rejections_discard_entire_turn(wording, code):

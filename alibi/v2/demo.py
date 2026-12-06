@@ -8,13 +8,13 @@ from alibi.v2.contracts import (
 from alibi.v2.reference import reference_case
 
 TOPICS = {
-    "alibi": {"alibi", "where", "recital", "blackout", "station", "study", "west", "passage", "reading", "row", "seat", "desk"},
-    "replica": {"replica", "prop", "screw", "ashford", "copy", "invoice", "packing"},
-    "rider": {"rider", "c17", "pledge", "borrower", "collateral", "signed", "counterfoil", "audit"},
-    "hood": {"hood", "rope", "crane", "shutter", "lamp", "handles", "spring"},
-    "mirror": {"mirror", "hatch", "screen", "ashford", "sightline"},
-    "envelope": {"envelope", "sealed", "wage", "petition"},
-    "sale": {"buyer", "sale", "market", "merchant"},
+    "alibi": {"alibi", "where", "recital", "blackout", "study", "passage", "reading", "row", "seat", "aisle", "names"},
+    "replica": {"replica", "copy", "invoice", "metalworker", "parcel", "wrapper", "paint", "nell", "gift", "wrapping"},
+    "letter": {"letter", "vale", "receipt", "buyers", "felt", "wages", "payroll"},
+    "hood": {"hood", "lantern", "crane", "shutter", "lamp", "handles", "latch", "held", "holding"},
+    "mirror": {"mirror", "screen", "ashford", "evelyn", "sightline", "reflection", "ribbon"},
+    "envelope": {"envelope", "sealed", "petition"},
+    "sale": {"buyer", "sale", "book", "merchant", "hotel", "offer", "call", "pounds"},
 }
 
 
