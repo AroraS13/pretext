@@ -86,9 +86,9 @@ def _passages(case: CaseDefinition) -> dict[str, str]:
 
 async def assess_fidelity(
     authoritative: CaseDefinition, candidate: CaseDefinition, verifier: FidelityVerifier, *,
-    timeout: float = FIDELITY_TIMEOUT,
+    timeout: float | None = FIDELITY_TIMEOUT,
 ) -> FidelityAssessment:
-    """Reject structural mutations first, then verify only changed slots against their own sources."""
+    """Verify authorized edits. A caller may supply an independent verifier deadline with timeout=None."""
     if authoritative.model_dump(exclude=_PROSE) != candidate.model_dump(exclude=_PROSE):
         return FidelityAssessment("structural_change")
 
@@ -122,7 +122,7 @@ async def assess_fidelity(
         return FidelityAssessment("invalid_input")
 
     try:
-        output = await asyncio.wait_for(verifier(passages), timeout=min(timeout, FIDELITY_TIMEOUT))
+        output = await asyncio.wait_for(verifier(passages), timeout=timeout)
         verdict = FidelityVerdict.model_validate(output.model_dump() if isinstance(output, FidelityVerdict) else output)
     except MODEL_TIMEOUT_ERRORS:
         return FidelityAssessment("timeout")

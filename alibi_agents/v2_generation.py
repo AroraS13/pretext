@@ -13,9 +13,10 @@ from time import monotonic
 from typing import Literal
 
 from agents import Agent, MaxTurnsExceeded, ModelBehaviorError, ModelRefusalError, RunConfig, RunContextWrapper, Runner
+from agents.exceptions import ModelTimeoutError
 from agents.retry import ModelRetrySettings
 from agents.usage import Usage
-from openai import APIConnectionError, APIStatusError
+from openai import APIConnectionError, APIStatusError, APITimeoutError
 from pydantic import ValidationError
 
 from alibi.v2.contracts import CaseDefinition, GenerationOutcome, TraceEvent
@@ -42,11 +43,32 @@ Role = Literal["generator", "writer", "verifier", "critic"]
 MAX_ATTEMPTS = 2
 MAX_TURNS = {"generator": 1, "writer": 1, "verifier": 1, "critic": MAX_BATCHES + 1}
 MAX_OUTPUT = {"generator": 2100, "writer": 3200, "verifier": 1800, "critic": 2400}
-STAGE_TIMEOUT = {"generator": 14.0, "writer": 18.0, "verifier": 13.0, "critic": 25.0}
-PROVIDER_TIMEOUT = {"generator": 13, "writer": 17, "verifier": 12, "critic": 12}
-PIPELINE_TIMEOUT = 68.0
-MAX_EVALUATION_DEADLINE = 150.0
 REJECTED_OUTPUT = (ModelBehaviorError, ModelRefusalError, MaxTurnsExceeded, ValidationError)
+
+
+@dataclass(frozen=True)
+class StageLimits:
+    seconds: float
+    provider_seconds: float
+
+
+@dataclass(frozen=True)
+class GenerationTimeouts:
+    deadline: float
+    generator: StageLimits
+    writer: StageLimits
+    verifier: StageLimits
+    critic: StageLimits
+
+
+SYNCHRONOUS_TIMEOUTS = GenerationTimeouts(
+    deadline=68.0, generator=StageLimits(14.0, 13.0), writer=StageLimits(18.0, 17.0),
+    verifier=StageLimits(13.0, 12.0), critic=StageLimits(25.0, 12.0),
+)
+EXTENDED_TIMEOUTS = GenerationTimeouts(
+    deadline=150.0, generator=StageLimits(30.0, 29.0), writer=StageLimits(40.0, 39.0),
+    verifier=StageLimits(30.0, 29.0), critic=StageLimits(50.0, 49.0),
+)
 
 MECHANISM = (
     "The exhibit is authentic at the first bell and taken from the rear shelf at the second. "
@@ -81,7 +103,7 @@ def generation_model(role: Role, *, override: str | None = None):
     model, settings = model_for(base_role)
     defaults = {"generator": FLASH_LITE_MODEL, "writer": FLASH_MODEL, "verifier": FLASH_MODEL, "critic": model.model}
     name = override or os.getenv(f"ALIBI_V2_{role.upper()}_MODEL") or defaults[role]
-    extra = {**settings.extra_args, "timeout": PROVIDER_TIMEOUT[role]}
+    extra = dict(settings.extra_args)
     if name != model.model:
         model = type(model)(model=name, api_key="unused")
         extra.pop("reasoning_effort", None)
@@ -98,30 +120,76 @@ def generation_model(role: Role, *, override: str | None = None):
         else:
             extra.pop("vertex_project", None)
             extra.pop("vertex_location", None)
-    return model, replace(settings, max_tokens=MAX_OUTPUT[role], extra_args=extra,
-                          retry=ModelRetrySettings(max_retries=0))
+    return model, replace(settings, max_tokens=MAX_OUTPUT[role], extra_args=extra)
 
 
 @dataclass
 class Stage:
     role: Role
+    limits: StageLimits | None = None
+    pipeline_deadline: float | None = None
     started: float = field(default_factory=monotonic)
     usage: Usage = field(default_factory=Usage)
+    timeout_seconds: float | None = field(init=False, default=None)
+    provider_timeout_seconds: float | None = field(init=False, default=None)
+    sdk_timeout_seconds: float | None = field(init=False, default=None)
+    timeout_boundary: str | None = field(init=False, default=None)
 
-    async def run(self, factory: ModelFactory, prompt: str, context, *, instructions, schema, timeout, tools=()):
-        if timeout <= 0:
+    async def run(self, factory: ModelFactory, prompt: str, context, *, instructions, schema, timeout=None, tools=()):
+        limits = self.limits or getattr(SYNCHRONOUS_TIMEOUTS, self.role)
+        stage_deadline = self.started + (limits.seconds if timeout is None else min(limits.seconds, timeout))
+        deadline = stage_deadline
+        boundary = "stage_deadline"
+        if self.pipeline_deadline is not None and self.pipeline_deadline <= stage_deadline:
+            deadline = self.pipeline_deadline
+            boundary = "pipeline_deadline"
+
+        remaining = deadline - monotonic()
+        self.timeout_seconds = max(0.0, remaining)
+        if remaining <= 0:
+            self.timeout_boundary = boundary
             raise TimeoutError
+
         model, settings = factory(self.role)
-        wrapper = RunContextWrapper(context=context, usage=self.usage)
-        result = await asyncio.wait_for(
-            Runner.run(
-                Agent(name=self.role, model=model, model_settings=settings, instructions=instructions,
-                      output_type=schema, tools=list(tools)),
-                prompt, context=wrapper, max_turns=MAX_TURNS[self.role],
-                run_config=RunConfig(tracing_disabled=True, trace_include_sensitive_data=False),
-            ),
-            timeout=timeout,
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            self.timeout_boundary = boundary
+            raise TimeoutError
+
+        # The SDK bounds each complete model request. LiteLLM also bounds transport
+        # waits. The outer stage deadline covers the sum of requests and tool work.
+        self.sdk_timeout_seconds = remaining
+        self.provider_timeout_seconds = min(limits.provider_seconds, remaining)
+        settings = replace(
+            settings, timeout=self.sdk_timeout_seconds, retry=ModelRetrySettings(max_retries=0),
+            extra_args={**(settings.extra_args or {}), "timeout": self.provider_timeout_seconds,
+                        "num_retries": 0, "max_retries": 0},
         )
+        agent = Agent(name=self.role, model=model, model_settings=settings, instructions=instructions,
+                      output_type=schema, tools=list(tools))
+        wrapper = RunContextWrapper(context=context, usage=self.usage)
+
+        async def run_sdk():
+            try:
+                return await Runner.run(
+                    agent, prompt, context=wrapper, max_turns=MAX_TURNS[self.role],
+                    run_config=RunConfig(tracing_disabled=True, trace_include_sensitive_data=False),
+                )
+            except ModelTimeoutError:
+                self.timeout_boundary = "sdk_request"
+                raise
+            except APITimeoutError:
+                self.timeout_boundary = "provider"
+                raise
+            except TimeoutError:
+                self.timeout_boundary = "model_request"
+                raise
+
+        try:
+            result = await asyncio.wait_for(run_sdk(), timeout=max(0.0, deadline - monotonic()))
+        except MODEL_TIMEOUT_ERRORS:
+            self.timeout_boundary = self.timeout_boundary or boundary
+            raise
         return schema.model_validate(result.final_output)
 
 
@@ -134,6 +202,10 @@ class GenerationMetric:
     requests: int
     input_tokens: int
     output_tokens: int
+    timeout_seconds: float | None
+    provider_timeout_seconds: float | None
+    sdk_timeout_seconds: float | None
+    timeout_boundary: str | None
 
 
 @dataclass
@@ -155,13 +227,17 @@ class GenerationRun:
         usage = stage.usage
         duration = round((monotonic() - stage.started) * 1000)
         self.metrics.append(GenerationMetric(stage.role, event, reason, duration, usage.requests,
-                                             usage.input_tokens, usage.output_tokens))
+                                             usage.input_tokens, usage.output_tokens, stage.timeout_seconds,
+                                             stage.provider_timeout_seconds, stage.sdk_timeout_seconds,
+                                             stage.timeout_boundary))
         self.trace.append(TraceEvent(role="critic" if stage.role == "critic" else "generator",
                                      event=event, duration_ms=duration, requests=usage.requests,
                                      input_tokens=usage.input_tokens, output_tokens=usage.output_tokens))
         logger.info(
-            "V2 %s %s reason=%s duration_ms=%s requests=%s input_tokens=%s output_tokens=%s",
+            "V2 %s %s reason=%s duration_ms=%s requests=%s input_tokens=%s output_tokens=%s "
+            "timeout_boundary=%s timeout_seconds=%s sdk_timeout_seconds=%s provider_timeout_seconds=%s",
             stage.role, event, reason, duration, usage.requests, usage.input_tokens, usage.output_tokens,
+            stage.timeout_boundary, stage.timeout_seconds, stage.sdk_timeout_seconds, stage.provider_timeout_seconds,
         )
 
 
@@ -172,12 +248,12 @@ class CaseReview:
     narrative_failure: NarrativeFailure | None
 
 
-async def review_case(case: CaseDefinition, factory: ModelFactory, stage: Stage, *, timeout: float) -> CaseReview:
+async def review_case(case: CaseDefinition, factory: ModelFactory, stage: Stage, *, timeout: float | None = None) -> CaseReview:
     session = GameSession(case)
     investigation = CriticInvestigation(session)
     verdict = await stage.run(
         factory, investigation.opening(), investigation, instructions=CRITIC_INSTRUCTIONS,
-        schema=NarrativeCriticVerdict, tools=(investigate,), timeout=min(timeout, STAGE_TIMEOUT["critic"]),
+        schema=NarrativeCriticVerdict, tools=(investigate,), timeout=timeout,
     )
     return CaseReview(verdict, review_filing(session, verdict), review_narrative(session.view(), verdict.narrative))
 
@@ -203,19 +279,25 @@ def provider_failure(error: Exception) -> str:
 
 class V2Generator:
     def __init__(self, model_factory: ModelFactory = generation_model, *, rng: Random | None = None,
-                 draft_timeout: float = STAGE_TIMEOUT["generator"], critic_timeout: float = STAGE_TIMEOUT["critic"]):
+                 draft_timeout: float | None = None, critic_timeout: float | None = None):
         self.model_factory = model_factory
         self.rng = rng if rng is not None else SystemRandom()
-        self.timeouts = {**STAGE_TIMEOUT, "generator": min(draft_timeout, STAGE_TIMEOUT["generator"]),
-                         "critic": min(critic_timeout, STAGE_TIMEOUT["critic"])}
+        self.timeout_overrides = {"generator": draft_timeout, "critic": critic_timeout}
 
-    async def architect(self, stage: Stage, timeout: float, *, feedback=None, prior=None) -> MysteryDraft:
+    def start_stage(self, role: Role, timeouts: GenerationTimeouts, deadline: float) -> Stage:
+        limits = getattr(timeouts, role)
+        override = self.timeout_overrides.get(role)
+        if override is not None:
+            limits = replace(limits, seconds=min(limits.seconds, override))
+        return Stage(role, limits=limits, pipeline_deadline=deadline)
+
+    async def architect(self, stage: Stage, *, feedback=None, prior=None) -> MysteryDraft:
         return await stage.run(
             self.model_factory, json.dumps({
                 "cast": CHARACTERS, "mechanism": MECHANISM,
                 "revision_feedback": feedback, "previous_draft": prior,
             }, ensure_ascii=False),
-            None, instructions=ARCHITECT_INSTRUCTIONS, schema=MysteryDraft, timeout=timeout,
+            None, instructions=ARCHITECT_INSTRUCTIONS, schema=MysteryDraft,
         )
 
     async def __call__(self) -> GenerationOutcome:
@@ -230,10 +312,14 @@ class V2Generator:
         outcome, _ = await self.generate()
         return outcome
 
-    async def generate(self, *, deadline_seconds: float = PIPELINE_TIMEOUT, fixed_draft: MysteryDraft | None = None,
+    async def generate(self, *, timeouts: GenerationTimeouts = SYNCHRONOUS_TIMEOUTS,
+                       deadline_seconds: float | None = None, fixed_draft: MysteryDraft | None = None,
                        max_attempts: int = MAX_ATTEMPTS) -> tuple[GenerationOutcome, GenerationRun]:
         """Run live or evaluate a fixed architecture without varying the input between writer models."""
-        if not 0 < deadline_seconds <= MAX_EVALUATION_DEADLINE or not 1 <= max_attempts <= MAX_ATTEMPTS:
+        if deadline_seconds is None:
+            deadline_seconds = timeouts.deadline
+        if (not 0 < deadline_seconds <= timeouts.deadline <= EXTENDED_TIMEOUTS.deadline
+                or not 1 <= max_attempts <= MAX_ATTEMPTS):
             raise ValueError("Invalid generation budget")
         deadline = monotonic() + deadline_seconds
         run = GenerationRun()
@@ -242,15 +328,12 @@ class V2Generator:
         for _ in range(max_attempts):
             attempt = Attempt()
             run.attempts.append(attempt)
-            stage = Stage("generator")
-
-            def time_left():
-                return min(self.timeouts[stage.role], deadline - monotonic())
+            stage = self.start_stage("generator", timeouts, deadline)
 
             try:
                 if canonical is None:
                     draft = fixed_draft or await self.architect(
-                        stage, time_left(), feedback=revision.feedback if revision else None,
+                        stage, feedback=revision.feedback if revision else None,
                         prior=draft.model_dump() if draft else None,
                     )
                     try:
@@ -263,14 +346,14 @@ class V2Generator:
                         run.record(stage, "validated")
                 attempt.compilation = "pass"
 
-                stage = Stage("writer")
+                stage = self.start_stage("writer", timeouts, deadline)
                 packets = fact_packets(canonical)
                 overlay = await stage.run(
                     self.model_factory, json.dumps({
                         "packets": [packet.model_dump() for packet in packets],
                         "revision_feedback": revision.feedback if revision and revision.rewrite else None,
                     }, ensure_ascii=False),
-                    None, instructions=WRITER_INSTRUCTIONS, schema=PresentationOverlay, timeout=time_left(),
+                    None, instructions=WRITER_INSTRUCTIONS, schema=PresentationOverlay,
                 )
                 try:
                     candidate = apply_overlay(canonical, packets, overlay)
@@ -279,7 +362,7 @@ class V2Generator:
                     raise Revision("invalid_overlay", feedback={"issue": str(error)}, rewrite=True) from None
                 run.record(stage, "validated")
 
-                stage = Stage("verifier")
+                stage = self.start_stage("verifier", timeouts, deadline)
                 draft_issue: DraftIssue | None = None
                 verifier_failure: str | None = None
 
@@ -292,7 +375,7 @@ class V2Generator:
                                 "passages": [passage.model_dump() for passage in passages],
                             }, ensure_ascii=False),
                             None, instructions=DRAFT_AUDIT_INSTRUCTIONS + FIDELITY_INSTRUCTIONS,
-                            schema=GenerationFidelityVerdict, timeout=time_left(),
+                            schema=GenerationFidelityVerdict,
                         )
                     except REJECTED_OUTPUT:
                         raise ValueError("Invalid fidelity verdict") from None
@@ -302,7 +385,8 @@ class V2Generator:
                     draft_issue = verdict.draft_issue
                     return FidelityVerdict(findings=verdict.findings)
 
-                fidelity = await assess_fidelity(canonical, candidate, verify, timeout=time_left())
+                # The stage owns cancellation here so fidelity validation cannot mask its timeout boundary.
+                fidelity = await assess_fidelity(canonical, candidate, verify, timeout=None)
                 attempt.fidelity = fidelity.status
                 if fidelity.status in {"timeout", "unavailable"}:
                     run.record(stage, "unavailable", fidelity.status if fidelity.status == "timeout" else verifier_failure)
@@ -316,8 +400,11 @@ class V2Generator:
                     raise Revision(fidelity.status, feedback={"issue": fidelity.status, "edits": feedback}, rewrite=True)
                 run.record(stage, "validated")
 
-                stage = Stage("critic")
-                review = await review_case(candidate, self.model_factory, stage, timeout=time_left())
+                stage = self.start_stage("critic", timeouts, deadline)
+                review = await review_case(candidate, self.model_factory, stage)
+                if monotonic() >= deadline:
+                    stage.timeout_boundary = "pipeline_deadline"
+                    raise TimeoutError
                 attempt.logic = review.logical_failure or "pass"
                 attempt.narrative = review.narrative_failure or "pass"
                 if review.narrative_failure != "invalid_review":
