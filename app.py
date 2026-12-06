@@ -20,7 +20,10 @@ app.mount("/static", StaticFiles(directory=ROOT / "frontend"), name="static")
 app.include_router(generation_router)
 app.include_router(suspect_router)
 V2_LIVE_GENERATION = os.getenv("ALIBI_V2_LIVE_GENERATION") == "1"
-app.include_router(playtest_router(V2SessionStore(), live_generation=V2_LIVE_GENERATION))
+V2_LIVE_CHARACTERS = os.getenv("ALIBI_V2_LIVE_CHARACTERS") == "1"
+app.include_router(playtest_router(
+    V2SessionStore(), live_generation=V2_LIVE_GENERATION, live_characters=V2_LIVE_CHARACTERS,
+))
 
 @app.exception_handler(GameError)
 async def game_error(request: Request, exc: GameError):

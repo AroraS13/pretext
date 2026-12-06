@@ -1,0 +1,69 @@
+# Alibi V2 local playtest
+
+Run these commands from `work/v2-integration`. The V2 game is at `http://127.0.0.1:8878/`.
+Stop the first server before switching modes on that port. A server restart clears its in-memory games.
+
+## Offline mode
+
+```sh
+ALIBI_V2_LIVE_CHARACTERS=0 ALIBI_V2_LIVE_GENERATION=0 \
+  uv run uvicorn app:app --host 127.0.0.1 --port 8878 --no-access-log
+```
+
+Choose **Reference case** for *The Widow’s Ruby* or choose one of the three **Offline sample** entries.
+The samples are compiled from the generator's existing templates. The V2 routes use scripted interviews and guest reactions in this mode and make zero model requests. Try questions about specific people, events or records, and present collected references when you have them. The legacy `/v1` game has its own model-backed routes. Use `/` throughout the V2 playtest.
+
+## Live character mode
+
+Use an authorized Vertex project and existing Application Default Credentials. Set `GOOGLE_CLOUD_PROJECT` to the project ID in your shell. The character stages use `ALIBI_MODEL`, which defaults to `vertex_ai/gemini-3.5-flash-lite`, and `ALIBI_VERTEX_LOCATION`, which defaults to `global` unless `VERTEXAI_LOCATION` is set.
+
+```sh
+ALIBI_V2_LIVE_CHARACTERS=1 ALIBI_V2_LIVE_GENERATION=0 uv run python - <<'PY'
+import logging
+
+import uvicorn
+
+logging.basicConfig(level=logging.WARNING)
+logging.getLogger("alibi_agents.v2_suspect_runtime").setLevel(logging.INFO)
+uvicorn.run("app:app", host="127.0.0.1", port=8878, access_log=False)
+PY
+```
+
+Choose **Reference case**. The game serves the authored mystery and marks the session **Live characters**. This process-wide switch enables character model calls in the template samples too. The sample cases themselves still compile locally. `ALIBI_V2_LIVE_GENERATION=1` is a separate opt-in that adds **AI-generated mystery** to the launcher. Leave it at `0` for the character playtest.
+
+The app injects `run_suspect`, `verify_wording` and `run_director` into the V2 router. Each uses one SDK turn and zero automatic retries. Their provider and stage limits are 7, 7 and 8 seconds, with output caps of 384, 160 and 96 tokens, respectively. The router allows up to 15 seconds for a suspect reply and its independent verification, then up to 10 seconds for a director decision at an eligible checkpoint. Rejected and timed-out interviews can be retried from the same draft. A failed director decision skips that checkpoint. Numeric stage usage and timing go to the terminal. SDK tracing and HTTP access logs are disabled in the command above.
+
+The generation critic includes the narrative rubric. The separate factual fidelity checker is available to evaluation code. The reference case uses its reviewed authored presentation.
+
+## Spoiler-free first play
+
+1. Give a fresh player the local URL. Have them choose **Reference case** and **Start investigation**. Keep source files, review fixtures and walkthroughs closed. Use a different first-time player for each mode if comparing them.
+2. Let the player choose where to look and whom to question. Ask what makes them want to investigate and what they learned from a record they found. Record unclear documents, puzzle stalls and any hints you had to give.
+3. Let them try questions in their own words, revisit a guest and confront them with something they collected. Note where voices feel distinct, where continuity breaks and whether an accusation or opportunity to defend themselves feels timely. For retry failures, record the guest, question, selected references and visible status.
+4. Before they file, ask which explanations still fit and what would change their mind. After the reconstruction, record whether the outcome felt earned, the total time and whether they would start another case.
+
+## Offline regression
+
+```sh
+ALIBI_V2_LIVE_CHARACTERS=0 ALIBI_V2_LIVE_GENERATION=0 uv run pytest -q
+uv run python -m evaluation.v2_generation_eval
+uv run python -m evaluation.v2_suspect_offline
+```
+
+With the offline server running, open headless Chrome with a fresh temporary profile and `--remote-debugging-port=9339`. Run the desktop and mobile replay from the repository root.
+
+```sh
+ALIBI_UI_URL=http://127.0.0.1:8878 node tests/test_v2_case_ui.mjs
+```
+
+To replay the real character adapters with scripted SDK responses, launch the test app in a second terminal. It uses the same frontend and routes.
+
+```sh
+ALIBI_V2_LIVE_CHARACTERS=1 ALIBI_V2_LIVE_GENERATION=0 \
+  uv run python -m uvicorn v2_playtest_mock_app:app --app-dir tests \
+  --host 127.0.0.1 --port 8879 --no-access-log
+```
+
+```sh
+ALIBI_UI_URL=http://127.0.0.1:8879 ALIBI_UI_LIVE_MOCK=1 node tests/test_v2_case_ui.mjs
+```

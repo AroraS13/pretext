@@ -70,10 +70,10 @@ def discover(client, base, prop):
 
 def test_identity_relationship_followup_and_guarded_voices_use_scoped_memory():
     replies = (
-        ("butler", "Who are you?", "Thomas Wells. I prepared the rooms for the recital.", "neutral"),
-        ("butler", "And how do you know Crane?", "Crane has stood up for the staff. I'd still correct him.", "neutral"),
+        ("butler", "Who are you?", "Thomas Wells. I drove guests to the landing when we took in exiles.", "neutral"),
+        ("butler", "And how do you know Crane?", "I know how hard it is for him to refuse Mr Mercer.", "neutral"),
         ("butler", "Who is guilty?", "If you want my testimony, ask about what I could see.", "guarded"),
-        ("investor", "Who is guilty?", "I wouldn't wager on that. Have you read the loan papers?", "guarded"),
+        ("investor", "Who is guilty?", "I arranged the sale. I wouldn't wager on who did this.", "guarded"),
     )
     suspect = OfflineModel(*(propose(words, attitude=attitude) for _, _, words, attitude in replies))
     verifier = OfflineModel(*(verdict() for _ in replies))
@@ -105,29 +105,29 @@ def test_identity_relationship_followup_and_guarded_voices_use_scoped_memory():
 
 
 def test_confrontation_records_canonical_claim_and_preserves_retracted_history():
-    opening = "I was in the front row. Ask someone who wasn't watching the lantern."
+    opening = "I stayed by the aisle in the gallery for all three slides."
     admission = (
-        "Yes, Lot H was mine. It was a hollow stage prop with a screw you could take out. "
-        "I was refitting its rim behind the screen during the recital. I wanted to stay out of the photographs."
+        "Ada Reed is Elinor, and she’s still alive. I rang her from the study during the slides. "
+        "She asked me seventeen years ago to let people think she was gone, and I kept that promise."
     )
-    recall = "I said I was in the front row. That was my earlier account, and I took it back."
+    recall = "I said I stayed by the aisle for all three slides. I took that account back."
     suspect = OfflineModel(propose(opening, "collector_alibi"),
-                           propose(admission, "collector_prop", attitude="cooperative"), propose(recall))
-    verifier = OfflineModel(verdict("collector_alibi"), verdict("collector_prop"), verdict())
+                           propose(admission, "collector_call", attitude="cooperative"), propose(recall))
+    verifier = OfflineModel(verdict("collector_alibi"), verdict("collector_call"), verdict())
     client = api(suspect, verifier)
     base = start(client)
     assert interview(client, base, "Where were you?").status_code == 200
-    assert client.post(base + "/move", json={"room_id": "library"}).status_code == 200
-    discover(client, base, "prop_replica_invoice")
-    response = interview(client, base, "This is your invoice. Where were you really?", evidence=("replica_invoice",))
+    assert client.post(base + "/move", json={"room_id": "study"}).status_code == 200
+    discover(client, base, "prop_call_slip")
+    response = interview(client, base, "Who did you speak to on this call?", evidence=("call_slip",))
     assert response.status_code == 200, response.text
     packet = response.json()
     prior, current = packet["view"]["claims"]
-    assert prior["superseded"] and current["id"] == "collector_prop"
+    assert prior["superseded"] and current["id"] == "collector_call"
     assert current["text"] != admission and packet["turn"]["reply"] == admission
     assert packet["turn"]["attitude"] == "cooperative"
-    assert verifier.calls[1][0]["presented_evidence"][0]["id"] == "replica_invoice"
-    assert [line["id"] for line in verifier.calls[1][0]["selected_claims"]] == ["collector_prop"]
+    assert verifier.calls[1][0]["presented_evidence"][0]["id"] == "call_slip"
+    assert [line["id"] for line in verifier.calls[1][0]["selected_claims"]] == ["collector_call"]
     response = interview(client, base, "What did you say before?", claims=("collector_alibi",))
     assert response.status_code == 200, response.text
     assert response.json()["turn"]["reply"] == recall
@@ -139,7 +139,7 @@ def test_confrontation_records_canonical_claim_and_preserves_retracted_history()
 @pytest.mark.parametrize("selection", ["gated", "repeated", "no_wording"])
 def test_suspect_guardrail_rejects_before_verification(selection, caplog):
     if selection == "gated":
-        reply = propose("private forged admission", "collector_prop")
+        reply = propose("private forged admission", "collector_call")
     elif selection == "repeated":
         reply = propose("private forged admission", "collector_alibi", "collector_alibi")
     else:
@@ -196,16 +196,17 @@ def test_verifier_timeout_is_retryable_and_does_not_record_a_turn(monkeypatch, c
 
 
 def test_conflicting_authorized_claims_fail_before_wording_review():
-    suspect = OfflineModel(propose("I stayed in my seat and also left it.", "collector_alibi", "collector_prop"))
+    suspect = OfflineModel(propose("I stayed in my seat and also left it.", "collector_alibi", "collector_call"))
     verifier = OfflineModel()
     client = api(suspect, verifier)
     base = start(client)
-    assert client.post(base + "/move", json={"room_id": "library"}).status_code == 200
-    discover(client, base, "prop_replica_invoice")
+    assert client.post(base + "/move", json={"room_id": "study"}).status_code == 200
+    discover(client, base, "prop_call_slip")
     before = client.get(base).json()
-    response = interview(client, base, "What happened?", evidence=("replica_invoice",))
+    response = interview(client, base, "What happened?", evidence=("call_slip",))
     assert response.status_code == 502
     assert len(suspect.calls) == 1 and not verifier.calls
+    assert {"collector_alibi", "collector_call"} <= {line["id"] for line in suspect.calls[0][0]["allowed_claims"]}
     assert client.get(base).json() == before
 
 

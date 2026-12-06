@@ -49,7 +49,7 @@ async function request(path, body = {}, launch = null) {
     if (newSession && view.source === "fallback") {
       notice.textContent = "Generation was unavailable. The reference case is ready to play.";
     } else {
-      notice.textContent = data.hint || (newEvent ? "A guest has raised a challenge. Open Interviews to respond." :
+      notice.textContent = data.hint || (newEvent ? "A guest has raised a challenge. Open Interview to respond." :
         data.turn ? "Interview recorded." : "");
     }
     render();
@@ -89,7 +89,8 @@ function render() {
     generated: "Generated case",
     fallback: "Handcrafted fallback",
   };
-  heading.replaceChildren(node("small", source[view.source]), node("h2", view.title), node("p", view.briefing));
+  const mode = view.interview_mode === "agent" ? " · Live characters" : "";
+  heading.replaceChildren(node("small", source[view.source] + mode), node("h2", view.title), node("p", view.briefing));
   if (view.result && tab !== "casebook") tab = "accusation";
   for (const [id, label] of views) {
     const control = button(label, () => {
