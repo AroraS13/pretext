@@ -14,7 +14,7 @@ from alibi.v2.contracts import (
 )
 from alibi.v2.demo import scripted_suspect
 from alibi.v2.engine import GameError, SessionStore
-from alibi.v2.reference import reference_case
+from alibi.v2.reference import _reference_facts, reference_case
 from alibi.v2.validation import hypotheses, reachable, validate_case
 from app import app
 
@@ -66,6 +66,21 @@ def filing(theory=SOLUTION, confirmed=True):
                       "sale_notice", "safe_papers", "buyer_wire"],
         claim_ids=["investor_sighting", "collector_crane", "curator_voss"],
     )
+
+
+def test_reference_presentation_preserves_canonical_case_and_puzzle_marks():
+    canonical = _reference_facts()
+    displayed = reference_case()
+    presentation = {
+        "briefing": True,
+        "rooms": {"__all__": {"description"}},
+        "evidence": {"__all__": {"text"}},
+        "crime": {"reconstruction"},
+    }
+    assert displayed.model_dump(exclude=presentation) == canonical.model_dump(exclude=presentation)
+    for clue in displayed.evidence:
+        for name, digit in clue.marks.items():
+            assert f"{name.title()} = {digit}" in clue.text.splitlines()
 
 
 def test_physical_ambiguity_and_each_witness_contribution():

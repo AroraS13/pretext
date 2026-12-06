@@ -3,6 +3,7 @@ from alibi.v2.contracts import (
     CaseDefinition, Character, Checkpoint, Choice, Claim, Crime, EventOption, Evidence, Gate,
     Knowledge, LedgerEvent, Phrase, ProofGroup, Puzzle, Room, Rule, Theory,
 )
+from alibi.v2 import reference_presentation as presentation
 
 
 def clue(id, room, label, text, *facts, puzzle=None, marks=None, title=None):
@@ -19,6 +20,22 @@ def event(id, start, end, room, actors, fact):
 
 
 def reference_case() -> CaseDefinition:
+    case = _reference_facts()
+    evidence = []
+    for item in case.evidence:
+        text = presentation.EVIDENCE[item.id]
+        if item.marks:
+            text += "\n\n" + "\n".join(f"{name.title()} = {digit}" for name, digit in item.marks.items())
+        evidence.append(item.model_copy(update={"text": text}))
+    return case.model_copy(update={
+        "briefing": presentation.BRIEFING,
+        "rooms": tuple(room.model_copy(update={"description": presentation.ROOMS[room.id]}) for room in case.rooms),
+        "evidence": tuple(evidence),
+        "crime": case.crime.model_copy(update={"reconstruction": presentation.RECONSTRUCTION}),
+    })
+
+
+def _reference_facts() -> CaseDefinition:
     return CaseDefinition(
         id="meridian_at_blackwood",  # Stable reference slot used by the offline generation evaluator.
         title="The Widow’s Ruby",
