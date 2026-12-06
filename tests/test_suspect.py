@@ -5,16 +5,19 @@ from collections import deque
 from functools import partial
 from uuid import uuid4
 
+import httpx
 import pytest
 from agents import Model, ModelResponse
 from agents.usage import Usage
 from fastapi.testclient import TestClient
+from openai import APITimeoutError
 from openai.types.responses import ResponseFunctionToolCall, ResponseOutputMessage, ResponseOutputText
 
 from alibi.contracts import InterrogateRequest, SuspectDecision
 from alibi.engine import GameError, SessionStore
 from alibi_agents import suspect, suspect_routes
 from app import app
+from evaluation.live_budget import INPUT_TOKEN_RESERVATION
 from evaluation.suspect_gold import evaluate
 
 
@@ -215,12 +218,44 @@ def test_budget_prohibits_starting_a_turn_with_too_few_requests():
     model = ScriptedModel("access")
     report = asyncio.run(evaluate(model=model, max_requests=3, max_output_tokens=3072))
     assert report["passed"] == 1
-    assert report["request_budget_reserved"] == model.requests == 2
+    assert report["budget"]["calls_started"] == model.requests == 2
     assert list(report["turns"].values()).count("budget_exhausted") == 5
+
+
+def test_provider_deadline_is_reported_as_retryable_timeout(monkeypatch):
+    timeout = APITimeoutError(request=httpx.Request("POST", "https://example.invalid"))
+    client, store = route_client(monkeypatch, ScriptedModel(timeout, None))
+    case = store.create()
+    failure = ask(client, case)
+    assert failure.status_code == 504
+    assert failure.json() == {"detail": "The interrogation timed out. Please try again."}
+    assert case.view().testimony == []
+    assert ask(client, case).status_code == 200
 
 
 def test_budget_prohibits_model_calls_without_output_token_allocation():
     model = ScriptedModel()
     report = asyncio.run(evaluate(model=model, max_requests=12, max_output_tokens=11))
-    assert report["output_token_budget_reserved"] == model.requests == 0
+    assert report["budget"]["output_tokens_reserved_or_spent"] == model.requests == 0
     assert set(report["turns"].values()) == {"budget_exhausted"}
+
+
+def test_input_budget_blocks_follow_up_tool_context_before_transport():
+    model = ScriptedModel("access")
+    report = asyncio.run(evaluate(
+        model=model, max_requests=12, max_output_tokens=3072, max_input_tokens=INPUT_TOKEN_RESERVATION,
+    ))
+    assert model.requests == report["budget"]["calls_started"] == 1
+    assert report["budget"]["input_tokens_reserved_or_spent"] == 12
+    assert report["budget"]["denied"] == 1
+    assert report["passed"] == 0
+    assert set(report["turns"].values()) == {"budget_exhausted"}
+
+
+def test_live_eval_requires_input_budget_before_loading_model(monkeypatch):
+    def unexpected_model(*args):
+        pytest.fail("Live model resolved without an approved input budget")
+
+    monkeypatch.setattr("evaluation.suspect_gold.model_for", unexpected_model)
+    with pytest.raises(ValueError, match="input-token cap"):
+        asyncio.run(evaluate(model=None, max_requests=12, max_output_tokens=3072))

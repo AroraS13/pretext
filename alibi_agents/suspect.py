@@ -10,7 +10,6 @@ from agents import (
     Agent,
     GuardrailFunctionOutput,
     Model,
-    ModelSettings,
     RunConfig,
     RunContextWrapper,
     Runner,
@@ -30,6 +29,7 @@ from alibi.contracts import (
     TestimonyOption,
 )
 from alibi.engine import GameSession
+from alibi_agents.model import MODEL_TIMEOUT_ERRORS, model_for
 
 MAX_TURNS = 2
 MAX_OUTPUT_TOKENS = 256
@@ -122,12 +122,7 @@ async def choose_testimony(
 ) -> SuspectRun:
     started = monotonic()
     try:
-        if model is None:
-            from alibi_agents.model import model_for
-
-            model, settings = model_for("suspect")
-        else:
-            settings = ModelSettings()
+        model, settings = model_for("suspect", model=model)
         settings.max_tokens = max_output_tokens
         agent = Agent[SuspectContext](
             name="Suspect",
@@ -144,11 +139,11 @@ async def choose_testimony(
                 question,
                 context=context,
                 max_turns=MAX_TURNS,
-                run_config=RunConfig(tracing_disabled=True),
+                run_config=RunConfig(tracing_disabled=True, trace_include_sensitive_data=False),
             ),
             timeout=RUN_TIMEOUT_SECONDS,
         )
-    except (TimeoutError, asyncio.TimeoutError):
+    except MODEL_TIMEOUT_ERRORS:
         failure = "timeout"
     except (OutputGuardrailTripwireTriggered, ModelBehaviorError, ValidationError):
         failure = "rejected"

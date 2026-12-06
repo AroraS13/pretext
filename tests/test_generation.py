@@ -4,20 +4,22 @@ from functools import partial
 from threading import Event
 
 import pytest
+from agents import ModelSettings
 from fastapi.testclient import TestClient
 
 from alibi.cases import validate_case
-from alibi.contracts import CaseDraft, CriticVerdict
-from alibi.engine import store
+from alibi.contracts import CaseDraft, CriticVerdict, InterrogateRequest, SuspectDecision
+from alibi.engine import GameSession, store
 from alibi_agents import generation_routes
 from alibi_agents.generation_pipeline import generate_case
+from alibi_agents.generation_runtime import MAX_OUTPUT_TOKENS
+from alibi_agents.suspect import MAX_OUTPUT_TOKENS as SUSPECT_OUTPUT_TOKENS, run_interrogation
 from app import app
-from evaluation.generation_eval import (
-    CALL_TOKEN_RESERVATION, BudgetedModel, LiveBudget, offline_eval,
-)
+from evaluation.generation_eval import CALL_TOKEN_RESERVATION, offline_eval
 from evaluation.generation_fake import (
     FIXTURES, REQUIRED, ScriptedModel, ScriptedRuns, draft_script, investigation, verdict,
 )
+from evaluation.live_budget import BudgetedModel, LiveBudget
 
 GOLD = FIXTURES["gold"]
 FIRST, SECOND = GOLD[:2]
@@ -216,6 +218,7 @@ def test_fallback_api_labels_safe_starter_and_can_retry(monkeypatch):
     assert data["case_id"] == "blackwood-starter"
     assert data["result"] is None
     assert not data["evidence"]
+    assert "diagnostics" not in data
     assert "PRIVATE_PROVIDER_PAYLOAD" not in response.text
     assert data["trace"][-1]["event"] == "fallback"
     assert "retry" in data["trace"][-1]["detail"]
@@ -271,7 +274,7 @@ def test_live_budget_stops_before_next_sdk_model_call(limit, tokens):
     model = BudgetedModel(scripts, budget)
 
     async def call_twice():
-        args = (None, [], None, [], None, [], None)
+        args = (None, [], ModelSettings(max_tokens=MAX_OUTPUT_TOKENS), [], None, [], None)
         await model.get_response(*args)
         with pytest.raises(RuntimeError, match="budget exhausted"):
             await model.get_response(*args)
@@ -282,14 +285,15 @@ def test_live_budget_stops_before_next_sdk_model_call(limit, tokens):
     assert budget.denied == 1
 
 
-def test_live_budget_keeps_reservation_when_response_usage_is_missing():
+def test_live_budget_keeps_reservation_when_provider_call_fails():
     budget = LiveBudget(2, CALL_TOKEN_RESERVATION)
     model = BudgetedModel(ScriptedModel([RuntimeError("no provider response")]), budget)
     with pytest.raises(RuntimeError, match="no provider response"):
-        asyncio.run(model.get_response(None, [], None, [], None, [], None))
+        settings = ModelSettings(max_tokens=MAX_OUTPUT_TOKENS)
+        asyncio.run(model.get_response(None, [], settings, [], None, [], None))
     assert budget.tokens_reserved_or_spent == CALL_TOKEN_RESERVATION
     with pytest.raises(RuntimeError, match="budget exhausted"):
-        budget.reserve()
+        budget.reserve(MAX_OUTPUT_TOKENS)
 
 
 def test_course_model_adapter_with_mocked_litellm_completion(monkeypatch):
@@ -297,10 +301,15 @@ def test_course_model_adapter_with_mocked_litellm_completion(monkeypatch):
     monkeypatch.delenv("ALIBI_MODEL", raising=False)
     monkeypatch.delenv("ALIBI_CRITIC_MODEL", raising=False)
     monkeypatch.delenv("ALIBI_VERTEX_LOCATION", raising=False)
+    monkeypatch.delenv("VERTEXAI_LOCATION", raising=False)
+    monkeypatch.delenv("VERTEXAI_PROJECT", raising=False)
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "offline-course-project")
     import litellm
     from litellm.types.utils import Choices, ModelResponse
 
-    steps = iter(draft_script(FIRST["draft"]) + solve_script(FIRST))
+    steps = iter(draft_script(FIRST["draft"]) + solve_script(FIRST) + [
+        ("read_interview", {}), json.dumps({"testimony_id": "access", "tone": "guarded"}),
+    ])
     requests = []
 
     async def completion(**kwargs):
@@ -321,18 +330,33 @@ def test_course_model_adapter_with_mocked_litellm_completion(monkeypatch):
         )
 
     monkeypatch.setattr(litellm, "acompletion", completion)
-    _, report = asyncio.run(generate_case())
+    case, report = asyncio.run(generate_case())
     assert report.source == "generated"
-    assert len(requests) == 12
+    session = GameSession(case)
+    session.move("security")
+    session.inspect("access_register")
+    reply, _ = asyncio.run(run_interrogation(session, InterrogateRequest(
+        suspect_id=case.culprit_id, question="Was your credential active?", presented_evidence_ids=["access_log"],
+    )))
+    assert reply.testimony.testimony_id == "access"
+    assert len(requests) == 14
     assert requests[0]["model"] == "vertex_ai/gemini-3.5-flash-lite"
     assert requests[2]["model"] == "vertex_ai/gemini-3.5-flash"
     draft_properties = requests[0]["response_format"]["json_schema"]["schema"]["properties"]
     verdict_properties = requests[2]["response_format"]["json_schema"]["schema"]["properties"]
     assert set(draft_properties) == set(CaseDraft.model_fields)
     assert set(verdict_properties) == set(CriticVerdict.model_fields)
-    for request in requests:
-        assert request["timeout"] == 25
+    suspect_properties = requests[12]["response_format"]["json_schema"]["schema"]["properties"]
+    assert set(suspect_properties) == set(SuspectDecision.model_fields)
+    for index, request in enumerate(requests):
+        assert request["timeout"] == (25 if index < 12 else 12)
         assert request["num_retries"] == request["max_retries"] == 0
-        assert request["max_tokens"] == 1024 and request["no-log"] is True
+        assert request["max_tokens"] == (MAX_OUTPUT_TOKENS if index < 12 else SUSPECT_OUTPUT_TOKENS)
+        assert request["no-log"] is True and request["caching"] is False
+        assert request["reasoning_effort"] is None
+        thinking_config = request["extra_body"]["generationConfig"]["thinkingConfig"]
+        assert thinking_config == {"thinkingLevel": "LOW" if 2 <= index < 12 else "MINIMAL"}
+        assert request["vertex_location"] == "global"
+        assert request["vertex_project"] == "offline-course-project"
     assert [run.requests for run in report.usage] == [2, 10]
     assert [run.total_tokens for run in report.usage] == [40, 200]
