@@ -1,20 +1,21 @@
 """Starter-case interrogation checks and an explicitly opt-in live evaluator.
 
 Run the offline checks with pytest. For an authorized live run, pass --live
-with explicit --max-requests and --max-output-tokens. Input tokens are
-measured on completed runs. Output tokens are capped at the model boundary.
+with explicit request, input-token, and output-token limits.
 """
 import argparse
 import asyncio
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from time import monotonic
 
 from agents import Model
 
 from alibi.contracts import InterrogateRequest
 from alibi.engine import SessionStore
+from alibi_agents.model import model_for
 from alibi_agents.suspect import MAX_OUTPUT_TOKENS, MAX_TURNS, SuspectRunError, run_interrogation
+from evaluation.live_budget import INPUT_TOKEN_RESERVATION, BudgetedModel, LiveBudget, require_budgeted_model
 
 
 @dataclass(frozen=True)
@@ -85,7 +86,17 @@ async def evaluate(
     model: Model | None,
     max_requests: int,
     max_output_tokens: int,
+    max_input_tokens: int | None = None,
 ) -> dict:
+    live = model is None
+    if live:
+        if max_input_tokens is None or max_input_tokens < INPUT_TOKEN_RESERVATION:
+            raise ValueError("Live suspect evaluation requires an input-token cap for at least one request")
+        model, _ = model_for("suspect")
+        require_budgeted_model(model)
+    budget = LiveBudget(max_requests, max_input_tokens=max_input_tokens, max_output_tokens=max_output_tokens)
+    model = BudgetedModel(model, budget)
+
     started = monotonic()
     case = SessionStore().create()
     case.move("security")
@@ -94,16 +105,16 @@ async def evaluate(
     case.inspect("catalog_card")
     case.inspect("private_letter")
 
-    # Reserve the maximum for each next turn even if provider usage on an
-    # earlier failed run was unavailable. This prevents budget reuse.
-    requests_reserved = input_tokens = output_tokens = requests_measured = 0
+    input_tokens = output_tokens = requests_measured = 0
     notes = {}
     tokens_per_request = min(MAX_OUTPUT_TOKENS, max_output_tokens // (MAX_TURNS * len(GOLD_TURNS)))
     for turn in GOLD_TURNS:
-        if requests_reserved + MAX_TURNS > max_requests or tokens_per_request < 1:
+        if budget.accounting_failed:
+            notes[turn.name] = "budget_accounting_failed"
+            continue
+        if budget.denied or budget.calls_started + MAX_TURNS > max_requests or tokens_per_request < 1:
             notes[turn.name] = "budget_exhausted"
             continue
-        requests_reserved += MAX_TURNS
         snapshot = case.suspect_context(turn.request)
         options = {item.id: item.text for item in snapshot["options"]}
         previous = case.view().testimony
@@ -112,7 +123,12 @@ async def evaluate(
                 case, turn.request, model=model, max_output_tokens=tokens_per_request,
             )
         except SuspectRunError as error:
-            notes[turn.name] = error.code
+            if budget.accounting_failed:
+                notes[turn.name] = "budget_accounting_failed"
+            elif budget.denied:
+                notes[turn.name] = "budget_exhausted"
+            else:
+                notes[turn.name] = error.code
             continue
 
         requests_measured += run.requests
@@ -135,7 +151,7 @@ async def evaluate(
             notes[turn.name] = "passed"
 
     return {
-        "mode": "fake_model" if model is not None else "live",
+        "mode": "live" if live else "fake_model",
         "passed": sum(status == "passed" for status in notes.values()),
         "total": len(GOLD_TURNS),
         "turns": notes,
@@ -144,8 +160,7 @@ async def evaluate(
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
         },
-        "request_budget_reserved": requests_reserved,
-        "output_token_budget_reserved": requests_reserved * tokens_per_request,
+        "budget": asdict(budget),
         "duration_ms": round((monotonic() - started) * 1000),
     }
 
@@ -154,18 +169,25 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--live", action="store_true", help="Opt in to real Vertex model requests.")
     parser.add_argument("--max-requests", type=int, help="Total provider request cap (1 to 20).")
-    parser.add_argument("--max-output-tokens", type=int, help="Total generation token cap (1 to 4096).")
+    parser.add_argument("--max-input-tokens", type=int, help="Total input-token cap.")
+    parser.add_argument("--max-output-tokens", type=int, help="Total response and thinking token cap (1 to 4096).")
     args = parser.parse_args()
     if not args.live:
         parser.error("Use pytest for offline checks. Real model requests require --live.")
     if not (args.max_requests and 1 <= args.max_requests <= 20):
         parser.error("--live requires --max-requests between 1 and 20.")
+    if args.max_input_tokens is None or not INPUT_TOKEN_RESERVATION <= args.max_input_tokens <= 20 * INPUT_TOKEN_RESERVATION:
+        parser.error(f"--live requires --max-input-tokens between {INPUT_TOKEN_RESERVATION} and {20 * INPUT_TOKEN_RESERVATION}.")
     if not (args.max_output_tokens and 1 <= args.max_output_tokens <= 4096):
         parser.error("--live requires --max-output-tokens between 1 and 4096.")
 
-    report = asyncio.run(evaluate(
-        model=None, max_requests=args.max_requests, max_output_tokens=args.max_output_tokens,
-    ))
+    try:
+        report = asyncio.run(evaluate(
+            model=None, max_requests=args.max_requests, max_output_tokens=args.max_output_tokens,
+            max_input_tokens=args.max_input_tokens,
+        ))
+    except ValueError as error:
+        parser.error(str(error))
     print(json.dumps(report, indent=2))
     return int(report["passed"] != report["total"])
 

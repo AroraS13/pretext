@@ -7,9 +7,11 @@ from typing import Callable, TypeVar
 from agents import Agent, Model, ModelSettings, RunConfig, RunContextWrapper, Runner
 
 from alibi.contracts import PublicTrace
+from alibi_agents.model import model_for
 
 Context = TypeVar("Context")
 ModelFactory = Callable[[str], tuple[Model, ModelSettings]]
+MAX_OUTPUT_TOKENS = 1024
 
 
 @dataclass(frozen=True)
@@ -23,17 +25,8 @@ class RunUsage:
 
 
 def generation_model(role: str) -> tuple[Model, ModelSettings]:
-    # Loading the provider lazily also keeps offline SDK runs independent of LiteLLM.
-    from alibi_agents.model import model_for
-
     model, settings = model_for(role)
-    return model, replace(settings, max_tokens=1024, extra_args={
-        **(settings.extra_args or {}),
-        "max_retries": 0,
-        "no-log": True,
-        "caching": False,
-        "reasoning_effort": "low" if role == "critic" else "minimal",
-    })
+    return model, replace(settings, max_tokens=MAX_OUTPUT_TOKENS)
 
 
 async def run_agent(

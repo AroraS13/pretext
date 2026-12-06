@@ -3,57 +3,17 @@
 import argparse
 import asyncio
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from typing import Sequence
 
-from agents import Model
+from openai import APIConnectionError, APIStatusError
 
 from alibi_agents.generation_pipeline import GenerationReport, generate_case
-from alibi_agents.generation_runtime import generation_model
+from alibi_agents.generation_runtime import MAX_OUTPUT_TOKENS, generation_model
+from alibi_agents.model import MODEL_TIMEOUT_ERRORS
+from evaluation.live_budget import INPUT_TOKEN_RESERVATION, BudgetedModel, LiveBudget, require_budgeted_model
 
-GEMINI_MODELS = {"vertex_ai/gemini-3.5-flash", "vertex_ai/gemini-3.5-flash-lite"}
-# Reserve the published context and maximum output capacity. No approximate tokenizer,
-# and no additional provider request to count tokens.
-CALL_TOKEN_RESERVATION = 1_048_576 + 65_536
-
-
-@dataclass
-class LiveBudget:
-    max_calls: int
-    max_tokens: int
-    calls_started: int = 0
-    tokens_reserved_or_spent: int = 0
-    denied: int = 0
-
-    def reserve(self) -> None:
-        if (self.calls_started >= self.max_calls
-                or self.tokens_reserved_or_spent + CALL_TOKEN_RESERVATION > self.max_tokens):
-            self.denied += 1
-            raise RuntimeError("Live evaluation budget exhausted")
-        self.calls_started += 1
-        self.tokens_reserved_or_spent += CALL_TOKEN_RESERVATION
-
-    def settle(self, total: int) -> None:
-        # Missing or unusable usage leaves the full reservation charged.
-        if 0 < total <= CALL_TOKEN_RESERVATION:
-            self.tokens_reserved_or_spent -= CALL_TOKEN_RESERVATION - total
-
-
-class BudgetedModel(Model):
-    def __init__(self, model: Model, budget: LiveBudget):
-        self.model = model
-        self.budget = budget
-
-    async def get_response(self, *args, **kwargs):
-        self.budget.reserve()
-        response = await self.model.get_response(*args, **kwargs)
-        usage = response.usage
-        if usage.requests == 1 and usage.input_tokens > 0 and usage.total_tokens > 0:
-            self.budget.settle(max(usage.total_tokens, usage.input_tokens + usage.output_tokens))
-        return response
-
-    def stream_response(self, *args, **kwargs):
-        raise RuntimeError("Live evaluation only supports non-streaming runs")
+CALL_TOKEN_RESERVATION = INPUT_TOKEN_RESERVATION + MAX_OUTPUT_TOKENS
 
 
 def summarize(reports: Sequence[GenerationReport]) -> dict:
@@ -135,27 +95,76 @@ async def offline_eval() -> dict:
     return {"mode": "offline_mocked", "checks": checks, **summarize(reports)}
 
 
-async def live_eval(samples: int, budget: LiveBudget) -> dict:
+def classify_failure(role: str, error: Exception, budget: LiveBudget) -> dict:
+    """Allowlisted labels and numeric status only, even for SDK/provider errors."""
+    from google.auth.exceptions import DefaultCredentialsError, RefreshError
+    from litellm.exceptions import BadRequestError, UnsupportedParamsError
+
+    status = getattr(error, "status_code", None) if isinstance(error, APIStatusError) else None
+    if type(status) is not int or not 100 <= status <= 599:
+        status = None
+
+    if budget.denied or budget.accounting_failed:
+        category = "budget_accounting_failed" if budget.accounting_failed else "budget_exhausted"
+    elif isinstance(error, MODEL_TIMEOUT_ERRORS):
+        category = "timeout"
+    elif isinstance(error, UnsupportedParamsError):
+        category = "unsupported_parameter"
+    elif isinstance(error, BadRequestError) and error.llm_provider == "":
+        category = "provider_routing_failed"
+    elif isinstance(error, (DefaultCredentialsError, RefreshError)):
+        category = "adc_failed"
+    elif isinstance(error, APIConnectionError):
+        category = "connection_failed"
+    elif status is not None:
+        category = {
+            400: "request_rejected", 401: "authentication_failed", 403: "permission_denied",
+            404: "model_or_endpoint_not_found", 408: "timeout", 429: "rate_limited",
+        }.get(status, "provider_server_error" if status >= 500 else "provider_status_error")
+    else:
+        category = "runtime_error"
+
+    failure = {"role": role, "category": category}
+    if status is not None:
+        failure["status_code"] = status
+    return failure
+
+
+async def live_eval(samples: int, budget: LiveBudget, *, diagnostics: bool = False) -> dict:
+    if budget.max_tokens is None:
+        raise ValueError("Live generation evaluation requires a total token cap")
     # Resolve and check both models before issuing any request.
     models = {}
     for role in ("generator", "critic"):
         model, settings = generation_model(role)
-        if getattr(model, "model", None) not in GEMINI_MODELS:
-            raise ValueError("Live evaluation requires the approved Gemini 3.5 Vertex model IDs")
+        require_budgeted_model(model)
         models[role] = BudgetedModel(model, budget), settings
+
+    failures = []
+
+    def record_failure(role: str, error: Exception) -> None:
+        failures.append(classify_failure(role, error, budget))
 
     reports = []
     for _ in range(samples):
-        _, report = await generate_case(models.__getitem__)
+        _, report = await generate_case(models.__getitem__, on_failure=record_failure if diagnostics else None)
         reports.append(report)
         if budget.denied or any(event.event in {"run_failed", "timed_out"} for event in report.trace):
             break
-    return {"mode": "live_vertex", "budget": asdict(budget), **summarize(reports)}
+    result = {
+        "mode": "live_vertex",
+        "budget": {**asdict(budget), "tokens_reserved_or_spent": budget.tokens_reserved_or_spent},
+        **summarize(reports),
+    }
+    if diagnostics:
+        result["diagnostics"] = failures
+    return result
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", help="Opt in to billable Vertex requests")
+    parser.add_argument("--diagnostics", action="store_true", help="Include sanitized failures in the local live report")
     parser.add_argument("--samples", type=int)
     parser.add_argument("--max-calls", type=int)
     parser.add_argument("--max-tokens", type=int)
@@ -167,14 +176,16 @@ def main() -> int:
         if args.max_tokens is None or not CALL_TOKEN_RESERVATION <= args.max_tokens <= 2_000_000:
             parser.error(f"--live requires --max-tokens ({CALL_TOKEN_RESERVATION}–2000000)")
         try:
-            result = asyncio.run(live_eval(args.samples, LiveBudget(args.max_calls, args.max_tokens)))
-        except ValueError:
-            parser.error("Live evaluation requires the course Gemini 3.5 Vertex model IDs")
+            result = asyncio.run(live_eval(
+                args.samples, LiveBudget(args.max_calls, args.max_tokens), diagnostics=args.diagnostics,
+            ))
+        except ValueError as error:
+            parser.error(str(error))
         print(json.dumps(result, indent=2))
         return int(result["reviewed_generation_success"]["count"] != args.samples)
 
-    if any(value is not None for value in (args.samples, args.max_calls, args.max_tokens)):
-        parser.error("Budget arguments are only used with --live")
+    if args.diagnostics or any(value is not None for value in (args.samples, args.max_calls, args.max_tokens)):
+        parser.error("Budget arguments and --diagnostics are only used with --live")
     result = asyncio.run(offline_eval())
     print(json.dumps(result, indent=2))
     return int(not all(result["checks"].values()))

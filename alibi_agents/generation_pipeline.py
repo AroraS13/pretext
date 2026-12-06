@@ -2,9 +2,9 @@
 
 import asyncio
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Callable, Literal
 
-from agents import MaxTurnsExceeded, ModelBehaviorError, ModelRefusalError, ModelTimeoutError
+from agents import MaxTurnsExceeded, ModelBehaviorError, ModelRefusalError
 
 from alibi.cases import starter_case, validate_case
 from alibi.contracts import CaseDefinition, CaseDraft, CriticVerdict, PublicTrace
@@ -12,6 +12,7 @@ from alibi.engine import GameSession
 from alibi_agents.critic import CriticContext, investigate
 from alibi_agents.generation import DraftRejected, generate_draft
 from alibi_agents.generation_runtime import ModelFactory, RunUsage, generation_model
+from alibi_agents.model import MODEL_TIMEOUT_ERRORS
 
 MAX_ATTEMPTS = 2
 GENERATION_TIMEOUT = 75
@@ -115,6 +116,7 @@ async def generate_case(
     model_factory: ModelFactory = generation_model,
     *,
     timeout: float = GENERATION_TIMEOUT,
+    on_failure: Callable[[str, Exception], None] | None = None,
 ) -> tuple[CaseDefinition, GenerationReport]:
     report = GenerationReport()
     try:
@@ -122,11 +124,15 @@ async def generate_case(
         if result is not None:
             report.source = "generated"
             return result, report
-    except (asyncio.TimeoutError, ModelTimeoutError):
-        report.record("generation", "timed_out", "The investigation reached its time limit.")
-    except Exception:
-        # Provider and SDK errors can contain request or response content.
-        report.record("generation", "run_failed", "An agent run could not complete.")
+    except Exception as error:
+        if on_failure is not None:
+            role = "critic" if report.attempts and report.attempts[-1].critic_started else "generator"
+            on_failure(role, error)
+        if isinstance(error, MODEL_TIMEOUT_ERRORS):
+            report.record("generation", "timed_out", "The investigation reached its time limit.")
+        else:
+            # Provider and SDK errors can contain request or response content.
+            report.record("generation", "run_failed", "An agent run could not complete.")
 
     case = starter_case()
     validate_case(case)
