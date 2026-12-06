@@ -58,7 +58,58 @@ uv run python -m evaluation.v2_generation_eval --timeout-profile extended
 
 The offline evaluator replays two different creative premises. It also checks rejection of unearned proof, a successful same-case rewrite after fidelity rejection, and honest fallback after a timeout. Vertex regression replaces ADC and HTTP transport and exercises the real SDK schemas, tools and request settings. These tests measure enforcement and game reachability with mocked responses. Human play time, editorial quality and provider latency still need observation.
 
-## Next live generation, after explicit budget approval
+
+## Isolate the architect and resume a private checkpoint
+
+The live report's previous `invalid_output` labels do not identify which validation failed. The earlier validator rejected entire drafts for ordinary punctuation, all numbers, and any occurrence of cast-name tokens. The model now receives a structural schema. Local validation normalizes whitespace and terminal punctuation, allows descriptive numbers and ordinary punctuation, and reports safe corrections by field. It still rejects unknown fields, invalid guest IDs, repeated or self-referential guests, reused exhibit and transaction objects, and authored clock times. The compiler keeps lock codes distinct from authored numbers.
+
+Start one architect request with the configured model and an owner-only directory outside the repository. A successful request saves the validated draft. A rejection records redacted field corrections for the next explicit architect invocation.
+
+```sh
+umask 077
+alibi_checkpoint="$(mktemp -d)"
+uv run python -m evaluation.v2_generation_checkpoint --live \
+  --checkpoint-dir "$alibi_checkpoint" --stage architect \
+  --max-calls 1 --max-tokens 1051000 --deadline 30
+```
+
+To compare the two architect models, use a fresh parent directory. Each arm gets identical instructions, a one-request allowance, and the same validation and compilation criteria with the same compiler seed. The token cap covers both full reservations even if the first arm returns no usage.
+
+```sh
+umask 077
+alibi_architect_pair="$(mktemp -d)"
+uv run python -m evaluation.v2_generation_checkpoint --live \
+  --checkpoint-dir "$alibi_architect_pair" --stage compare-architects \
+  --max-calls 2 --max-tokens 2102000 --deadline 60
+```
+
+After the comparison, set `alibi_checkpoint` to the passing arm's `flash-lite` or `flash` subdirectory. The comparison already compiles passing arms. For an architect-only checkpoint, run the local compile step first. An already completed stage returns its checkpoint status without a request.
+
+```sh
+uv run python -m evaluation.v2_generation_checkpoint \
+  --checkpoint-dir "$alibi_checkpoint" --stage compile \
+  --max-calls 0 --max-tokens 0 --deadline 10
+
+uv run python -m evaluation.v2_generation_checkpoint --live \
+  --checkpoint-dir "$alibi_checkpoint" --stage writer \
+  --max-calls 1 --max-tokens 1052000 --deadline 40
+
+uv run python -m evaluation.v2_generation_checkpoint --live \
+  --checkpoint-dir "$alibi_checkpoint" --stage verifier \
+  --max-calls 1 --max-tokens 1051000 --deadline 30
+
+uv run python -m evaluation.v2_generation_checkpoint --live \
+  --checkpoint-dir "$alibi_checkpoint" --stage critic --export \
+  --max-calls 5 --max-tokens 1200000 --deadline 50
+```
+
+Use `--stage resume --export` with an approved budget to run all remaining stages. From a validated draft, the writer, verifier, and critic need at most seven model calls total and up to 150 seconds. The command stops at the first nonpassing stage. A transport failure retains the previous checkpoint and its charged reservations. A fidelity or narrative rejection permits one explicit `--stage writer --revise-writer` invocation with the same writer budget. The revision keeps the draft, canonical case, and previous usage while requiring fresh verification and detective review. A draft audit rejection requires a fresh architect checkpoint.
+
+The private checkpoint records stage results, model configuration, tool provenance, cumulative reported usage, and unsettled reservations. It checks the stored digest, recompiles with the stored seed, reapplies the writer overlay, checks factual review coverage, and replays the critic's investigation against the current rules before export. The digest detects accidental edits to trusted local artifacts. Keep the checkpoint directory and its accepted replay file outside Git and frontend assets.
+
+Only a passed critic stage with all prior gates passed can produce `accepted-case.json` through `--export`. If review completed previously, use `--stage export --max-calls 0 --max-tokens 0 --deadline 10`. To play the resulting case, set `ALIBI_V2_PREGENERATED_PATH="$alibi_checkpoint/accepted-case.json"` in the launcher command below.
+
+## Full synchronous-style evaluation, after explicit budget approval
 
 Set up existing course Vertex ADC and an authorized `GOOGLE_CLOUD_PROJECT`. The following proposes one sample, at most 16 model calls, and a total input-plus-output reservation limit of 1.2 million tokens. Each call reserves the supported models' full input window and configured output cap before dispatch, then settles against reported usage. Failed or unaccounted calls keep their reservation, which can stop later calls. The approved token ceiling and any approved spend limit should determine the final arguments.
 

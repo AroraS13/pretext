@@ -1,6 +1,7 @@
 """Private authoring primitives. Model output selects templates and never supplies factual prose."""
 
 from dataclasses import dataclass
+from itertools import permutations
 from random import Random
 from typing import Literal
 from uuid import uuid4
@@ -59,9 +60,18 @@ class Story:
 
 
 class Ledger:
-    def __init__(self, minute: int, rng: Random):
+    def __init__(self, minute: int, rng: Random, *, avoid_codes: frozenset[str] = frozenset()):
         self.minute = minute
-        self.digits = iter(rng.sample(range(10), 6))
+        for _ in range(32):
+            digits = rng.sample(range(10), 6)
+            # Ledger.lock draws digits in alphabetical label order. Avoid all permutations
+            # of either triplet so a number already printed in the story cannot become a code.
+            if not any("".join(map(str, order)) in avoid_codes
+                       for triplet in (digits[:3], digits[3:]) for order in permutations(triplet)):
+                self.digits = iter(digits)
+                break
+        else:
+            raise ValueError("Could not assign lock codes distinct from authored numbers")
         self.events: list[LedgerEvent] = []
         self.evidence: list[Evidence] = []
         self.puzzles: list[Puzzle] = []

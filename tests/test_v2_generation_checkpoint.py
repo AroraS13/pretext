@@ -1,0 +1,266 @@
+"""Checkpoint and architect diagnostics using the pinned SDK and mocked Vertex HTTP."""
+
+import asyncio
+import json
+from pathlib import Path
+from random import Random
+from time import monotonic
+
+import pytest
+from agents import ModelRefusalError
+
+from alibi.v2.validation import combination, indexed
+from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL
+from alibi_agents.v2_generation import V2Generator, load_pregenerated, outcome_digest
+from alibi_agents.v2_generation_creative import compile_creative
+from alibi_agents.v2_generation_draft import MysteryDraft
+from evaluation.generation_fake import ScriptedModel
+from evaluation.live_budget import INPUT_TOKEN_RESERVATION, LiveBudget
+from evaluation.v2_generation_checkpoint import (
+    ARTIFACT_FILE, CHECKPOINT_FILE, CheckpointError, advance, compare_architects, main,
+)
+from evaluation.v2_generation_creative_fixtures import DRAFTS, CreativeModels, MockDetective
+from test_generation_vertex import vertex_http, vertex_reply
+from test_v2_generation_vertex import replies_for
+
+
+def test_normalization_preserves_historical_details_and_compiler_authority():
+    raw = DRAFTS[0].model_dump()
+    long_fragment = ("A village register records who had access to public wells before the assembly "
+                     "began granting paid permits to households with a yard")
+    draft = MysteryDraft.model_validate(raw | {
+        "title": "  The   Names on the Shuttle. ",
+        "public_significance": long_fragment + ".",
+        "history": "The workers opened the school in 1897 (after the mill closed).",
+        "identifying_detail": "the number 897 engraved beneath two small stars",
+    })
+    assert draft.title == raw["title"] and draft.public_significance == long_fragment
+    assert draft.history.endswith("(after the mill closed)")
+    for seed in range(20):
+        case = compile_creative(draft, Random(seed))
+        clues = indexed(case.evidence)
+        assert "1897" in clues["archive_letter"].text
+        assert "897" in clues["mount_photo"].text
+        assert not {"189", "897"} & {combination(puzzle, clues) for puzzle in case.puzzles}
+
+
+@pytest.mark.parametrize(("change", "category", "field"), [
+    (lambda draft: "Output is not JSON", "schema_parsing", "draft"),
+    (lambda draft: json.dumps(draft | {"history": 1897}), "field_constraint", "history"),
+    (lambda draft: json.dumps(draft | {"history": "z" * 181}), "field_constraint", "history"),
+    (lambda draft: json.dumps(draft | {"history": "It started at 8:30 am"}), "field_constraint", "history"),
+    (lambda draft: json.dumps(draft | {"guests": draft["guests"][:1] * 4}), "cross_field_validation", "guests"),
+    (lambda draft: json.dumps(draft | {"commercial_item": draft["object_name"]}),
+     "cross_field_validation", "object_name,rival_parcel,commercial_item"),
+    (lambda draft: json.dumps(draft | {"PRIVATE_UNRECOGNIZED_KEY": "PRIVATE_RAW_VALUE"}), "field_constraint", "draft"),
+])
+def test_architect_retry_receives_safe_actionable_diagnostics(change, category, field):
+    premise = DRAFTS[0]
+    first = ScriptedModel([change(premise.model_dump())])
+    second = ScriptedModel([premise.model_dump_json()])
+    models = CreativeModels(critics=[MockDetective(premise)])
+    models.queue["generator"] = iter((first, second))
+
+    outcome, run = asyncio.run(V2Generator(models).generate())
+    assert outcome.source == "generated"
+    assert run.attempts[0].compilation == "not_run" and run.metrics[0].reason == category
+    issue, = run.metrics[0].validation_issues
+    assert issue.field == field and issue.constraint
+    retry = json.loads(second.requests[0][1][0]["content"])
+    correction, = retry["revision_feedback"]["corrections"]
+    assert correction["field"] == field and correction["constraint"] == issue.constraint
+    assert "PRIVATE_" not in json.dumps(retry) and "PRIVATE_" not in str(run.metrics)
+
+
+@pytest.mark.parametrize(("failure", "expected"), [
+    (ModelRefusalError("PRIVATE_REFUSAL_TEXT"), "model_refusal"),
+    ("{", "schema_parsing"),
+])
+def test_architect_failures_do_not_expose_raw_output(failure, expected):
+    outcome, run = asyncio.run(V2Generator(CreativeModels(drafts=[failure, failure])).generate())
+    assert outcome.source == "fallback"
+    assert [metric.reason for metric in run.metrics] == [expected, expected]
+    assert "PRIVATE_REFUSAL_TEXT" not in repr(run) and "PRIVATE_REFUSAL_TEXT" not in outcome.model_dump_json()
+
+
+def run_stage(directory, stage, *, expected_live=True, budget=None, **kwargs):
+    budget = budget or LiveBudget(7, 1_200_000)
+    return asyncio.run(advance(directory, stage, budget, monotonic() + 20, live=expected_live, **kwargs))
+
+
+def private_fixture(tmp_path):
+    directory = tmp_path / "private-run"
+    directory.mkdir(mode=0o700)
+    return directory
+
+
+def load_payload(directory):
+    return json.loads((directory / CHECKPOINT_FILE).read_text())["checkpoint"]
+
+
+def test_checkpoint_resume_preserves_stages_and_only_exports_after_acceptance(vertex_http, tmp_path):
+    directory = private_fixture(tmp_path)
+    requests, _, responses = vertex_http
+    premise = DRAFTS[0]
+    case = compile_creative(premise, Random(36))
+    responses.extend(map(vertex_reply, [premise.model_dump_json(), *replies_for(case, premise)]))
+
+    arch = run_stage(directory, "architect", seed=36, budget=LiveBudget(1, 1_200_000))
+    assert arch["completed"] == ("architect",)
+    assert load_payload(directory)["draft"] == premise.model_dump(mode="json")
+    schema = json.loads(requests[0].content)["generationConfig"]["response_json_schema"]
+    assert schema["properties"]["history"]["type"] == "string"
+    assert not {"minLength", "maxLength", "pattern"} & schema["properties"]["history"].keys()
+    assert "culprit" in schema["required"]
+    assert "title" not in arch and premise.title not in json.dumps(arch)
+    assert run_stage(directory, "architect")["results"] == [] and len(requests) == 1
+    with pytest.raises(CheckpointError, match="every stage"):
+        run_stage(directory, "export", expected_live=False)
+    assert not (directory / ARTIFACT_FILE).exists()
+
+    assert run_stage(directory, "compile", expected_live=False)["completed"][-1] == "compile"
+    assert len(requests) == 1
+    assert run_stage(directory, "writer")["completed"][-1] == "writer"
+    assert run_stage(directory, "verifier")["completed"][-1] == "verifier"
+    assert len(requests) == 3
+    partial = load_payload(directory)
+    assert partial["canonical"] and partial["overlay"] and partial["candidate"] and partial["verification"]
+    assert not (directory / ARTIFACT_FILE).exists()
+    report = run_stage(directory, "critic", export=True)
+    assert report["passed"] and report["exported"]
+    assert report["completed"][-1] == "critic"
+    assert report["cumulative_usage"]["calls_started"] == len(requests) == 6
+    assert report["cumulative_usage"]["input_tokens"] == 78
+    assert report["cumulative_usage"]["output_tokens"] == 42
+    assert premise.title not in json.dumps(report)
+    state = load_payload(directory)
+    assert len(state["critic"]["batches"]) == 2
+    assert state["runs"][0]["model"]["name"] == FLASH_LITE_MODEL
+    assert (directory / CHECKPOINT_FILE).stat().st_mode & 0o777 == 0o600
+    exported = load_pregenerated(directory / ARTIFACT_FILE)
+    assert exported.source == "generated" and exported.case.title == premise.title
+    assert run_stage(directory, "export", expected_live=False)["exported"] and len(requests) == 6
+
+
+def test_provider_failure_retains_prior_stages_and_usage_on_resume(vertex_http, tmp_path):
+    directory = private_fixture(tmp_path)
+    requests, _, responses = vertex_http
+    premise = DRAFTS[0]
+    case = compile_creative(premise, Random(36))
+    responses.extend([vertex_reply(premise.model_dump_json()),
+                      (400, {"error": {"message": "Unknown parameter. PRIVATE_PAYLOAD", "status": "INVALID_ARGUMENT"}})])
+    failed = run_stage(directory, "resume", seed=36, export=True)
+    assert failed["passed"] is False and failed["completed"] == ("architect", "compile")
+    assert failed["results"][-1]["reason"] == "provider_invalid_parameters"
+    assert failed["cumulative_usage"]["input_reserved_or_spent"] == INPUT_TOKEN_RESERVATION + 13
+    assert "PRIVATE_PAYLOAD" not in json.dumps(failed)
+    assert len(requests) == 2 and not (directory / ARTIFACT_FILE).exists()
+
+    responses.extend(map(vertex_reply, replies_for(case, premise)))
+    continued = run_stage(directory, "resume", export=True)
+    assert continued["passed"] and continued["exported"]
+    assert [entry["phase"] for entry in continued["results"]] == ["writer", "verifier", "critic"]
+    assert len(requests) == continued["cumulative_usage"]["calls_started"] == 7
+
+
+def test_tampering_and_missing_critic_evidence_prevent_replay(vertex_http, tmp_path):
+    directory = private_fixture(tmp_path)
+    requests, _, responses = vertex_http
+    premise = DRAFTS[0]
+    case = compile_creative(premise, Random(36))
+    responses.extend(map(vertex_reply, [premise.model_dump_json(), *replies_for(case, premise)]))
+    assert run_stage(directory, "resume", seed=36)["passed"]
+    artifact = directory / CHECKPOINT_FILE
+    original = json.loads(artifact.read_text())
+    edited = json.loads(artifact.read_text())
+    edited["checkpoint"]["candidate"]["briefing"] = "Tampered case"
+    artifact.write_text(json.dumps(edited))
+    with pytest.raises(CheckpointError, match="integrity"):
+        run_stage(directory, "export", expected_live=False)
+    edited["sha256"] = outcome_digest(edited["checkpoint"])
+    artifact.write_text(json.dumps(edited))
+    with pytest.raises(CheckpointError, match="writer overlay"):
+        run_stage(directory, "export", expected_live=False)
+
+    original["checkpoint"]["critic"]["batches"] = []
+    original["sha256"] = outcome_digest(original["checkpoint"])
+    artifact.write_text(json.dumps(original))
+    with pytest.raises(CheckpointError, match="detective review"):
+        run_stage(directory, "export", expected_live=False)
+    assert not (directory / ARTIFACT_FILE).exists() and len(requests) == 6
+
+
+def test_architect_pair_uses_identical_inputs_and_compiler_checks(vertex_http, tmp_path):
+    directory = private_fixture(tmp_path)
+    requests, _, responses = vertex_http
+    responses.extend(vertex_reply(draft.model_dump_json()) for draft in DRAFTS)
+    report = asyncio.run(compare_architects(directory, LiveBudget(2, 1_200_000), monotonic() + 30))
+    assert report["passed"] and len(requests) == 2
+    assert requests[0].url.path != requests[1].url.path
+    for key in ("contents", "generationConfig"):
+        assert json.loads(requests[0].content)[key] == json.loads(requests[1].content)[key]
+    for arm, model in (("flash-lite", FLASH_LITE_MODEL), ("flash", FLASH_MODEL)):
+        assert report["arms"][arm]["compilation"] and report["arms"][arm]["model"] == model
+        assert load_payload(directory / arm)["seed"] == 36
+        assert not (directory / arm / ARTIFACT_FILE).exists()
+
+
+def test_architect_cli_respects_explicit_budgets(vertex_http, tmp_path, monkeypatch, capsys):
+    directory = private_fixture(tmp_path)
+    requests, _, responses = vertex_http
+    responses.append(vertex_reply(DRAFTS[0].model_dump_json()))
+    command = ["v2_generation_checkpoint", "--live", "--stage", "architect", "--checkpoint-dir", str(directory),
+               "--deadline", "30", "--max-calls", "1", "--max-tokens"]
+    monkeypatch.setattr("sys.argv", [*command, "1000"])
+    assert main() == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["budget"]["denied"] == 1 and report["completed"] == [] and not requests
+
+    monkeypatch.setattr("sys.argv", [*command, "1051000"])
+    assert main() == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["completed"] == ["architect"] and len(requests) == 1
+
+
+def test_checkpoint_paths_require_private_directory(tmp_path):
+    public = tmp_path / "shared"
+    public.mkdir(mode=0o755)
+    for path in (public, Path.cwd()):
+        with pytest.raises(CheckpointError, match="owner-only checkpoint directory"):
+            run_stage(path, "export", expected_live=False)
+
+
+
+def test_writer_can_revise_a_rejected_presentation_without_regenerating(vertex_http, tmp_path):
+    directory = private_fixture(tmp_path)
+    requests, _, responses = vertex_http
+    premise = DRAFTS[0]
+    case = compile_creative(premise, Random(36))
+    writing, verification, *investigation = replies_for(case, premise)
+    failed = json.loads(verification)
+    failed["findings"][0].update(issue="altered_fact", reason="The candidate changes a material fact.")
+    responses.extend(map(vertex_reply, [premise.model_dump_json(), writing, json.dumps(failed)]))
+    initial = run_stage(directory, "resume", seed=36)
+    assert initial["completed"] == ("architect", "compile", "writer")
+    assert initial["results"][-1]["reason"] == "semantic_rejection"
+    assert not (directory / ARTIFACT_FILE).exists()
+
+    responses.extend(map(vertex_reply, [writing, verification, *investigation]))
+    revised = run_stage(directory, "writer", revise=True)
+    assert revised["passed"] and len(requests) == 4
+    assert revised["completed"] == ("architect", "compile", "writer")
+    checkpoint = load_payload(directory)
+    assert checkpoint["runs"][2]["superseded"] and not checkpoint["runs"][-1]["superseded"]
+    feedback = json.loads(json.loads(requests[-1].content)["contents"][0]["parts"][-1]["text"])
+    assert feedback["revision_feedback"] == {"issue": "semantic_rejection"}
+    assert run_stage(directory, "resume", export=True)["exported"] and len(requests) == 8
+
+
+def test_checkpoint_rejects_out_of_order_stages_before_any_requests(vertex_http, tmp_path):
+    directory = private_fixture(tmp_path)
+    requests, _, _ = vertex_http
+    with pytest.raises(CheckpointError, match="next pending stage"):
+        run_stage(directory, "critic")
+    with pytest.raises(CheckpointError, match="every stage"):
+        run_stage(directory, "architect", export=True)
+    assert not requests and not (directory / CHECKPOINT_FILE).exists()

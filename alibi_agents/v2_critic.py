@@ -2,7 +2,7 @@
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Literal
 
 from agents import RunContextWrapper, function_tool
@@ -71,6 +71,11 @@ class Inquiry(Model):
     presented_ids: Annotated[list[ID], Field(max_length=8)]
 
 
+class InvestigationBatch(Model):
+    locks: Annotated[list[UnlockRequest], Field(max_length=2)]
+    interviews: Annotated[list[Inquiry], Field(max_length=8)]
+
+
 class Finding(Model):
     citations: Annotated[list[ID], Field(min_length=1, max_length=9)]
     deduction: Annotated[str, StringConstraints(strip_whitespace=True, min_length=12, max_length=500)]
@@ -92,7 +97,7 @@ class NarrativeCriticVerdict(CriticVerdict):
 class CriticInvestigation:
     """Own an unregistered session. Only the returned observations enter the model context."""
     _session: GameSession
-    _batches: int = 0
+    batches: list[InvestigationBatch] = field(default_factory=list)
 
     def opening(self) -> str:
         """Batch the initial room tour and all visible props, including available lock hints."""
@@ -121,9 +126,9 @@ class CriticInvestigation:
         }, ensure_ascii=False)
 
     def batch(self, locks: list[UnlockRequest], interviews: list[Inquiry]) -> str:
-        if self._batches >= MAX_BATCHES:
+        if len(self.batches) >= MAX_BATCHES:
             return '{"status":"Investigation batch limit reached."}'
-        self._batches += 1
+        self.batches.append(InvestigationBatch(locks=locks, interviews=interviews))
         initial = self._session.view()
         evidence_ids = {item.id for item in initial.evidence}
         claims = {item.id: item for item in initial.claims}
