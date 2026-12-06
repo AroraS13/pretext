@@ -7,6 +7,13 @@ const proofFields = [
   ["method_id", "How", "Choose a method", "methods"],
   ["motive_id", "Why", "Choose a motive", "motives"],
 ];
+const evidenceFormats = [
+  ["photograph", /\b(?:photograph|photo|portrait)\b/i],
+  ["clipping", /\b(?:newspaper|clipping)\b/i],
+  ["receipt", /\b(?:invoice|receipt)\b/i],
+  ["letter", /\b(?:letter|telegram|correspondence)\b/i],
+  ["record", /\b(?:catalogue|card|sheet|notice|plan|legend|strip|index|slip|ledger|register|contract)\b/i],
+];
 
 // Scenic coordinates are presentation only. A generated case can rename or replace any prop.
 const scenery = [
@@ -38,6 +45,14 @@ function element(tag, className, value) {
   const el = node(tag, value);
   el.className = className;
   return el;
+}
+
+function evidenceText(item) {
+  // Use the collected title for styling so the wire schema and undiscovered props stay unchanged.
+  const format = evidenceFormats.find(([, pattern]) => pattern.test(item.title))?.[0] ?? "observation";
+  const copy = element("div", `ac-evidence-copy ac-evidence-copy--${format}`);
+  copy.append(...item.text.split("\n\n").map(paragraph => node("p", paragraph)));
+  return copy;
 }
 
 function label(value) {
@@ -178,7 +193,7 @@ function showRoom(root, view, action, state, redraw) {
         inspection.append(closeup);
       }
       if (evidence) {
-        inspection.append(element("p", "ac-evidence-copy", evidence.text));
+        inspection.append(evidenceText(evidence));
       } else {
         const message = status();
         const examine = primary("Examine object", async () => {
@@ -317,8 +332,7 @@ function recordKind(item) {
 }
 
 function recordText(item) {
-  return item.type === "claim" ? element("blockquote", "ac-statement", item.text) :
-    element("p", "ac-evidence-copy", item.text);
+  return item.type === "claim" ? element("blockquote", "ac-statement", item.text) : evidenceText(item);
 }
 
 function showCasebook(root, view, action, state, redraw) {

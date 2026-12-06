@@ -8,13 +8,15 @@ from alibi.v2.contracts import (
 from alibi.v2.reference import reference_case
 
 TOPICS = {
-    "alibi": {"alibi", "where", "recital", "blackout", "station", "study", "west", "passage", "reading", "row", "seat", "desk"},
-    "replica": {"replica", "prop", "screw", "ashford", "copy", "invoice", "packing"},
-    "rider": {"rider", "c17", "pledge", "borrower", "collateral", "signed", "counterfoil", "audit"},
-    "hood": {"hood", "rope", "crane", "shutter", "lamp", "handles", "spring"},
-    "mirror": {"mirror", "hatch", "screen", "ashford", "sightline"},
-    "envelope": {"envelope", "sealed", "wage", "petition"},
-    "sale": {"buyer", "sale", "market", "merchant"},
+    "alibi": {"alibi", "where", "blackout", "slides", "seat", "aisle", "lights", "prices", "recording"},
+    "replica": {"replica", "copy", "invoice", "jeweller", "glass", "fake", "counterfeit", "sitting"},
+    "departure": {"sister", "elinor", "departed", "vanished", "missing", "disappeared", "train", "quarrel", "boat"},
+    "call": {"reed", "ada", "dover", "alive", "sister", "elinor", "called", "telephone", "phone", "reached", "slip"},
+    "company": {"crane", "edward", "else", "with", "receiver", "catalogue", "beside", "chair"},
+    "sighting": {"see", "saw", "seen", "evelyn", "ashford", "phone", "telephone", "sighting", "door", "watch"},
+    "passage": {"ticket", "tickets", "fares", "sailed", "coat", "landing", "passenger", "girl", "photograph", "boat"},
+    "envelope": {"envelope", "handed", "carbon", "copy"},
+    "buyer": {"buyer", "sale", "voss", "letter", "address", "telegram", "claim", "file", "handover", "papers"},
 }
 
 
@@ -36,6 +38,11 @@ async def scripted_suspect(context: SuspectContext) -> SuspectDecision:
     matched = [line for line in context.allowed_claims if words & TOPICS.get(line.topic, set())]
     # Prefer an eligible confrontation over opening dialogue when both match the question.
     line = next((line for line in matched if line.confronted), matched[0] if matched else None)
+    if line is None:
+        recorded = {claim.id for claim in context.own_claims}
+        confronted = [claim for claim in context.allowed_claims if claim.confronted and claim.id not in recorded]
+        if len(confronted) == 1:
+            line = confronted[0]
     if line is None:
         return SuspectDecision(segments=(DialogueSegment(kind="phrase", id="deflect"),), attitude="guarded")
     segments = [DialogueSegment(kind="claim", id=line.id)]
