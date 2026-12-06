@@ -1,4 +1,4 @@
-"""Compile a small structured draft into an authoritative V2 case."""
+"""Compatibility compiler for the three handcrafted offline samples."""
 
 from random import Random
 
@@ -10,11 +10,14 @@ from alibi_agents.v2_generation_templates import Lead, Ledger, Scenario, Sitting
 from alibi_agents.v2_generation_wren import wren_clock
 
 
-class MysteryDraft(Model):
+class OfflineSampleDraft(Model):
     scenario: Scenario
     sitting: Sitting
     opening_lead: Lead
 
+
+# The shared playtest launcher still imports this name for offline samples.
+MysteryDraft = OfflineSampleDraft
 
 TEMPLATES = {
     "wren_clock": wren_clock,
@@ -28,7 +31,7 @@ SCENARIO_BRIEFS = {
 }
 
 
-def compile_mystery(draft: MysteryDraft, rng: Random) -> CaseDefinition:
+def compile_mystery(draft: OfflineSampleDraft, rng: Random) -> CaseDefinition:
     log = Ledger(1240 if draft.sitting == "early" else 1290, rng)
     case = log.compile(TEMPLATES[draft.scenario](log), draft.opening_lead, rng)
     validate_case(case)

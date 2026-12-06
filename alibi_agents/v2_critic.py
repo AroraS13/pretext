@@ -19,6 +19,10 @@ MAX_BATCHES = 4
 # Topic names are authoring metadata, not sent to the detective. Aliases let ordinary questions
 # work without the detective knowing the exact private topic label.
 TOPIC_ALIASES = {
+    "parcel": {"receipt", "delivery", "package"},
+    "hatch": {"switchboard", "desk", "parcel", "sighting", "saw"},
+    "photograph": {"photo", "authentic", "original", "checked", "inventory", "detail"},
+    "comparison": {"objection", "archive", "letter", "protest", "entry", "postpone"},
     "alibi": {"where", "alibi", "location", "during"},
     "pledge": {"carbon", "blotter", "pledges", "totals"},
     "mirror": {"reflection", "shelf", "alcove", "sightline"},
@@ -49,6 +53,10 @@ def simulate_witness(context: SuspectContext) -> SuspectDecision:
     ]
     topical = [(strength, line) for strength, line in ranked if strength]
     if not topical:
+        new_claims = {line.id for line in context.own_claims}
+        confronted = [line for line in context.allowed_claims if line.confronted and line.id not in new_claims]
+        if len(confronted) == 1:
+            return SuspectDecision(segments=(DialogueSegment(kind="claim", id=confronted[0].id),))
         return SuspectDecision(segments=(DialogueSegment(kind="phrase", id="deflect"),), attitude="guarded")
     _, match = max(topical, key=lambda entry: (entry[1].confronted, entry[0]))
     return SuspectDecision(

@@ -1,0 +1,174 @@
+"""Compile the rear-shelf mechanism with an architect's story and a private ledger."""
+
+from random import Random
+
+from alibi.v2.contracts import Checkpoint, Claim, Crime, EventOption, Gate, Rule, Theory
+from alibi.v2.validation import validate_case
+from alibi_agents.v2_generation_draft import MysteryDraft, cast
+from alibi_agents.v2_generation_templates import CHARACTERS, Ledger, Story, profile, proof
+
+ROOMS = (
+    ("gallery", "Exhibition Gallery", "The manor's display cabinet stands in front of a service passage."),
+    ("library", "Library", "Tonight's paperwork shares a table with the household books."),
+    ("security", "Security Office", "A locked recorder drawer holds the display cabinet's paper trace."),
+    ("study", "Private Study", "The desk faces the library's delivery hatch. The archive is in the safe."),
+    ("music", "Music Room", "The table beside the bell has been set aside for tonight's inventory."),
+)
+WHO = ("desk_record", "bell_register", "passage_plan", "parcel_receipt", "parcel_account", "hatch_account")
+HOW = ("empty_display", "mount_photo", "display_trace", "mount_account")
+WHY = ("decision_notice", "cash_receipt", "archive_letter", "objection_account")
+ESSENTIAL = ("parcel_account", "hatch_account", "mount_account", "objection_account")
+
+
+def sentence_start(fragment: str) -> str:
+    return fragment[0].upper() + fragment[1:]
+
+
+def compile_creative(draft: MysteryDraft, rng: Random):
+    log = Ledger(rng.choice((1240, 1290)), rng)
+    culprit, rival, observer, partner = cast(draft)
+    names = {ident: name for ident, name, _ in CHARACTERS}
+    rival_name, observer_name, partner_name = (names[person] for person in (rival, observer, partner))
+    artifact = f"the {draft.object_name}"
+    first, second = log.clock(-4), log.clock()
+    commercial = "Private sale" if draft.commercial_lead == "sale" else "Loan secured against a pledge"
+    profit = "Sell the exhibit privately" if draft.commercial_lead == "sale" else "Pledge the exhibit for a private loan"
+
+    exhibited = log.event("original_display", "gallery", -4, -4, (partner,),
+                          f"{partner_name} checked {draft.identifying_detail} on {artifact} at the first bell.")
+    objection = log.event("objection", "music", -2, -2, (culprit, partner),
+                          f"{names[culprit]} told {partner_name}, “Showing the entry would {draft.exposure}.”")
+    theft = log.event("theft", "gallery", 0, 1, (culprit,),
+                      f"{names[culprit]} drew the rear shelf into the passage, took {artifact} and pushed it back.")
+    waiting = log.event("parcel", "library", 0, 1, (rival,),
+                        f"{rival_name} waited at the delivery hatch with the {draft.rival_parcel}. "
+                        f"Privately, {rival_name} explained: “{draft.rival_errand}.”")
+    desk = log.event("desk_call", "study", 0, 1, (observer,),
+                     f"{observer_name} signed for a telephone connection at the study desk at the second bell "
+                     f"and watched {rival_name} at the hatch throughout it.")
+    register = log.event("inventory", "music", 0, 1, ("player", partner),
+                         f"The player and {partner_name} were taking inventory at the second bell.")
+
+    log.record("empty_display", "gallery", "Display cabinet",
+               "The glass lid still has its paper seal. The shelf below it is empty. "
+               "A narrow line in the dust runs toward the back of the cabinet.", theft)
+    log.record("mount_photo", "gallery", "Photograph of the cabinet",
+               f"The photograph shows {artifact} through glass. You can make out {draft.identifying_detail}. "
+               "On the back, someone has written “First bell — inventory photograph.”", exhibited)
+    log.record("passage_plan", "security", "Passage plan",
+               "The cabinet can be opened from its rear passage or through the sealed glass. The library "
+               "delivery hatch is visible from the study desk. It takes more than a minute to reach the "
+               "rear passage from any of the library hatch, study desk or music room.")
+    log.record("parcel_receipt", "library", "Delivery receipt",
+               f"BLACKWOOD • PRIVATE DELIVERY\n\nReceived from: {rival_name}\n"
+               f"Item: {draft.rival_parcel}\nCollection point: Library hatch\n"
+               "Time of delivery: left blank")
+    log.record("desk_record", "study", "Switchboard slip",
+               f"BLACKWOOD • TELEPHONE\n\nDesk: Private Study\nConnected: Second bell, {second}\n"
+               f"Signed at the desk by: {observer_name}", desk)
+    log.record("bell_register", "music", "Inventory register",
+               f"SECOND BELL • {second}\n\nAt the music-room table: {partner_name} and you. "
+               "Both entries are signed.", register)
+    log.record("decision_notice", "library", "Comparison notice",
+               f"Tonight's decision: {draft.decision}.\n\nBefore the decision can go ahead, the guests must "
+               f"compare {draft.disputed_entry} on {artifact} with the sealed archive record. "
+               "If the original is unavailable, postpone the decision. Insurance begins only after "
+               "the comparison is signed off. The signature line is blank.")
+    log.record("cash_receipt", "library", "Cash receipt",
+               f"BLACKWOOD • RECEIVED IN CASH\n\nPurpose: {commercial}\nItem covered: {draft.commercial_item}\n"
+               f"The clerk has struck out the original item line for {artifact} and initialled the correction.")
+    log.record("recorder_index", "gallery", "Recorder index",
+               "To open the recorder drawer, use the office legend. Enter the numbers for BELL, SHELF, GLASS, in that order.")
+    log.lock("playback_drawer", index_id="recorder_index", legend_id="office_legend", room="security",
+             legend_label="Office legend plate", legend="RECORDER DRAWER", order=("bell", "shelf", "glass"),
+             hint="The Recorder index in the gallery gives the order. The office legend plate gives the numbers.")
+    log.record("display_trace", "security", "Recorder drawer",
+               f"DISPLAY CABINET • PAPER TRACE\n\n{first} — first bell, no movement.\n"
+               f"{second} — second bell, rear shelf out and back in under a minute.\n"
+               "The line for the glass lid stays flat throughout.", theft, lock="playback_drawer")
+    log.record("safe_index", "study", "Safe index",
+               "To open the study safe, enter the numbers for INK, PRESS, FILE, in that order. Use the library inventory card.")
+    log.lock("study_safe", index_id="safe_index", legend_id="inventory_card", room="library",
+             legend_label="Library inventory card", legend="ARCHIVE SAFE", order=("ink", "press", "file"),
+             hint="The safe index gives the order. The Library inventory card gives the numbers.")
+    history = f"{draft.history[0].upper()}{draft.history[1:]}."
+    if draft.historical_person:
+        person = draft.historical_person
+        history = f"{person.name} served as {person.role}. {history}"
+    log.record("archive_letter", "study", "Archive letter",
+               f"To the person chairing tonight's meeting,\n\n{history} Look for {draft.disputed_entry} "
+               f"on {artifact} before you {draft.decision}. Compare it with the record in this file before anyone signs. "
+               f"If you need to ask about objections, {partner_name} was taking notes.\n\nThe keeper of the archive", lock="study_safe")
+
+    claims = {
+        rival: [Claim(id="parcel_account", topic="parcel", kind="admission", ledger_ids=(waiting,),
+                      gates=(Gate(present=("parcel_receipt",)),),
+                      text=f"The {draft.rival_parcel} was mine. {sentence_start(draft.rival_errand)}. "
+                           "I waited at the library hatch, but I couldn't see the clock from there.")],
+        observer: [Claim(id="hatch_account", topic="hatch", kind="observation", ledger_ids=(desk, waiting),
+                         gates=(Gate(present=("desk_record",), recorded=("parcel_account",)),),
+                         text="From the study desk I could see the person carrying that parcel. I signed the "
+                              "switchboard slip at the second bell. They were still at the hatch a minute later.")],
+        partner: [
+            Claim(id="mount_account", topic="photograph", kind="observation", ledger_ids=(exhibited,),
+                  gates=(Gate(present=("mount_photo",)),),
+                  text=f"I checked {draft.identifying_detail} myself before I took that photograph at the first bell. "
+                       "That's how I knew the exhibit was the original."),
+            Claim(id="objection_account", topic="comparison", kind="observation", ledger_ids=(objection,),
+                  gates=(Gate(present=("archive_letter",)),),
+                  text=f"{names[culprit]} asked me to call off the comparison. The words I remember were "
+                       f"“Showing the entry would {draft.exposure}.”"),
+        ],
+        culprit: [Claim(id="decision_account", topic="decision", kind="belief",
+                        text="We should wait until the exhibit turns up before we sign anything.")],
+    }
+    guests = {guest.id: guest for guest in draft.guests}
+    relationships = {
+        ident: f"{guests[ident].relationship} {names[guests[ident].relationship_to]}"
+        for ident in names
+    }
+    story = Story(
+        title=draft.title,
+        opening=f"Someone stole {artifact} from its display at Blackwood Manor. "
+                f"The guests had gathered to {draft.gathering}. {sentence_start(draft.public_significance)}. "
+                f"You came as {draft.player_role}, and {draft.player_stakes}.",
+        leads=("The guests cannot make their decision without the original. They are waiting for you in the gallery.",) * 2,
+        alibi=f"You and {partner_name} were signing the inventory in the music room at the second bell.",
+        rooms=ROOMS,
+        introductions=tuple(f"{names[ident]} {guests[ident].role_at_gathering}. "
+                            f"{names[ident]} {relationships[ident]}." for ident in names),
+        methods=(("rear_shelf", "Slide the shelf out from the rear passage"),
+                 ("glass_lid", "Lift the glass and take the exhibit"),
+                 ("earlier_removal", "Remove the original before the first bell")),
+        motives=(("prevent_comparison", "Stop the guests comparing the exhibit to the archive"),
+                 ("private_transaction", profit), ("insurance", "Collect an insurance payment")),
+        crime=Crime(theory=Theory(suspect_id=culprit, method_id="rear_shelf", motive_id="prevent_comparison"),
+                    event_id=theft, reconstruction=(
+                        f"{names[culprit]} took {artifact} at {second}, during the second bell. "
+                        "The cabinet's paper trace records the shelf sliding into the passage while the lid stayed sealed. "
+                        f"{observer_name} saw {rival_name} at the hatch. You and {partner_name} were in the music room.\n\n"
+                        f"The guests needed to compare {draft.disputed_entry} before they could {draft.decision}. "
+                        f"The archive records what happened. {sentence_start(draft.history)}. {names[culprit]} told "
+                        f"{partner_name}, “Showing the entry would {draft.exposure}.” "
+                        "Taking the original postponed the comparison. The other cash receipt concerned a different item."
+                    )),
+        knowledge=tuple(profile(
+            ident, f"During the interview, {guests[ident].private_concern}.", guests[ident].private_concern,
+            *claims[ident], relationships={guests[ident].relationship_to: f"{names[ident]} {relationships[ident]}."},
+        ) for ident in names),
+        rules=(
+            Rule(requires=("desk_record", "bell_register", "passage_plan"), suspects=(culprit, rival)),
+            Rule(requires=WHO, suspects=(culprit,)),
+            Rule(requires=HOW, methods=("rear_shelf",)),
+            Rule(requires=WHY, motives=("prevent_comparison",)),
+        ),
+        proof=(proof(WHO), proof(HOW), proof(WHY)),
+        checkpoints=(Checkpoint(at=4, options=(EventOption(
+            id="inventory_challenge", actor_id=rival, target_id="player",
+            claim="Can you say where you were when the second bell rang?",
+            requires=("empty_display",), counterproof=(("bell_register",),), allows_personal_alibi=True,
+        ),)),),
+    )
+    case = log.compile(story, "artifact", rng)
+    validate_case(case)
+    return case

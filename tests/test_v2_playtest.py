@@ -12,8 +12,8 @@ from alibi.v2 import playtest
 from alibi.v2.engine import SessionStore
 from alibi_agents.v2_generation import V2Generator
 from evaluation.generation_fake import ScriptedModel
-from evaluation.v2_generation_fixtures import GOLD, OfflineModels, draft, investigation_steps
-from evaluation.v2_narrative_fixtures import MockNarrativeDetective
+from evaluation.v2_generation_creative_fixtures import DRAFTS, CreativeModels, MockDetective
+from evaluation.v2_generation_fixtures import GOLD, investigation_steps
 
 SESSIONS = "/api/v2/sessions"
 
@@ -123,9 +123,9 @@ def test_generic_question_only_discloses_an_eligible_confrontation():
 
 @pytest.mark.parametrize("success", [True, False])
 def test_opted_in_router_runs_injected_generation_and_labels_the_outcome(monkeypatch, success):
-    scenario = "greyhaven_seal"
-    critic = MockNarrativeDetective(scenario) if success else ScriptedModel([TimeoutError()])
-    models = OfflineModels(drafts=[draft(scenario).model_dump_json()], critics=[critic])
+    premise = DRAFTS[0]
+    critic = MockDetective(premise) if success else ScriptedModel([TimeoutError()])
+    models = CreativeModels(drafts=[premise], critics=[critic])
     monkeypatch.setattr(playtest, "V2Generator", lambda: V2Generator(models))
 
     app = FastAPI()
@@ -133,7 +133,7 @@ def test_opted_in_router_runs_injected_generation_and_labels_the_outcome(monkeyp
     app.include_router(playtest.playtest_router(store, live_generation=True))
     client = TestClient(app)
     view = client.post(SESSIONS + "/generated").json()
-    assert models.calls == ["generator", "critic"]
+    assert models.calls == ["generator", "writer", "verifier", "critic"]
     assert view["source"] == ("generated" if success else "fallback")
     assert view["interview_mode"] == "scripted"
     assert view["result"] is None and view["evidence"] == view["claims"] == []
