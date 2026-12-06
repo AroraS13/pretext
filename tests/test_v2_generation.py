@@ -12,11 +12,13 @@ from fastapi.testclient import TestClient
 
 from alibi.v2.contracts import AccusationRequest, InterrogateRequest, ProofGroup, UnlockRequest
 from alibi.v2.engine import GameSession, SessionStore
-from alibi.v2.routes import create_router
+from alibi.v2.routes import GENERATOR_TIMEOUT, create_router
 from alibi.v2.validation import combination, hypotheses, indexed, reachable, validate_case
 from alibi_agents.v2_critic import MAX_BATCHES, CriticInvestigation, Inquiry, simulate_witness
 from alibi_agents.v2_critic_review import review_filing
-from alibi_agents.v2_generation import V2Generator, load_pregenerated, save_pregenerated
+from alibi_agents.v2_generation import (
+    EXTENDED_TIMEOUTS, SYNCHRONOUS_TIMEOUTS, V2Generator, load_pregenerated, save_pregenerated,
+)
 from alibi_agents.v2_generation_case import compile_mystery
 from alibi_agents.v2_generation_creative import ESSENTIAL, compile_creative
 from alibi_agents.v2_generation_draft import MysteryDraft
@@ -168,8 +170,63 @@ def test_stage_timeout_cancels_and_preserves_completed_usage(caplog):
     outcome = asyncio.run(V2Generator(models, critic_timeout=0.1)())
     assert outcome.source == "fallback" and models.calls == ["generator", "writer", "verifier", "critic"]
     assert outcome.trace[-1].event == "unavailable" and outcome.trace[-1].requests == 1
-    assert "reason=timeout" in caplog.text
+    assert "reason=timeout" in caplog.text and "timeout_boundary=stage_deadline" in caplog.text
 
+
+
+def test_extended_pipeline_deadline_interrupts_critic_and_preserves_completed_usage():
+    critic = StallingCritic([("investigate", {"interviews": [], "locks": []})])
+    models = CreativeModels(drafts=[DRAFTS[0]], critics=[critic])
+    outcome, run = asyncio.run(V2Generator(models).generate(timeouts=EXTENDED_TIMEOUTS, deadline_seconds=0.3))
+    assert outcome.source == "fallback" and models.calls == ["generator", "writer", "verifier", "critic"]
+    assert run.attempts[0].fidelity == "pass" and run.attempts[0].logic == "not_run"
+    timeout = run.metrics[-1]
+    assert timeout.reason == "timeout" and timeout.timeout_boundary == "pipeline_deadline"
+    assert 0 < timeout.provider_timeout_seconds <= timeout.sdk_timeout_seconds <= timeout.timeout_seconds <= 0.3
+    assert timeout.requests == 1
+
+
+def test_extended_stage_and_fidelity_waits_use_profile_limits(monkeypatch):
+    # Examine the waits that actually enforce the timeout, including any fidelity helper wait.
+    waits = []
+    original_wait_for = asyncio.wait_for
+
+    async def watch_wait(awaitable, timeout):
+        code = getattr(awaitable, "cr_code", None)
+        if code and code.co_name in {"run_sdk", "verify"}:
+            waits.append((code.co_name, timeout))
+        return await original_wait_for(awaitable, timeout)
+
+    monkeypatch.setattr(asyncio, "wait_for", watch_wait)
+    premise = DRAFTS[0]
+    models = CreativeModels(drafts=[premise], critics=[MockDetective(premise)])
+    outcome, run = asyncio.run(V2Generator(models).generate(timeouts=EXTENDED_TIMEOUTS))
+    assert outcome.source == "generated"
+    wrapper_limits = [seconds for name, seconds in waits if name == "run_sdk"]
+    assert wrapper_limits == pytest.approx([30, 40, 30, 50], abs=0.5)
+    assert all(seconds is None for name, seconds in waits if name == "verify")
+    assert run.attempts[0].fidelity == run.attempts[0].logic == run.attempts[0].narrative == "pass"
+
+
+def test_http_generation_still_uses_the_synchronous_profile(monkeypatch):
+    assert GENERATOR_TIMEOUT == 75
+    premise = DRAFTS[0]
+    generator = V2Generator(CreativeModels(drafts=[premise], critics=[MockDetective(premise)]))
+    observed = []
+    start_stage = generator.start_stage
+
+    def track(role, timeouts, deadline):
+        observed.append(timeouts)
+        return start_stage(role, timeouts, deadline)
+
+    monkeypatch.delenv("ALIBI_V2_PREGENERATED_PATH", raising=False)
+    monkeypatch.setattr(generator, "start_stage", track)
+    app = FastAPI()
+    app.include_router(create_router(SessionStore(), generator=generator))
+    response = TestClient(app).post("/api/v2/sessions/generated")
+    assert response.status_code == 200 and response.json()["source"] == "generated"
+    assert observed == [SYNCHRONOUS_TIMEOUTS] * 4
+    assert observed[0].deadline == 68
 
 def test_malformed_draft_and_raw_provider_error_are_redacted(caplog):
     caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")

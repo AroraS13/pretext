@@ -6,22 +6,24 @@ import json
 from hashlib import sha256
 from math import isfinite
 from pathlib import Path
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from random import Random
 from statistics import median
 from time import monotonic
 
 from alibi.v2.contracts import Gate, Rule
 from alibi.v2.validation import validate_case
-from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL
+from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, MODEL_TIMEOUT_ERRORS
 from alibi_agents.v2_generation import (
-    MAX_EVALUATION_DEADLINE, PIPELINE_TIMEOUT, STAGE_TIMEOUT, GenerationRun, Stage,
+    EXTENDED_TIMEOUTS, SYNCHRONOUS_TIMEOUTS, GenerationRun,
     V2Generator, generation_model, provider_failure, save_pregenerated,
 )
 from alibi_agents.v2_generation_creative import compile_creative
 from alibi_agents.v2_generation_writer import fact_packets
 from alibi_agents.v2_generation_case import compile_mystery
 from evaluation.live_budget import BudgetedModel, LiveBudget, require_budgeted_model
+
+TIMEOUT_PROFILES = {"synchronous": SYNCHRONOUS_TIMEOUTS, "extended": EXTENDED_TIMEOUTS}
 
 
 def invalid_cases(case):
@@ -61,7 +63,7 @@ def measure(outcome, started, run, *, names=None, rates=None):
     }
 
 
-async def offline_eval():
+async def offline_eval(*, timeouts=SYNCHRONOUS_TIMEOUTS):
     from evaluation.generation_fake import ScriptedModel
     from evaluation.v2_generation_creative_fixtures import DRAFTS, CreativeModels, MockDetective, MockVerifier, walkthrough
     from evaluation.v2_generation_fixtures import draft
@@ -78,7 +80,7 @@ async def offline_eval():
 
     async def run(label, **kwargs):
         started = monotonic()
-        outcome, report = await V2Generator(CreativeModels(**kwargs), rng=Random(10)).generate()
+        outcome, report = await V2Generator(CreativeModels(**kwargs), rng=Random(10)).generate(timeouts=timeouts)
         runs[label] = measure(outcome, started, report)
         return outcome, report
 
@@ -103,7 +105,7 @@ async def offline_eval():
         outcome.source == "generated" and report.attempts[0].fidelity == "semantic_rejection"
         and report.attempts[0].logic == "not_run" and report.attempts[1].fidelity == "pass"
     )
-    return {"mode": "offline_mocked", "checks": checks, "runs": runs}
+    return {"mode": "offline_mocked", "timeouts": asdict(timeouts), "checks": checks, "runs": runs}
 
 
 def live_models(budget, *, writer=None):
@@ -117,7 +119,7 @@ def live_models(budget, *, writer=None):
     return stages.__getitem__, names
 
 
-async def live_eval(samples: int, budget: LiveBudget, *, deadline=PIPELINE_TIMEOUT, output=None, rates=None):
+async def live_eval(samples: int, budget: LiveBudget, *, timeouts=SYNCHRONOUS_TIMEOUTS, output=None, rates=None):
     if samples < 1 or budget.max_calls < 1 or budget.max_tokens is None or budget.max_tokens < 1:
         raise ValueError("A positive sample, call and total token budget is required")
     models, names = live_models(budget)
@@ -125,14 +127,17 @@ async def live_eval(samples: int, budget: LiveBudget, *, deadline=PIPELINE_TIMEO
     runs = []
     for _ in range(samples):
         started = monotonic()
-        outcome, report = await generator.generate(deadline_seconds=deadline)
-        runs.append(measure(outcome, started, report, names=names, rates=rates))
+        calls_before = budget.calls_started
+        outcome, report = await generator.generate(timeouts=timeouts)
+        runs.append(measure(outcome, started, report, names=names, rates=rates)
+                    | {"calls_started": budget.calls_started - calls_before})
         if output and outcome.source == "generated":
             save_pregenerated(output, outcome, report, models=names)
         if budget.denied or budget.accounting_failed or any(e.event == "unavailable" for e in outcome.trace):
             break
     return {
         "mode": "live_vertex",
+        "timeouts": asdict(timeouts),
         "generated": sum(run["source"] == "generated" for run in runs),
         "median_duration_ms": median([run["duration_ms"] for run in runs]),
         "budget": asdict(budget),
@@ -140,33 +145,42 @@ async def live_eval(samples: int, budget: LiveBudget, *, deadline=PIPELINE_TIMEO
     }
 
 
-async def compare_writers(budget: LiveBudget, *, deadline=PIPELINE_TIMEOUT, output_dir=None, rates=None):
+async def compare_writers(budget: LiveBudget, *, timeouts=SYNCHRONOUS_TIMEOUTS, output_dir=None, rates=None):
     """Generate one architecture, then vary only the writer model for two non-revised arms."""
     seed = 36
     models, names = live_models(budget)
     generator = V2Generator(models)
-    author = Stage("generator")
+    deadline = monotonic() + timeouts.deadline
+    author = generator.start_stage("generator", timeouts, deadline)
     shared = GenerationRun()
-    report = {"mode": "live_writer_comparison", "runs": []}
+    calls_before = budget.calls_started
+    report = {"mode": "live_writer_comparison", "timeouts": asdict(timeouts), "runs": []}
+    canonical = None
     try:
-        draft = await generator.architect(author, STAGE_TIMEOUT["generator"])
+        draft = await generator.architect(author)
         canonical = compile_creative(draft, Random(seed))
     except Exception as error:
         # Exceptions can carry a private prompt or credential lookup diagnostics.
-        shared.record(author, "unavailable", "timeout" if isinstance(error, TimeoutError) else provider_failure(error))
+        reason = "timeout" if isinstance(error, MODEL_TIMEOUT_ERRORS) else provider_failure(error)
+        shared.record(author, "unavailable", reason)
     else:
         shared.record(author, "validated")
+    architecture_calls = budget.calls_started - calls_before
+    if canonical is not None:
+        arm_seconds = deadline - monotonic()
         packets = [packet.model_dump() for packet in fact_packets(canonical)]
         report["shared_packet_sha256"] = sha256(json.dumps(packets, ensure_ascii=False).encode()).hexdigest()
         for slot, name in (("A", FLASH_LITE_MODEL), ("B", FLASH_MODEL)):
-            if budget.denied or budget.accounting_failed:
+            if arm_seconds <= 0 or budget.denied or budget.accounting_failed:
                 break
             models, arm_names = live_models(budget, writer=name)
             started = monotonic()
+            calls_at_arm_start = budget.calls_started
             outcome, run = await V2Generator(models, rng=Random(seed)).generate(
-                deadline_seconds=deadline, fixed_draft=draft, max_attempts=1,
+                timeouts=timeouts, deadline_seconds=arm_seconds, fixed_draft=draft, max_attempts=1,
             )
             arm = measure(outcome, started, run, names=arm_names, rates=rates)
+            arm["calls_started"] = budget.calls_started - calls_at_arm_start
             arm["arm"] = slot
             arm["writer"] = name
             arm["synchronous_ms_with_shared_architect"] = arm["duration_ms"] + shared.metrics[0].duration_ms
@@ -175,7 +189,9 @@ async def compare_writers(budget: LiveBudget, *, deadline=PIPELINE_TIMEOUT, outp
                 run.metrics[:0] = shared.metrics
                 save_pregenerated(output_dir / f"arm-{slot}.json", outcome, run, models=arm_names)
             report["runs"].append(arm)
-    report["architecture"] = asdict(shared.metrics[0]) | {"model": names["generator"]}
+    report["architecture"] = asdict(shared.metrics[0]) | {
+        "model": names["generator"], "calls_started": architecture_calls,
+    }
     rate = (rates or {}).get(names["generator"])
     metric = shared.metrics[0]
     report["architecture"]["estimated_reported_cost_usd"] = (
@@ -192,18 +208,23 @@ def main() -> int:
     parser.add_argument("--samples", type=int)
     parser.add_argument("--max-calls", type=int)
     parser.add_argument("--max-tokens", type=int)
-    parser.add_argument("--deadline", type=float, help="Per-generation seconds, including a revision if enabled.")
+    parser.add_argument("--timeout-profile", choices=tuple(TIMEOUT_PROFILES), default="synchronous",
+                        help="Use extended stage and provider limits for evaluation or pre-generation.")
+    parser.add_argument("--deadline", type=float, help="Shorten the profile's overall generation deadline.")
     parser.add_argument("--compare-writers", action="store_true")
     parser.add_argument("--save-case", type=Path, help="New private path for one accepted generated case.")
     parser.add_argument("--save-arms", type=Path, help="Existing private directory for accepted comparison arms.")
     parser.add_argument("--rates", type=Path, help="JSON keyed by exact model ID, with [input, output] USD per million.")
     args = parser.parse_args()
     bounds = (args.samples, args.max_calls, args.max_tokens)
+    timeouts = TIMEOUT_PROFILES[args.timeout_profile]
     if args.live:
         if any(value is None or value < 1 for value in bounds):
             parser.error("--live requires positive --samples, --max-calls and --max-tokens")
-        if args.deadline is not None and not 0 < args.deadline <= MAX_EVALUATION_DEADLINE:
-            parser.error(f"--deadline must be between 0 and {MAX_EVALUATION_DEADLINE} seconds")
+        if args.deadline is not None:
+            if not 0 < args.deadline <= timeouts.deadline:
+                parser.error(f"--deadline must be positive and at most {timeouts.deadline:g} seconds for this profile")
+            timeouts = replace(timeouts, deadline=args.deadline)
         if (args.compare_writers or args.save_case) and args.samples != 1:
             parser.error("A saved case or writer comparison requires one sample")
         if (args.compare_writers and args.save_case) or (args.save_arms and not args.compare_writers):
@@ -224,18 +245,19 @@ def main() -> int:
         except (OSError, ValueError):
             parser.error("--rates must contain JSON model IDs mapped to two positive USD rates")
         budget = LiveBudget(args.max_calls, args.max_tokens)
-        deadline = args.deadline if args.deadline is not None else PIPELINE_TIMEOUT
         if args.compare_writers:
-            report = asyncio.run(compare_writers(budget, deadline=deadline, output_dir=args.save_arms, rates=rates))
+            report = asyncio.run(compare_writers(budget, timeouts=timeouts, output_dir=args.save_arms, rates=rates))
             passed = len(report["runs"]) == 2 and all(item["source"] == "generated" for item in report["runs"])
         else:
-            report = asyncio.run(live_eval(args.samples, budget, deadline=deadline, output=args.save_case, rates=rates))
+            report = asyncio.run(live_eval(args.samples, budget, timeouts=timeouts, output=args.save_case, rates=rates))
             passed = report["generated"] == args.samples
         passed = passed and not report["budget"]["accounting_failed"] and not report["budget"]["denied"]
     else:
-        if any(value is not None for value in (*bounds, args.deadline, args.save_case, args.save_arms, args.rates))                 or args.compare_writers:
+        if args.compare_writers or any(value is not None for value in (
+            *bounds, args.deadline, args.save_case, args.save_arms, args.rates,
+        )):
             parser.error("Live options require --live")
-        report = asyncio.run(offline_eval())
+        report = asyncio.run(offline_eval(timeouts=timeouts))
         passed = all(report["checks"].values())
     print(json.dumps(report, indent=2))
     return int(not passed)
