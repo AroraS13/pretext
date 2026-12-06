@@ -11,7 +11,7 @@ uv sync --locked
 uv run uvicorn app:app --port 8000
 ```
 
-Open http://127.0.0.1:8000 for the V2 reference investigation. Open http://127.0.0.1:8000/v1 for the earlier game. Both handcrafted cases run without model credentials. The V2 foundation uses scripted interviews and director reactions. See [the handoff](docs/HANDOFF.md) and [the API contracts](docs/CONTRACTS.md) for the development and testing setup.
+Open http://127.0.0.1:8000 for the V2 reference investigation. Open http://127.0.0.1:8000/v1 for the earlier game. Both handcrafted cases run without model credentials. V2 defaults to scripted interviews and director reactions; opt-in live character mode is available. See [V2 playtest setup](docs/V2_PLAYTEST.md). See [the handoff](docs/HANDOFF.md) and [the API contracts](docs/CONTRACTS.md) for the development and testing setup.
 
 **Grader URL** · Pending the verified Cloud Run deployment and authorized Columbia access. Follow [deployment issue #12](https://github.com/AroraS13/alibi/issues/12).
 
@@ -23,7 +23,7 @@ Use `/v1` for these walkthroughs. They exercise the verified V1 engine and UI. E
 2. **Confront a suspect and check memory.** Start a fresh investigation and inspect the **Register** in the **Security Office**. In **Interrogation**, select Edward Crane, check **Credential register**, enter “Was your credential active at 9:12 PM?” and select **Confront with evidence**. The expected statement is “The register is accurate. My credential was active at that time.” Ask “Do you stand by your previous admission?” using **Ask question** without evidence. Confirm both turns stay in Crane's own history when you switch to Evelyn Ashford and back. Live model choices can vary, and an error leaves the interview retryable.
 3. **Generate a case and check its source.** Select **Generate new case**. The V1 button still includes “not connected,” but it calls the generation route. A reviewed case displays **Generated case**. Open **Generation trace (redacted)** to see the critic’s review pass. A failed run displays **Starter fallback** and opens the playable starter. Solve the returned case as in task 1 using its own catalog number and the suspect named in both reports. Cite the three collected reports when filing.
 
-On December 6, the automated local Chromium preview completed the starter solve in 1.88 s, the interrogation check in 0.42 s and the generated solve in 0.95 s. A simulated provider failure displayed the starter fallback in 0.09 s. These timings use scripted model responses. Verify the walkthroughs and human timing against the final deployed build. The V2 default page, flagship story and production launcher are still being integrated.
+On December 6, the automated local Chromium preview completed the starter solve in 1.88 s, the interrogation check in 0.42 s and the generated solve in 0.95 s. A simulated provider failure displayed the starter fallback in 0.09 s. These timings use scripted model responses. Verify the walkthroughs and human timing against the final deployed build. The V2 flagship is integrated; these V1 walkthroughs are historical provisional examples, not final grader instructions. Issue #13 remains open for V2 tasks and deployment verification.
 
 ## Course concepts in V1
 
@@ -64,7 +64,7 @@ Generation rejected malformed or ambiguous drafts and reviews with missing or un
 
 ### Live measurement
 
-The V1 integration owner recorded one successful live generation evaluation, a separate live generation timeout during playtesting, and 5 of 6 live suspect scenarios passing. The archive and PR do not include per-call tokens, measured latency or billing records. No live V2 run has been verified. Offline token counts come from scripted responses. [V1 integration PR #21](https://github.com/AroraS13/alibi/pull/21) · [Verified V1 archive](https://github.com/AroraS13/alibi/tree/archive/v1-verified)
+The V1 integration owner recorded one successful live generation evaluation, a separate live generation timeout during playtesting, and 5 of 6 live suspect scenarios passing. The archive and PR do not include per-call tokens, measured latency or billing records. A human completed the V2 flagship with live characters on December 6; narrative engagement improved, but dialogue grounding, request failures and strict proof selection require fixes. Usage and latency for that playthrough were not captured. Offline token counts come from scripted responses. [V1 integration PR #21](https://github.com/AroraS13/alibi/pull/21) · [Verified V1 archive](https://github.com/AroraS13/alibi/tree/archive/v1-verified)
 
 Capture actual usage, time and outcome after approval for a bounded run on the final build. Calculate each model's token cost from the observed uncached input, cached input and output tokens and the corresponding rates, then sum across roles. Record failed calls with missing usage separately. [Generation evaluation limits](evaluation/generation_README.md)
 

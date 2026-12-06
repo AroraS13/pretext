@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 400">
+  <defs>
+    <linearGradient id="wall" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#526a61"/><stop offset="1" stop-color="#172526"/>
+    </linearGradient>
+    <linearGradient id="coat" x2="1" y2="1">
+      <stop stop-color="#3b5149"/><stop offset="1" stop-color="#182727"/>
+    </linearGradient>
+    <pattern id="grain" width="7" height="7" patternUnits="userSpaceOnUse">
+      <path d="M.5 6h2m2-5h2" stroke="#e1ccb0" stroke-opacity=".11" stroke-width=".65"/>
+    </pattern>
+  </defs>
+  <path fill="url(#wall)" d="M0 0h360v400H0z"/>
+  <path fill="#a89a6b" opacity=".18" d="M0 2h112l182 286L0 229z"/>
+  <g fill="none" stroke="#b9af92" stroke-opacity=".22">
+    <path d="M26 0v353M31 0v353M331 0v353M336 0v353M0 320h360M0 327h360"/>
+    <path d="M53 35h74v139H53zM57 40h66v129H57zM243 28h64v149h-64zM247 33h56v139h-56z"/>
+  </g>
+  <path fill="#121b1a" d="M78 400l9-66c3-24 42-44 74-55h54c34 6 74 22 86 53l13 68z"/>
+  <path fill="url(#coat)" d="M69 400l13-58c6-30 36-51 82-64l58 4c37 9 69 28 75 61l11 57z"/>
+  <path fill="#b3a294" d="M159 268l2-31 49 2 15 47-35 35-26-18z"/>
+  <path fill="#dcd1b5" d="M161 269l28 22 28-21 17 19-31 111h-36l-24-112z"/>
+  <path fill="#655450" d="M180 295l12-6 12 5-3 13 9 93h-34l11-93z"/>
+  <path fill="#53655a" d="M152 275l-31 15 6 50 20-1-11 18 32 43h12zm74 4 28 19-8 42h-16l8 18-33 42h-10z"/>
+  <path fill="#b8997c" d="M140 184c-7-15-15-48-3-68 14-24 43-33 63-19 22 14 29 43 26 70l-6 26 5 23-13 30-20 12-22-5-17-22z"/>
+  <path fill="#d3b493" d="M179 107c-12 17-19 42-16 60l-9 22 13 9 2 20 13 33-12 2-17-22-13-47-4-32 13-35z"/>
+  <path fill="#27322e" d="M130 169c-9-23-7-58 18-77 18-16 51-18 72-3 11 8 13 22 13 34-12-14-26-21-44-20-18 0-25 13-44 17l-5 48zm93-44 8 5-4 42-7 14z"/>
+  <path fill="none" stroke="#acb0a1" stroke-width="2" opacity=".75" d="M138 121c13-24 51-37 80-23m-69 18c12-13 29-20 48-20"/>
+  <path fill="none" stroke="#27332c" stroke-width="2.6" d="M143 161q15-6 31 0l-2 15q-14 7-26 0zm43 0q16-6 32 0l-3 15q-14 8-27 1zm-13 1 14-.1m-9 11-5 21 10 1m-6 26 21-2"/>
+  <path fill="#29332b" d="M153 166h8v3h-8zm43 0h8v3h-8z"/>
+  <path fill="url(#grain)" d="M0 0h360v400H0z"/>
+</svg>

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Alibi · Blackwood Manor</title>
+  <link rel="stylesheet" href="/static/v2.css">
+</head>
+<body>
+  <header>
+    <div><h1>Alibi</h1><p>Blackwood Manor</p></div>
+    <div id="case-launcher">
+      <label for="case-choice">Choose a case</label>
+      <select id="case-choice">
+        <option value="reference">Reference case</option>
+        <!-- playtest options -->
+      </select>
+      <button id="start" type="button">Start investigation</button>
+    </div>
+  </header>
+  <main>
+    <p id="notice" role="status" aria-live="polite"></p>
+    <div id="investigation"></div>
+    <nav id="views" aria-label="Investigation views" hidden></nav>
+    <section id="panel" aria-label="Current investigation view"></section>
+  </main>
+  <script type="module" src="/static/v2-main.js"></script>
+</body>
+</html>

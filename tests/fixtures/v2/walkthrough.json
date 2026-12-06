@@ -1,0 +1,326 @@
+[
+  [
+    "inspect",
+    {
+      "object_id": "prop_display_case"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_cue_sheet"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_opening_plate"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_replica_invoice"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_sale_catalogue"
+    }
+  ],
+  [
+    "events/respond",
+    {
+      "event_id": "envelope_doubt",
+      "action": "defer"
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "collector",
+      "question": "Where were you during the slides?",
+      "presented_evidence_ids": [],
+      "presented_claim_ids": []
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "curator",
+      "question": "Who had access to the glass copy on this invoice?",
+      "presented_evidence_ids": [
+        "replica_invoice"
+      ],
+      "presented_claim_ids": []
+    }
+  ],
+  [
+    "move",
+    {
+      "room_id": "library"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_old_photo"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_passage_tickets"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_press_clipping"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_accession_card"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_sale_notice"
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "collector",
+      "question": "What happened to Elinor?",
+      "presented_evidence_ids": [],
+      "presented_claim_ids": []
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "butler",
+      "question": "Who used the ticket in Elinor’s name?",
+      "presented_evidence_ids": [
+        "passage_tickets",
+        "old_photo"
+      ],
+      "presented_claim_ids": []
+    }
+  ],
+  [
+    "move",
+    {
+      "room_id": "security"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_passage_plan"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_logger_plate"
+    }
+  ],
+  [
+    "unlock",
+    {
+      "puzzle_id": "recorder",
+      "code": "683"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_tray_log"
+    }
+  ],
+  [
+    "move",
+    {
+      "room_id": "music"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_duet_cylinder"
+    }
+  ],
+  [
+    "events/respond",
+    {
+      "event_id": "envelope_doubt",
+      "action": "defend",
+      "cited_ids": [
+        "duet_cylinder"
+      ]
+    }
+  ],
+  [
+    "move",
+    {
+      "room_id": "study"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_safe_plate"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_buyer_wire"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_call_slip"
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "collector",
+      "question": "Who is Miss Reed?",
+      "presented_evidence_ids": [
+        "call_slip"
+      ],
+      "presented_claim_ids": []
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "collector",
+      "question": "Who else was there when you called?",
+      "presented_evidence_ids": [
+        "call_slip"
+      ],
+      "presented_claim_ids": []
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "investor",
+      "question": "Could you see Evelyn on the telephone?",
+      "presented_evidence_ids": [
+        "passage_plan"
+      ],
+      "presented_claim_ids": [
+        "collector_call"
+      ]
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "curator",
+      "question": "Where were you really during the slides?",
+      "presented_evidence_ids": [],
+      "presented_claim_ids": [
+        "collector_crane"
+      ]
+    }
+  ],
+  [
+    "events/respond",
+    {
+      "event_id": "copy_doubt",
+      "action": "challenge",
+      "cited_ids": [
+        "passage_plan",
+        "call_slip",
+        "collector_crane"
+      ]
+    }
+  ],
+  [
+    "unlock",
+    {
+      "puzzle_id": "study_safe",
+      "code": "274"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_safe_papers"
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "curator",
+      "question": "What did Wells say about Voss and the letter?",
+      "presented_evidence_ids": [
+        "safe_papers",
+        "buyer_wire"
+      ],
+      "presented_claim_ids": []
+    }
+  ],
+  [
+    "accuse",
+    {
+      "suspect_id": "butler",
+      "method_id": "tray_exchange",
+      "motive_id": "block_handover",
+      "evidence_ids": [
+        "opening_plate",
+        "display_case",
+        "tray_log",
+        "duet_cylinder",
+        "passage_plan",
+        "call_slip",
+        "sale_notice",
+        "safe_papers",
+        "buyer_wire"
+      ],
+      "claim_ids": [
+        "investor_sighting",
+        "collector_crane",
+        "curator_voss"
+      ],
+      "confirmed": false
+    }
+  ],
+  [
+    "accuse",
+    {
+      "suspect_id": "butler",
+      "method_id": "tray_exchange",
+      "motive_id": "block_handover",
+      "evidence_ids": [
+        "opening_plate",
+        "display_case",
+        "tray_log",
+        "duet_cylinder",
+        "passage_plan",
+        "call_slip",
+        "sale_notice",
+        "safe_papers",
+        "buyer_wire"
+      ],
+      "claim_ids": [
+        "investor_sighting",
+        "collector_crane",
+        "curator_voss"
+      ],
+      "confirmed": true
+    }
+  ]
+]
