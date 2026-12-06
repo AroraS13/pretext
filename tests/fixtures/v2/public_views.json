@@ -7,34 +7,34 @@
     "interview_mode": "scripted",
     "director_mode": "scripted",
     "title": "The Widow’s Ruby",
-    "briefing": "The Widow’s Ruby had been a queen’s promise to pay the boatmen who carried her people to safety. Then the papers reported that it had gone down with the last ship out of Veyra. For years, that was the story.\n\nThen came an invitation to Blackwood Manor. The ruby was back, offered at a private sale. Now Edward Crane is bent over the cabinet. There’s still a necklace on the velvet. The stone is glass.\n\nAt ten a car is coming for the ruby and the papers that go with it. Julian Mercer still talks as if the sale will go through.\n\nYou came to read those papers for the museum. There’s one thing in them you’ve wanted to see for yourself. Your father’s signature. Seventeen years ago Elinor Ashford vanished from Blackwood, and the house laid the blame at his door. You’d hoped someone here would have to answer a question about that night. Now there’s another night to account for.",
+    "briefing": "A priceless necklace has been stolen during a private sale at Blackwood Manor. When the curator, Edward Crane, examines the jewel in its display cabinet, he discovers that someone has replaced it with a glass imitation.\n\nKnown as the Widow’s Ruby, the necklace was once pledged by the Queen of Veyra to the boatmen who helped her people escape. For years, it was believed to have been lost at sea. Its mysterious reappearance is what brought the guests to Blackwood tonight.\n\nYou’ve come on behalf of the museum to examine the documents accompanying the necklace, but you have a personal reason for being here. Seventeen years ago, a young woman named Elinor Ashford disappeared from this very estate. Your father was blamed for her disappearance, and his signature appears among the papers you’ve come to examine.\n\nJulian Mercer, the man behind tonight’s sale, insists that the transaction can still go ahead. At ten o’clock, the buyer is due to collect both the necklace and its records.\n\nSomeone at Blackwood knows what happened tonight. They may also know what happened seventeen years ago.",
     "player_alibi": "Mercer and you were in the music room from the first bell to the second. You read each lot number into the recorder and he read the corresponding price. Your chair faced the list. His faced the study door.",
     "current_room_id": "gallery",
     "rooms": [
       {
         "id": "gallery",
         "name": "Exhibition Gallery",
-        "description": "The lantern has gone dark with a slide still in it. Under the glass, the necklace lies on velvet as if the evening had gone to plan."
+        "description": "The exhibition has come to an abrupt end. The lantern is dark, with a slide still in its holder, and the necklace that brought everyone to Blackwood lies beneath the glass."
       },
       {
         "id": "library",
         "name": "Library",
-        "description": "Blackwood kept its guest books here. In the years when the house took in exiles, some of the names written here were borrowed."
+        "description": "During the years when Blackwood sheltered refugees, the house kept a record of its guests in this library. Some of the people who passed through its doors travelled under borrowed names."
       },
       {
         "id": "security",
         "name": "Security Office",
-        "description": "Lamplight falls across a plan of the house. Even Blackwood’s old jewellery cabinet has a recorder of its own. The drawer is locked."
+        "description": "The old jewellery cabinet is connected to a recorder that tracks its movements. Its records are kept here, behind a locked drawer."
       },
       {
         "id": "study",
         "name": "Private Study",
-        "description": "The lamp has been left on. The merchant’s book lies open near the telephone. The safe is still locked."
+        "description": "The lamp is still burning beside the telephone. The merchant’s book lies nearby, and the sale papers are kept in the locked safe."
       },
       {
         "id": "music",
         "name": "Music Room",
-        "description": "Two chairs have been drawn up to the wax recorder. You know which one was yours. From the other you can see through the doorway to the study telephone."
+        "description": "This is where you and Mercer recorded the details of the sale. The chairs are still beside the wax recorder, with a view from Mercer’s seat through the doorway to the telephone in the study."
       }
     ],
     "objects": [
@@ -281,34 +281,34 @@
       "interview_mode": "scripted",
       "director_mode": "scripted",
       "title": "The Widow’s Ruby",
-      "briefing": "The Widow’s Ruby had been a queen’s promise to pay the boatmen who carried her people to safety. Then the papers reported that it had gone down with the last ship out of Veyra. For years, that was the story.\n\nThen came an invitation to Blackwood Manor. The ruby was back, offered at a private sale. Now Edward Crane is bent over the cabinet. There’s still a necklace on the velvet. The stone is glass.\n\nAt ten a car is coming for the ruby and the papers that go with it. Julian Mercer still talks as if the sale will go through.\n\nYou came to read those papers for the museum. There’s one thing in them you’ve wanted to see for yourself. Your father’s signature. Seventeen years ago Elinor Ashford vanished from Blackwood, and the house laid the blame at his door. You’d hoped someone here would have to answer a question about that night. Now there’s another night to account for.",
+      "briefing": "A priceless necklace has been stolen during a private sale at Blackwood Manor. When the curator, Edward Crane, examines the jewel in its display cabinet, he discovers that someone has replaced it with a glass imitation.\n\nKnown as the Widow’s Ruby, the necklace was once pledged by the Queen of Veyra to the boatmen who helped her people escape. For years, it was believed to have been lost at sea. Its mysterious reappearance is what brought the guests to Blackwood tonight.\n\nYou’ve come on behalf of the museum to examine the documents accompanying the necklace, but you have a personal reason for being here. Seventeen years ago, a young woman named Elinor Ashford disappeared from this very estate. Your father was blamed for her disappearance, and his signature appears among the papers you’ve come to examine.\n\nJulian Mercer, the man behind tonight’s sale, insists that the transaction can still go ahead. At ten o’clock, the buyer is due to collect both the necklace and its records.\n\nSomeone at Blackwood knows what happened tonight. They may also know what happened seventeen years ago.",
       "player_alibi": "Mercer and you were in the music room from the first bell to the second. You read each lot number into the recorder and he read the corresponding price. Your chair faced the list. His faced the study door.",
       "current_room_id": "gallery",
       "rooms": [
         {
           "id": "gallery",
           "name": "Exhibition Gallery",
-          "description": "The lantern has gone dark with a slide still in it. Under the glass, the necklace lies on velvet as if the evening had gone to plan."
+          "description": "The exhibition has come to an abrupt end. The lantern is dark, with a slide still in its holder, and the necklace that brought everyone to Blackwood lies beneath the glass."
         },
         {
           "id": "library",
           "name": "Library",
-          "description": "Blackwood kept its guest books here. In the years when the house took in exiles, some of the names written here were borrowed."
+          "description": "During the years when Blackwood sheltered refugees, the house kept a record of its guests in this library. Some of the people who passed through its doors travelled under borrowed names."
         },
         {
           "id": "security",
           "name": "Security Office",
-          "description": "Lamplight falls across a plan of the house. Even Blackwood’s old jewellery cabinet has a recorder of its own. The drawer is locked."
+          "description": "The old jewellery cabinet is connected to a recorder that tracks its movements. Its records are kept here, behind a locked drawer."
         },
         {
           "id": "study",
           "name": "Private Study",
-          "description": "The lamp has been left on. The merchant’s book lies open near the telephone. The safe is still locked."
+          "description": "The lamp is still burning beside the telephone. The merchant’s book lies nearby, and the sale papers are kept in the locked safe."
         },
         {
           "id": "music",
           "name": "Music Room",
-          "description": "Two chairs have been drawn up to the wax recorder. You know which one was yours. From the other you can see through the doorway to the study telephone."
+          "description": "This is where you and Mercer recorded the details of the sale. The chairs are still beside the wax recorder, with a view from Mercer’s seat through the doorway to the telephone in the study."
         }
       ],
       "objects": [
@@ -517,35 +517,35 @@
           "room_id": "gallery",
           "object_id": "prop_display_case",
           "title": "Display cabinet",
-          "text": "You lean close enough to make out the clasp. The links are gold-coloured all the way round, and the stone is glass.\n\nAlong the edge of the lid, the wax seal still holds."
+          "text": "The necklace is still in its place on the velvet, but the ruby is nothing more than glass. Looking closely at the clasp, you notice that every link is gold-coloured.\n\nDespite the substitution, the wax seal around the glass lid is intact."
         },
         {
           "id": "cue_sheet",
           "room_id": "gallery",
           "object_id": "prop_cue_sheet",
           "title": "Lantern cue sheet",
-          "text": "LANTERN CUES\n\n9:12 p.m.  First bell. Dim lamps.\nShow Crown, then Boat, then Widow.\n9:13 p.m.  Second bell. Lights up."
+          "text": "LANTERN PRESENTATION\n\n9:12 p.m. | First bell: dim the lamps.\nSlides, in order: Crown, Boat, Widow.\n9:13 p.m. | Second bell: restore the lights."
         },
         {
           "id": "opening_plate",
           "room_id": "gallery",
           "object_id": "prop_opening_plate",
           "title": "Opening photograph",
-          "text": "9:06 p.m.\n\nIn the photograph the ruby is already under glass. One silver link catches the eye against the gold of the clasp."
+          "text": "Taken at 9:06 p.m., this photograph shows the necklace beneath the cabinet glass. A single silver link stands out among the gold links of its clasp."
         },
         {
           "id": "replica_invoice",
           "room_id": "gallery",
           "object_id": "prop_replica_invoice",
           "title": "Jeweller’s invoice slip",
-          "text": "Mr E. Crane\n\nOne glass copy of the Widow’s Ruby\nFor exhibition photography\n\nLeave both necklaces at Blackwood after the sitting."
+          "text": "JEWELLER’S ORDER\n\nCustomer: Mr E. Crane\nItem: Glass replica of the Widow’s Ruby\nPurpose: Exhibition photography\n\nDelivery instructions:\nLeave both necklaces at Blackwood after the photographic sitting."
         },
         {
           "id": "sale_catalogue",
           "room_id": "gallery",
           "object_id": "prop_sale_catalogue",
           "title": "Auction catalogue",
-          "text": "LOT 1  THE WIDOW’S RUBY\n\nPledged by the Queen of Veyra to the refugee boatmen. Recovered this spring from a private collection abroad.\n\nAuthenticated by Edward Crane"
+          "text": "LOT 1: THE WIDOW’S RUBY\n\nOnce pledged by the Queen of Veyra to the boatmen who helped her people flee the country, this celebrated jewel is offered for private sale following its recovery from a collection abroad this spring.\n\nAuthenticated by Edward Crane."
         }
       ],
       "claims": [
