@@ -21,7 +21,8 @@ from alibi_agents.v2_generation import V2Generator
 from alibi_agents.v2_generation_case import SCENARIO_BRIEFS, compile_mystery
 from evaluation.generation_fake import ScriptedModel
 from evaluation.v2_generation_eval import invalid_cases, offline_eval
-from evaluation.v2_generation_fixtures import GOLD, GoldDetective, OfflineModels, draft, investigation_steps
+from evaluation.v2_generation_fixtures import GOLD, OfflineModels, draft, investigation_steps
+from evaluation.v2_narrative_fixtures import MockNarrativeDetective
 
 
 @pytest.mark.parametrize("scenario,sitting,lead", tuple(product(GOLD, ("early", "late"), ("artifact", "guests"))))
@@ -87,7 +88,9 @@ def test_public_investigation_enforces_locks_gates_and_supersession():
     locked = [item for item in case.evidence if item.puzzle_id]
     assert all(item.id not in opening and item.text not in opening for item in locked)
     assert not any(item.text in opening for profile in case.knowledge for item in profile.claims)
-    assert set(json.loads(opening)) == {"title", "briefing", "alibi", "suspects", "methods", "motives", "locks", "evidence"}
+    assert set(json.loads(opening)) == {
+        "title", "briefing", "alibi", "rooms", "suspects", "methods", "motives", "locks", "evidence",
+    }
 
     step = investigation_steps(GOLD["wren_clock"], json.loads(opening), GOLD["wren_clock"].verdict())
     correct = UnlockRequest.model_validate(step[0][1]["locks"][1])
@@ -118,7 +121,7 @@ def test_public_investigation_enforces_locks_gates_and_supersession():
 ])
 def test_critic_must_match_each_axis(bad_axis, wrong_value):
     case = compile_mystery(draft("wren_clock"), Random(5))
-    detective = GoldDetective("wren_clock")
+    detective = MockNarrativeDetective("wren_clock")
     verdict = detective.verdict
     detective.verdict = verdict.model_copy(update={"theory": verdict.theory.model_copy(update={bad_axis: wrong_value})})
     models = OfflineModels(drafts=[draft("wren_clock").model_dump_json()] * 2, critics=[detective])
@@ -178,7 +181,7 @@ def test_malformed_draft_and_raw_provider_error_are_redacted(caplog):
 
 def test_generated_game_starts_clean_and_can_be_solved_via_http():
     scenario = "winter_prism"
-    detective = GoldDetective(scenario)
+    detective = MockNarrativeDetective(scenario)
     models = OfflineModels(drafts=[draft(scenario).model_dump_json()], critics=[detective])
 
     async def witness(context):
@@ -191,6 +194,7 @@ def test_generated_game_starts_clean_and_can_be_solved_via_http():
     opening = client.post("/api/v2/sessions/generated").json()
     assert opening["source"] == "generated" and opening["evidence"] == opening["claims"] == []
     assert opening["result"] is None and len(store.sessions) == 1 and len(detective.requests) == 3
+    assert "Scripted positive verdict" not in json.dumps(opening)
     base = "/api/v2/sessions/" + opening["session_id"]
 
     def action(name, body):
@@ -235,10 +239,10 @@ def test_generated_game_starts_clean_and_can_be_solved_via_http():
 
 def test_revision_prompt_contains_scoped_feedback_only():
     draft_output = draft("wren_clock").model_dump_json()
-    judge = ScriptedModel([GOLD["wren_clock"].verdict().model_dump_json()])
+    judge = MockNarrativeDetective("wren_clock", investigate=False)
     revised = ScriptedModel([draft("greyhaven_seal").model_dump_json()])
     generators = iter((ScriptedModel([draft_output]), revised))
-    critics = iter((judge, GoldDetective("greyhaven_seal")))
+    critics = iter((judge, MockNarrativeDetective("greyhaven_seal")))
 
     def factory(role):
         return next(generators if role == "generator" else critics), ModelSettings()
