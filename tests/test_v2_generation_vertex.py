@@ -30,7 +30,7 @@ from test_generation_vertex import vertex_http, vertex_reply
 def replies_for(case, premise):
     packets = fact_packets(case)
     edits = mock_writer_edits([packet.model_dump() for packet in packets])
-    candidate = apply_overlay(case, packets, PresentationOverlay(edits=edits))
+    candidate = apply_overlay(case, PresentationOverlay(edits=edits)).case
     survey = json.loads(CriticInvestigation(GameSession(candidate)).opening())
     gold = walkthrough(premise)
     steps = investigation_steps(gold, survey, mock_narrative_verdict(gold.verdict(), survey))

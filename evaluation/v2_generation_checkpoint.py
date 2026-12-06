@@ -180,8 +180,12 @@ async def check_checkpoint(state: Checkpoint) -> None:
         if (not state.canonical.id.startswith("case_")
                 or reproduction.model_copy(update={"id": state.canonical.id}) != state.canonical):
             raise CheckpointError("Saved case no longer matches the compiled draft.")
-    if state.overlay and apply_overlay(state.canonical, fact_packets(state.canonical), state.overlay) != state.candidate:
-        raise CheckpointError("Saved candidate no longer matches its writer overlay.")
+    if state.overlay:
+        writer = next(run for run in state.runs if run.phase == "writer" and run.status == "passed" and not run.superseded)
+        # Version 1 checkpoints saved before edit filtering can contain previously approved quoted slots.
+        applied = apply_overlay(state.canonical, state.overlay, legacy=writer.metric.writer_edits is None)
+        if applied.case != state.candidate:
+            raise CheckpointError("Saved candidate no longer matches its writer overlay.")
     if state.verification:
         async def replay_verifier(_passages):
             return FidelityVerdict(findings=state.verification.findings)
@@ -240,14 +244,18 @@ async def model_phase(phase: Phase, state: Checkpoint, generator: V2Generator, s
         packets = fact_packets(state.canonical)
         previous = next((run for run in reversed(state.runs) if run.phase in {"writer", "verifier", "critic"}
                          and run.reason), None)
-        feedback = {"issue": previous.reason} if previous else None
+        former_policy = {"overlay_missing_evidence", "overlay_missing_statement", "overlay_quotes_changed",
+                         "overlay_missing_evidence_statement"}
+        feedback = {"issue": previous.reason} if previous and previous.reason not in former_policy else None
         overlay = await stage.run(
             generator.model_factory, json.dumps({
                 "packets": [packet.model_dump() for packet in packets], "revision_feedback": feedback,
             }, ensure_ascii=False),
             None, instructions=WRITER_INSTRUCTIONS, schema=PresentationOverlay,
         )
-        return {"overlay": overlay, "candidate": apply_overlay(state.canonical, packets, overlay)}
+        applied = apply_overlay(state.canonical, overlay)
+        stage.writer_edits = applied.report
+        return {"overlay": applied.overlay, "candidate": applied.case}
     if phase == "verifier":
         verdict = None
         failure = None

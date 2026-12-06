@@ -99,7 +99,7 @@ class MockWriter(ScriptedModel):
 def mock_writer_edits(packets):
     data = {packet["key"]: packet["source"] for packet in packets}
     return [
-        {"key": "briefing", "text": data["briefing"].replace(" The guests had gathered", "\n\nThe guests had gathered")},
+        {"key": "briefing", "text": data["briefing"].replace(" The guests had gathered", "\n\nEveryone had come")},
         {"key": "evidence:empty_display", "text": data["evidence:empty_display"].replace("still has", "still bears")},
         {"key": "statement:parcel_account", "text": data["statement:parcel_account"].replace("couldn't", "could not")},
     ]
