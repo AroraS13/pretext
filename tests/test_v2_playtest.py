@@ -12,7 +12,8 @@ from alibi.v2 import playtest
 from alibi.v2.engine import SessionStore
 from alibi_agents.v2_generation import V2Generator
 from evaluation.generation_fake import ScriptedModel
-from evaluation.v2_generation_fixtures import GOLD, GoldDetective, OfflineModels, draft, investigation_steps
+from evaluation.v2_generation_fixtures import GOLD, OfflineModels, draft, investigation_steps
+from evaluation.v2_narrative_fixtures import MockNarrativeDetective
 
 SESSIONS = "/api/v2/sessions"
 
@@ -123,7 +124,7 @@ def test_generic_question_only_discloses_an_eligible_confrontation():
 @pytest.mark.parametrize("success", [True, False])
 def test_opted_in_router_runs_injected_generation_and_labels_the_outcome(monkeypatch, success):
     scenario = "greyhaven_seal"
-    critic = GoldDetective(scenario) if success else ScriptedModel([TimeoutError()])
+    critic = MockNarrativeDetective(scenario) if success else ScriptedModel([TimeoutError()])
     models = OfflineModels(drafts=[draft(scenario).model_dump_json()], critics=[critic])
     monkeypatch.setattr(playtest, "V2Generator", lambda: V2Generator(models))
 

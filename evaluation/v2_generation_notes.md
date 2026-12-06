@@ -29,4 +29,6 @@ uv run python -m evaluation.v2_generation_eval
 
 The offline suite covers all three solutions, physical giveaways, a contradictory inference, ambiguous final hypotheses, unreachable testimony, an incorrect critic verdict, guessed references, timeout, revision, fallback and the generated case’s public HTTP filing flow. The pinned Vertex adapter is exercised through mocked HTTP and ADC for both critic settings.
 
+The same detective run also returns five grounded narrative notes. See the editorial acceptance rules, writer fidelity interface and cold-play card in [V2 narrative review](v2_narrative_notes.md).
+
 A live benchmark requires explicit owner approval plus positive `--samples`, `--max-calls` and `--max-tokens` passed with `--live`. The same caps and sample count should be used for a Flash and Flash-Lite comparison. The existing evaluation budget reserves the full Vertex input context bound and the configured output cap before each call, then settles against reported usage where available. Unreported or canceled calls keep their reservation. Compare fallback rates, stage timings, request counts and cited-proof acceptance across both models. The evaluation here ran offline.

@@ -44,7 +44,8 @@ def measure(outcome, started):
 
 async def offline_eval():
     from evaluation.generation_fake import ScriptedModel
-    from evaluation.v2_generation_fixtures import GOLD, GoldDetective, OfflineModels, draft
+    from evaluation.v2_generation_fixtures import GOLD, OfflineModels, draft
+    from evaluation.v2_narrative_fixtures import MockNarrativeDetective
 
     checks = {}
     runs = {}
@@ -64,7 +65,7 @@ async def offline_eval():
         return outcome
 
     for scenario, expected in GOLD.items():
-        outcome = await run(scenario, [draft(scenario)], [GoldDetective(scenario)])
+        outcome = await run(scenario, [draft(scenario)], [MockNarrativeDetective(scenario)])
         theory = outcome.case.crime.theory
         checks[scenario] = (outcome.source == "generated"
                             and (theory.suspect_id, theory.method_id, theory.motive_id) == expected.theory
@@ -73,13 +74,13 @@ async def offline_eval():
     verdict = GOLD["wren_clock"].verdict()
     wrong = verdict.model_copy(update={"theory": verdict.theory.model_copy(update={"suspect_id": "collector"})})
     outcome = await run("wrong_verdict_then_revision", [draft("wren_clock"), draft("greyhaven_seal")],
-                        [GoldDetective("wren_clock", wrong), GoldDetective("greyhaven_seal")])
+                        [MockNarrativeDetective("wren_clock", wrong), MockNarrativeDetective("greyhaven_seal")])
     checks["wrong_verdict_then_revision"] = (
         outcome.source == "generated" and [event.event for event in outcome.trace]
         == ["validated", "rejected", "validated", "review_passed"]
     )
     outcome = await run("guessed_proof_then_timeout", [draft("wren_clock"), draft("winter_prism")],
-                        [ScriptedModel([verdict.model_dump_json()]), ScriptedModel([TimeoutError()])])
+                        [MockNarrativeDetective("wren_clock", investigate=False), ScriptedModel([TimeoutError()])])
     checks["guessed_proof_then_timeout"] = (
         outcome.source == "fallback" and outcome.case.id == "meridian_at_blackwood"
         and [event.event for event in outcome.trace] == ["validated", "rejected", "validated", "unavailable"]
