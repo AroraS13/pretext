@@ -3,10 +3,16 @@ import {button, choose, field, node} from "./v2-dom.js";
 const art = "/static/assets/case/v2/";
 const caseStates = new WeakMap();
 const proofFields = [
-  ["suspect_id", "Who", "Choose a suspect", "characters"],
-  ["method_id", "How", "Choose a method", "methods"],
-  ["motive_id", "Why", "Choose a motive", "motives"],
+  ["suspect_id", "Who", "Choose a suspect", "characters", "who"],
+  ["method_id", "How", "Choose a method", "methods", "how"],
+  ["motive_id", "Why", "Choose a motive", "motives", "why"],
 ];
+const proofHints = {
+  who: "Cite records or testimony that establish who had access and where people were at the time.",
+  how: "Cite observations that show what changed and how it could have happened.",
+  why: "Cite records or testimony that connect the act to what someone stood to gain or prevent.",
+};
+const supportLabels = {supported: "Supported", partial: "Partial support", insufficient: "Insufficient support"};
 const evidenceFormats = [
   ["photograph", /\b(?:photograph|photo|portrait)\b/i],
   ["clipping", /\b(?:newspaper|clipping)\b/i],
@@ -340,32 +346,65 @@ function showCasebook(root, view, action, state, redraw) {
   const book = view.casebook;
   const byId = new Map(items.map(item => [item.id, item]));
   const pinned = book.pinned_ids.map(id => byId.get(id)).filter(Boolean);
-  const timeline = state.timeline;
-  const visible = timeline ? pinned : items;
+  const linked = new Set(book.links.flat());
+  const organized = new Set([...book.pinned_ids, ...linked, ...Object.keys(book.notes)]);
+  const categories = {
+    all: items, timeline: pinned, linked: items.filter(item => linked.has(item.id)),
+    unorganized: items.filter(item => !organized.has(item.id)),
+  };
+  const mode = state.bookMode ?? "all";
+  const timeline = mode === "timeline";
+  const query = state.bookQuery ?? "";
+  const term = query.toLowerCase();
+  const visible = categories[mode].filter(item =>
+    [item.label, item.text, item.origin, book.notes[item.id]].some(text => text?.toLowerCase().includes(term)));
   const selected = visible.find(item => item.id === state.recordId) || visible[0];
   const title = heading("Casebook", "ac-book-title");
   const top = element("div", "ac-section-head");
   const modes = element("div", "ac-modes");
   const message = status();
-  const switchMode = next => {
-    state.timeline = next;
-    redraw();
-    document.getElementById(next ? "ac-timeline" : "ac-all-records")?.focus();
-  };
-  for (const [name, id, mode] of [["All records", "ac-all-records", false], ["Your timeline", "ac-timeline", true]]) {
-    const control = button(name, () => switchMode(mode));
+  for (const [name, id, category] of [
+    ["All records", "ac-all-records", "all"], ["Your timeline", "ac-timeline", "timeline"],
+    ["Connected", "ac-linked", "linked"], ["Unorganized", "ac-unorganized", "unorganized"],
+  ]) {
+    const control = button(`${name} (${categories[category].length})`, () => {
+      state.bookMode = category;
+      redraw();
+      document.getElementById(id)?.focus();
+    });
     control.id = id;
-    control.setAttribute("aria-pressed", String(mode === timeline));
+    control.setAttribute("aria-pressed", String(mode === category));
     modes.append(control);
   }
   top.append(title, modes);
   const layout = element("div", "ac-book");
   const index = element("div", "ac-book-index");
+  const searchForm = element("form", "ac-book-search");
+  const search = node("input");
+  search.type = "search";
+  search.id = "ac-book-search";
+  search.value = query;
+  searchForm.append(field("Search records", search), node("button", "Search"));
+  searchForm.onsubmit = event => {
+    event.preventDefault();
+    state.bookQuery = search.value.trim();
+    redraw();
+    document.getElementById(search.id)?.focus();
+  };
+  if (query) searchForm.append(button("Clear search", () => {
+    state.bookQuery = "";
+    redraw();
+    document.getElementById(search.id)?.focus();
+  }));
+  index.append(searchForm);
   const page = element("section", "ac-book-page");
   page.setAttribute("aria-labelledby", "ac-book-record");
   const select = item => {
     state.recordId = item.id;
-    if (!visible.includes(item)) state.timeline = false;
+    if (!visible.includes(item)) {
+      state.bookMode = "all";
+      state.bookQuery = "";
+    }
     redraw();
     document.getElementById("ac-book-record")?.focus();
   };
@@ -390,15 +429,21 @@ function showCasebook(root, view, action, state, redraw) {
     index.append(entries);
   }
 
-  if (timeline) {
-    if (pinned.length) list(pinned, "Order of events", true);
-    else index.append(node("p", "Pin evidence or a statement to place it on your timeline."));
+  if (!visible.length) {
+    const empty = {
+      all: "Examined objects and recorded statements will appear here.",
+      timeline: "Pin evidence or a statement to place it on your timeline.",
+      linked: "Connect two records to find them here.",
+      unorganized: "Records without a pin, connection or saved note appear here.",
+    };
+    index.append(node("p", query ? "No records match this search in the current view." : empty[mode]));
+  } else if (timeline) {
+    list(visible, "Order of events", true);
   } else {
-    const evidence = items.filter(item => item.type === "evidence");
-    const claims = items.filter(item => item.type === "claim");
+    const evidence = visible.filter(item => item.type === "evidence");
+    const claims = visible.filter(item => item.type === "claim");
     if (evidence.length) list(evidence, "Physical evidence");
     if (claims.length) list(claims, "Testimony");
-    if (!items.length) index.append(node("p", "Examined objects and recorded statements will appear here."));
   }
 
   if (selected) {
@@ -414,7 +459,7 @@ function showCasebook(root, view, action, state, redraw) {
       }));
       pin.id = "ac-pin";
       controls.append(pin);
-      if (timeline) {
+      if (timeline && !query) {
         for (const [name, offset] of [["Move earlier", -1], ["Move later", 1]]) {
           const target = pinIndex + offset;
           const move = button(name, () => {
@@ -529,62 +574,99 @@ function showReconstruction(root, view) {
   const account = element("div", "ac-epilogue-account");
   account.append(label("Final record"), heading(view.result.correct ? "Case solved" : "Case closed", "ac-result"),
     node("p", `${view.result.score} of 3 findings matched the reconstruction.`),
-    theorySummary(view, view.result.solution, true),
-    node("h4", "What happened"), element("p", "ac-reconstruction", view.result.reconstruction));
+    theorySummary(view, view.result.solution, true));
+  if (view.result.filing_review) account.append(supportSummary(view, view.result.filing_review));
+  account.append(node("h4", "What happened"), element("p", "ac-reconstruction", view.result.reconstruction));
   epilogue.append(account);
   root.append(epilogue);
 }
 
-function proofList(items, type, name, draft) {
-  const group = element("fieldset", "ac-proof-list");
-  group.append(node("legend", name));
-  const matches = items.filter(item => item.type === type);
-  if (!matches.length) {
-    group.append(node("p", type === "evidence" ? "Examine objects to collect evidence." :
-      "Record statements through interviews."));
-  }
-  for (const item of matches) {
+function proofList(items, name, draft) {
+  const group = element("details", "ac-proof-list");
+  const summary = node("summary");
+  const updateCount = () => { summary.textContent = `${name} · ${draft.size} selected`; };
+  updateCount();
+  group.append(summary);
+  if (!items.length) group.append(node("p", "Examine objects or interview guests to collect references."));
+  for (const item of items) {
     const row = element("div", "ac-proof-entry");
     const check = node("input");
     check.type = "checkbox";
     check.value = item.id;
     check.checked = draft.has(item.id);
-    check.onchange = () => check.checked ? draft.add(item.id) : draft.delete(item.id);
+    check.onchange = () => {
+      if (check.checked) draft.add(item.id);
+      else draft.delete(item.id);
+      updateCount();
+    };
     const citation = node("label");
     const title = node("span", item.label);
-    if (item.superseded) title.append(element("small", "ac-record-kind", "Retracted statement"));
+    title.append(element("small", "ac-record-kind", recordKind(item)));
     citation.append(check, title);
     const excerpt = node("details");
-    excerpt.append(node("summary", "Read"), recordText(item));
+    const read = node("summary", "Read");
+    read.setAttribute("aria-label", `Read ${item.label}`);
+    excerpt.append(read, recordText(item));
     row.append(citation, excerpt);
     group.append(row);
   }
-  return {
-    group,
-    values: () => [...group.querySelectorAll("input:checked")].map(input => input.value),
-  };
+  return group;
 }
 
-function confirmFiling(root, view, action, body) {
+function supportSummary(view, review, preview = false) {
+  const section = element("section", "ac-support");
+  const byId = new Map(records(view).map(item => [item.id, item]));
+  const excluded = new Set(review.excluded_claim_ids);
+  section.append(node("h4", "Evidence support"));
+  if (preview) section.append(node("p", "This review checks the cited records. Your answers are graded after filing."));
+  for (const [, name, , , axis] of proofFields) {
+    const strength = review.support[axis];
+    const group = element("div", "ac-support-axis");
+    group.append(node("h5", `${name} · ${supportLabels[strength]}`));
+    if (preview && strength !== "supported") group.append(node("p", proofHints[axis]));
+    const {evidence_ids, claim_ids} = review.citations[axis];
+    const ids = [...evidence_ids, ...claim_ids];
+    if (ids.length) {
+      const details = node("details");
+      const list = node("ul");
+      for (const id of ids) {
+        const item = byId.get(id);
+        if (item) list.append(node("li", excluded.has(id) ? `${item.label} (context only)` : item.label));
+      }
+      details.append(node("summary", `Cited records (${ids.length})`), list);
+      group.append(details);
+    } else {
+      group.append(node("p", "No records cited."));
+    }
+    section.append(group);
+  }
+  if (excluded.size) {
+    section.append(node("p", "Cover stories, beliefs and retracted statements are kept as context only."));
+  }
+  return section;
+}
+
+function confirmFiling(root, view, action, body, review) {
   const confirmation = element("dialog", "ac-confirmation");
   const title = heading("File this accusation?", "ac-confirm-title");
   confirmation.setAttribute("aria-labelledby", title.id);
   const message = status();
   const back = button("Return to filing", () => confirmation.close());
   back.autofocus = true;
+  const weak = Object.values(review.support).some(strength => strength !== "supported");
   let pending = false;
-  const confirm = primary("Confirm accusation", async () => {
+  const confirm = primary(weak ? "File with weak proof" : "Confirm accusation", async () => {
     if (pending) return;
     pending = true;
     back.disabled = confirm.disabled = true;
     message.textContent = "Filing your accusation…";
-    const reply = await action("accuse", {...body, confirmed: true});
+    const reply = await action("accuse", {...body, confirmed: true, accept_weak_proof: weak});
     if (reply?.result) {
       document.getElementById("ac-result")?.focus();
     } else if (confirmation.isConnected) {
       pending = false;
       back.disabled = confirm.disabled = false;
-      message.textContent = "The filing didn’t go through. Try again or return to your filing.";
+      message.textContent = "Try confirming again. Return to the form to review your citations if the problem continues.";
       confirm.focus();
     }
   });
@@ -598,8 +680,7 @@ function confirmFiling(root, view, action, body) {
   const controls = element("div", "ac-confirm-controls");
   controls.append(back, confirm);
   confirmation.append(title, node("p", "This ends the investigation and reveals what happened."),
-    theorySummary(view, body), node("p", `${body.evidence_ids.length} pieces of evidence · ${body.claim_ids.length} witness statements`),
-    controls, message);
+    theorySummary(view, body), supportSummary(view, review, true), controls, message);
   root.append(confirmation);
   confirmation.showModal();
 }
@@ -621,29 +702,34 @@ function showFiling(root, view, action, state) {
     return [id, select];
   });
   const items = records(view);
-  const evidence = proofList(items, "evidence", "Physical evidence", draft.evidence);
-  const statements = proofList(items, "claim", "Witness statements", draft.claims);
   const proof = element("div", "ac-proof");
-  proof.append(evidence.group, statements.group);
+  for (const [, name, , , axis] of proofFields) {
+    const list = proofList(items, name, draft.citations[axis]);
+    list.id = `ac-proof-${axis}`;
+    proof.append(list);
+  }
   const review = primary("Review accusation");
   review.id = "ac-review";
   const message = status();
-  form.append(theory, node("h4", "Supporting proof"), proof, review, message);
+  form.append(theory, node("h4", "Supporting proof"),
+    node("p", "Cite records under the findings they support. You can cite a record under more than one finding."),
+    proof, review, message);
   form.onsubmit = async event => {
     event.preventDefault();
     const body = Object.fromEntries(picks.map(([key, select]) => [key, select.value]));
-    body.evidence_ids = evidence.values();
-    body.claim_ids = statements.values();
-    if (!body.evidence_ids.length || !body.claim_ids.length) {
-      message.textContent = "Select both physical evidence and witness testimony to support your accusation.";
-      return;
+    body.citations = {};
+    for (const [, , , , axis] of proofFields) {
+      const selected = items.filter(item => draft.citations[axis].has(item.id));
+      body.citations[axis] = {
+        evidence_ids: selected.filter(item => item.type === "evidence").map(item => item.id),
+        claim_ids: selected.filter(item => item.type === "claim").map(item => item.id),
+      };
     }
-    Object.assign(draft, body, {evidence: new Set(body.evidence_ids), claims: new Set(body.claim_ids)});
     const reply = await action("accuse", {...body, confirmed: false});
-    if (reply && state.root.isConnected && state.tab === "accusation" && !reply.result) {
-      confirmFiling(state.root, reply, action, body);
-    } else if (!reply && form.isConnected) {
-      message.textContent = "The filing couldn’t be prepared. Check your supporting proof or try again.";
+    if (reply?.filing_review && state.root.isConnected && state.tab === "accusation") {
+      confirmFiling(state.root, reply, action, body, reply.filing_review);
+    } else if (form.isConnected) {
+      message.textContent = "Check the case status above, then review your filing again. Your selections are still here.";
     }
   };
   root.append(heading("File an accusation", "ac-filing-title"),
@@ -663,7 +749,7 @@ export function renderCaseView(el, view, action, tab) {
   if (state?.sessionId !== view.session_id) {
     state = {
       sessionId: view.session_id, locks: new Map(), noteDrafts: new Map(),
-      filing: {evidence: new Set(), claims: new Set()},
+      filing: {citations: {who: new Set(), how: new Set(), why: new Set()}},
     };
     caseStates.set(el, state);
   }

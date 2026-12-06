@@ -12,12 +12,16 @@ from alibi.v2.contracts import (
     Progress, PublicClaim, PublicEvent, PublicEvidence, PublicObject, PublicResult, SuspectContext,
     SuspectDecision, Theory, UnlockRequest, WordingRejection, WordingReview, WordingVerdict, WordingVerifier,
 )
-from alibi.v2.reference import reference_case
-from alibi.v2.validation import combination, indexed, validate_case
+from alibi.v2.filing import (
+    FilingCitations, FilingReferences, FilingRequest, FilingResult, FilingReview, FilingSupport, FilingView,
+)
+from alibi.v2.reference import REFERENCE_CASE_ID, REFERENCE_FILING_RULE, reference_case
+from alibi.v2.validation import combination, hypotheses, indexed, validate_case
 
 HISTORY_LIMIT = 12
 CONTEXT_HISTORY_LIMIT = 6
 SUSPICION_LIMIT = 5
+FILING_AXES = ("who", "how", "why")
 
 
 class GameError(ValueError):
@@ -75,6 +79,7 @@ class GameSession:
         self.director_ticket: DirectorTicket | None = None
         self.casebook = Casebook()
         self.result: PublicResult | None = None
+        self.filed_accusation: FilingRequest | None = None
 
     def _open(self):
         if self.result is not None:
@@ -97,7 +102,8 @@ class GameSession:
             self.updated = monotonic()
             history = sorted((turn for turns in self.history.values() for turn in turns),
                              key=lambda turn: turn.sequence)
-            return GameView(
+            view_type = FilingView if isinstance(self.result, FilingResult) else GameView
+            return view_type(
                 session_id=self.id, case_id=self.case.id, source=self.source,
                 interview_mode=self.interview_mode, director_mode=self.director_mode,
                 title=self.case.title, briefing=self.case.briefing, player_alibi=self.case.player_alibi,
@@ -372,25 +378,77 @@ class GameSession:
                 self._changed()
             return self.view()
 
+    def _check_filing_choices(self, request: Theory) -> None:
+        if (request.suspect_id not in self.characters
+                or request.method_id not in {m.id for m in self.case.methods}
+                or request.motive_id not in {m.id for m in self.case.motives}):
+            raise GameError("Choose a person, a method and a motive from the filing form.")
+
+    def _close_accusation(self, request: Theory, review: FilingReview | None = None) -> None:
+        submitted = Theory(suspect_id=request.suspect_id, method_id=request.method_id, motive_id=request.motive_id)
+        solution = self.case.crime.theory
+        score = sum(value == getattr(solution, field) for field, value in submitted)
+        result = dict(correct=score == 3, score=score, submitted=submitted, solution=solution,
+                      reconstruction=self.case.crime.reconstruction)
+        self.result = PublicResult(**result) if review is None else FilingResult(**result, filing_review=review)
+        self._changed()
+
     def accuse(self, request: AccusationRequest) -> GameView:
+        """Strict proof check retained for independent critic and existing engine callers."""
         with self.lock:
             self._open()
-            if request.method_id not in {m.id for m in self.case.methods} or request.motive_id not in {
-                m.id for m in self.case.motives
-            }:
-                raise GameError("Choose a person, a method and a motive from the filing form.")
+            self._check_filing_choices(request)
             refs = self._citations(request.evidence_ids, request.claim_ids)
             if not all(any(set(path) <= refs for path in group.alternatives) for group in self.case.proof):
                 raise GameError("The filing needs more support. Cite physical evidence and witness statements "
                                 "that establish who acted, how, and why.")
             if request.confirmed:
-                submitted = Theory(suspect_id=request.suspect_id, method_id=request.method_id,
-                                   motive_id=request.motive_id)
-                solution = self.case.crime.theory
-                score = sum(value == getattr(solution, field) for field, value in submitted)
-                self.result = PublicResult(correct=score == 3, score=score, submitted=submitted, solution=solution,
-                                           reconstruction=self.case.crime.reconstruction)
-                self._changed()
+                self._close_accusation(request)
+            return self.view()
+
+    def _review_filing(self, citations: FilingReferences) -> FilingReview:
+        case = self.case
+        if case.id == REFERENCE_CASE_ID and self.source in {"handcrafted", "fallback"}:
+            case = case.model_copy(update={"rules": (*case.rules, REFERENCE_FILING_RULE)})
+        admissible = self.collected.keys() | {
+            claim.id for profile in self.profiles.values() for claim in profile.claims
+            if claim.kind in {"admission", "observation"} and claim.id in self.recorded
+            and not self.recorded[claim.id].superseded
+        }
+        excluded = set()
+        support = {}
+        totals = (len(self.characters), len(self.case.methods), len(self.case.motives))
+        for index, axis in enumerate(FILING_AXES):
+            group = getattr(citations, axis)
+            refs = self._citations(group.evidence_ids, group.claim_ids)
+            excluded.update(refs - admissible)
+            # Only return a strength band. Candidate values and applied rules stay private.
+            remaining = {row[index] for row in hypotheses(case, refs & admissible)}
+            support[axis] = ("supported" if len(remaining) == 1 else
+                             "partial" if 1 < len(remaining) < totals[index] else "insufficient")
+        return FilingReview(citations=citations, support=FilingSupport(**support),
+                            excluded_claim_ids=sorted(excluded))
+
+    def file_accusation(self, request: FilingRequest) -> GameView:
+        """Review collected proof, then grade the theory only on confirmed closure."""
+        with self.lock:
+            if request.confirmed and self.result is not None and request == self.filed_accusation:
+                return self.view()
+            self._open()
+            self._check_filing_choices(request)
+            citations = request.citations
+            if citations is None:
+                shared = FilingCitations(evidence_ids=request.evidence_ids, claim_ids=request.claim_ids)
+                citations = FilingReferences(who=shared, how=shared, why=shared)
+            elif request.evidence_ids or request.claim_ids:
+                raise GameError("Use either grouped citations or one shared list of references.")
+            review = self._review_filing(citations)
+            if not request.confirmed:
+                return FilingView(**self.view().model_dump(), filing_review=review)
+            if not request.accept_weak_proof and any(level != "supported" for _, level in review.support):
+                raise GameError("Review the evidence for each finding, then choose “File with weak proof” to proceed.")
+            self._close_accusation(request, review)
+            self.filed_accusation = request.model_copy(deep=True)
             return self.view()
 
 
