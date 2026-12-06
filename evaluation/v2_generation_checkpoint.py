@@ -29,9 +29,9 @@ from alibi_agents.v2_generation_creative import compile_creative
 from alibi_agents.v2_generation_draft import MysteryDraft
 from alibi_agents.v2_generation_vertex import provider_failure
 from alibi_agents.v2_generation_writer import (
-    WRITER_INSTRUCTIONS, GenerationFidelityVerdict, OverlayError, PresentationOverlay, apply_overlay, fact_packets,
+    WRITER_INSTRUCTIONS, GenerationFidelityVerdict, OverlayError, PresentationEdit, PresentationOverlay, apply_overlay, fact_packets,
 )
-from alibi_agents.v2_narrative_fidelity import FidelityVerdict, assess_fidelity
+from alibi_agents.v2_narrative_fidelity import FidelityFinding, FidelityVerdict, assess_fidelity
 from evaluation.live_budget import BudgetedModel, LiveBudget, require_budgeted_model
 
 Phase = Literal["architect", "compile", "writer", "verifier", "critic"]
@@ -66,6 +66,7 @@ class PhaseRun(Model):
     status: Literal["passed", "rejected", "unavailable"]
     reason: str | None = None
     superseded: bool = False
+    fidelity_findings: tuple[FidelityFinding, ...] = ()
     model: ModelConfig | None = None
     metric: GenerationMetric | None = None
     calls_started: int = Field(default=0, ge=0)
@@ -84,6 +85,7 @@ class Checkpoint(Model):
     verification: GenerationFidelityVerdict | None = None
     critic: CriticResult | None = None
     runs: tuple[PhaseRun, ...] = ()
+    fidelity_repair_used: bool = False
 
     def completed(self) -> tuple[str, ...]:
         return tuple(phase for phase, value in zip(
@@ -230,10 +232,46 @@ async def export_case(directory: Path, state: Checkpoint) -> Path:
 
 
 class RejectedStage(ValueError):
-    pass
+    def __init__(self, reason: str, findings: tuple[FidelityFinding, ...] = ()):
+        super().__init__(reason)
+        self.findings = findings
 
 
-async def model_phase(phase: Phase, state: Checkpoint, generator: V2Generator, stage) -> dict:
+def rejected_fidelity(state: Checkpoint) -> PhaseRun | None:
+    for run in reversed(state.runs):
+        if run.superseded:
+            continue
+        if run.phase == "writer" and run.status == "passed":
+            break
+        if run.phase == "verifier":
+            if run.reason == "semantic_rejection":
+                return run
+            if run.status == "passed" or run.reason == "draft_rejected":
+                break
+    return None
+
+
+def repair_overlay(state: Checkpoint, briefing: PresentationEdit | None = None) -> dict:
+    rejection = rejected_fidelity(state)
+    rejected_keys = {finding.key for finding in rejection.fidelity_findings}
+    if not rejected_keys <= {edit.key for edit in state.overlay.edits}:
+        raise CheckpointError("The saved fidelity findings do not match the current presentation.")
+    edits = [edit for edit in state.overlay.edits if edit.key not in rejected_keys]
+    if briefing:
+        edits.append(briefing)
+    writer = next(run for run in state.runs if run.phase == "writer" and run.status == "passed" and not run.superseded)
+    applied = apply_overlay(state.canonical, PresentationOverlay(edits=edits), legacy=writer.metric.writer_edits is None)
+    if len(applied.overlay.edits) != len(edits):
+        raise RejectedStage("repair_would_discard_unaffected_edit")
+    return {"overlay": applied.overlay, "candidate": applied.case, "fidelity_repair_used": True,
+            "runs": tuple(run.model_copy(update={"superseded": True})
+                          if (run.phase == "verifier" and run.reason == "semantic_rejection")
+                          or (briefing and run.phase == "writer" and run.status == "passed")
+                          else run for run in state.runs)}
+
+
+async def model_phase(phase: Phase, state: Checkpoint, generator: V2Generator, stage, *,
+                      briefing_finding: FidelityFinding | None = None) -> dict:
     if phase == "architect":
         previous = next((run for run in reversed(state.runs) if run.phase == "architect"), None)
         feedback = None if not previous or not previous.metric or not previous.metric.validation_issues else {
@@ -247,13 +285,26 @@ async def model_phase(phase: Phase, state: Checkpoint, generator: V2Generator, s
         former_policy = {"overlay_missing_evidence", "overlay_missing_statement", "overlay_quotes_changed",
                          "overlay_missing_evidence_statement"}
         feedback = {"issue": previous.reason} if previous and previous.reason not in former_policy else None
+        if briefing_finding:
+            packets = tuple(packet for packet in packets if packet.key == "briefing")
+            feedback = {"finding": briefing_finding.model_dump(), "rejected_briefing": state.candidate.briefing}
         overlay = await stage.run(
             generator.model_factory, json.dumps({
                 "packets": [packet.model_dump() for packet in packets], "revision_feedback": feedback,
             }, ensure_ascii=False),
             None, instructions=WRITER_INSTRUCTIONS, schema=PresentationOverlay,
         )
+        if briefing_finding and [edit.key for edit in overlay.edits] != ["briefing"]:
+            raise RejectedStage("repair_requires_briefing_only")
         applied = apply_overlay(state.canonical, overlay)
+        if briefing_finding:
+            if applied.case.briefing == state.candidate.briefing:
+                raise RejectedStage("repair_repeated_rejected_briefing")
+            old_writer = next(run for run in state.runs
+                              if run.phase == "writer" and run.status == "passed" and not run.superseded)
+            if old_writer.metric.writer_edits is not None:
+                stage.writer_edits = applied.report
+            return repair_overlay(state, applied.overlay.edits[0])
         stage.writer_edits = applied.report
         return {"overlay": applied.overlay, "candidate": applied.case}
     if phase == "verifier":
@@ -279,7 +330,8 @@ async def model_phase(phase: Phase, state: Checkpoint, generator: V2Generator, s
         if verdict and verdict.draft_issue:
             raise RejectedStage("draft_rejected")
         if assessment.status != "pass" or verdict is None:
-            raise RejectedStage(assessment.status if verdict or assessment.status != "pass" else "invalid_review")
+            raise RejectedStage(assessment.status if verdict or assessment.status != "pass" else "invalid_review",
+                                tuple(item for item in assessment.findings if item.issue != "faithful"))
         return {"verification": verdict}
 
     review = await review_case(state.candidate, generator.model_factory, stage)
@@ -290,9 +342,11 @@ async def model_phase(phase: Phase, state: Checkpoint, generator: V2Generator, s
 
 async def execute_phase(
     phase: Phase, state: Checkpoint, budget: LiveBudget, deadline: float, *, architect_model: str | None = None,
+    briefing_finding: FidelityFinding | None = None,
 ) -> Checkpoint:
     stage = configuration = None
     additions = {}
+    fidelity_findings = ()
     reason = None
     event = "passed"
     started = datetime.now(timezone.utc)
@@ -317,13 +371,14 @@ async def execute_phase(
             wrapped = BudgetedModel(model, budget)
             generator = V2Generator(lambda _: (wrapped, settings))
             stage = generator.start_stage(role, EXTENDED_TIMEOUTS, deadline)
-            additions = await model_phase(phase, state, generator, stage)
+            additions = await model_phase(phase, state, generator, stage, briefing_finding=briefing_finding)
         if monotonic() >= deadline:
             raise TimeoutError
     except OverlayError as error:
         event, reason = "rejected", error.code
     except RejectedStage as error:
         event, reason = "rejected", str(error)
+        fidelity_findings = error.findings
     except REJECTED_OUTPUT:
         event = "rejected"
         reason = stage.validation_issues[0].category if stage and stage.validation_issues else "invalid_output"
@@ -343,20 +398,25 @@ async def execute_phase(
         run.record(stage, metric_event, reason)
     entry = PhaseRun(
         phase=phase, at=started, status=event, reason=reason, model=configuration, metric=run.metrics[0] if stage else None,
+        fidelity_findings=fidelity_findings,
         calls_started=budget.calls_started - before_calls,
         input_reserved_or_spent=budget.input_tokens_reserved_or_spent - before_input,
         output_reserved_or_spent=budget.output_tokens_reserved_or_spent - before_output,
     )
-    return state.model_copy(update={"runs": (*state.runs, entry), **(additions if event == "passed" else {})})
+    changes = additions if event == "passed" else {}
+    if briefing_finding and entry.calls_started:
+        changes["fidelity_repair_used"] = True
+    runs = changes.pop("runs", state.runs)
+    return state.model_copy(update={**changes, "runs": (*runs, entry)})
 
 
 def revise_writer(state: Checkpoint) -> Checkpoint:
     """Reopen a rejected presentation while retaining the canonical case and spent usage."""
-    if not state.overlay or state.critic or any(run.superseded for run in state.runs):
+    if not state.overlay or state.critic or any(run.phase == "writer" and run.superseded for run in state.runs):
         raise CheckpointError("Writer revision requires an unfinished written case and is allowed once.")
     latest = state.runs[-1]
-    if latest.reason not in {"semantic_rejection", "narrative_quality"}:
-        raise CheckpointError("Writer revision requires a rejected fidelity or narrative review.")
+    if latest.reason != "narrative_quality":
+        raise CheckpointError("Use --repair-fidelity for a semantic rejection. Full writer revision requires a narrative rejection.")
     runs = tuple(run.model_copy(update={"superseded": True})
                  if run.status == "passed" and run.phase in {"writer", "verifier"} else run for run in state.runs)
     return state.model_copy(update={"runs": runs, "overlay": None, "candidate": None, "verification": None})
@@ -364,7 +424,7 @@ def revise_writer(state: Checkpoint) -> Checkpoint:
 
 async def advance(directory: Path, target: str, budget: LiveBudget, deadline: float, *,
                   live: bool, export: bool = False, seed: int | None = None, architect_model: str | None = None,
-                  single_sample: bool = False, revise: bool = False) -> dict:
+                  single_sample: bool = False, revise: bool = False, repair: bool = False) -> dict:
     with locked_directory(directory) as private:
         state = read_checkpoint(private, seed=seed)
         await check_checkpoint(state)
@@ -391,14 +451,42 @@ async def advance(directory: Path, target: str, budget: LiveBudget, deadline: fl
             raise CheckpointError("Model stages require --live and explicit call and token limits.")
 
         results = []
-        for phase in selected:
-            state = await execute_phase(phase, state, budget, deadline, architect_model=architect_model)
+
+        async def run_phase(phase: Phase, *, briefing_finding: FidelityFinding | None = None) -> PhaseRun:
+            nonlocal state
+            state = await execute_phase(phase, state, budget, deadline, architect_model=architect_model,
+                                        briefing_finding=briefing_finding)
             write_checkpoint(private, state)
             entry = state.runs[-1]
-            results.append(entry.model_dump(mode="json"))
-            if entry.status != "passed":
+            results.append(entry.model_dump(mode="json", exclude={"fidelity_findings"}))
+            return entry
+
+        rejection = rejected_fidelity(state)
+        if "verifier" in selected and rejection:
+            if state.fidelity_repair_used:
+                raise CheckpointError("The semantic repair limit was reached. This checkpoint has no accepted candidate.")
+            if not repair:
+                raise CheckpointError("Use --stage verifier --repair-fidelity to repair the rejected presentation.")
+        if repair:
+            if selected != ("verifier",) or not rejection:
+                raise CheckpointError("Semantic repair requires a rejected verifier checkpoint.")
+            if not rejection.fidelity_findings:
+                # Older checkpoints recorded the category only. Recover the actual findings once.
+                rejection = await run_phase("verifier")
+                if rejection.reason != "semantic_rejection":
+                    selected = ()
+            if selected:
+                briefing = next((item for item in rejection.fidelity_findings if item.key == "briefing"), None)
+                if briefing:
+                    if (await run_phase("writer", briefing_finding=briefing)).status != "passed":
+                        selected = ()
+                else:
+                    state = state.model_copy(update=repair_overlay(state))
+                    write_checkpoint(private, state)
+        for phase in selected:
+            if (await run_phase(phase)).status != "passed":
                 break
-        passed = all(result["status"] == "passed" for result in results)
+        passed = state.verification is not None if repair else all(result["status"] == "passed" for result in results)
         exported = False
         if (export or target == "export") and passed:
             await export_case(private, state)
@@ -431,6 +519,7 @@ def main() -> int:
     parser.add_argument("--max-calls", type=int, required=True)
     parser.add_argument("--max-tokens", type=int, required=True)
     parser.add_argument("--export", action="store_true", help=f"Save the accepted case as {ARTIFACT_FILE}.")
+    parser.add_argument("--repair-fidelity", action="store_true", help="Repair rejected passages and verify the resulting presentation.")
     parser.add_argument("--revise-writer", action="store_true", help="Rewrite rejected presentation while retaining the draft.")
     args = parser.parse_args()
     if not 0 < args.deadline <= EXTENDED_TIMEOUTS.deadline:
@@ -440,6 +529,8 @@ def main() -> int:
             parser.error("Live evaluation requires positive call and token limits.")
     elif args.max_calls != 0 or args.max_tokens != 0:
         parser.error("Offline compile or export uses zero calls and zero tokens.")
+    if args.repair_fidelity and (args.stage != "verifier" or not args.live or args.export):
+        parser.error("--repair-fidelity requires a live verifier-only stage.")
     if args.revise_writer and (args.stage != "writer" or not args.live or args.export):
         parser.error("--revise-writer requires a live writer-only stage.")
     if args.stage == "architect" and (not args.live or args.max_calls != 1):
@@ -453,7 +544,7 @@ def main() -> int:
             report = asyncio.run(compare_architects(args.checkpoint_dir, budget, deadline))
         else:
             report = asyncio.run(advance(args.checkpoint_dir, args.stage, budget, deadline,
-                                         live=args.live, export=args.export, revise=args.revise_writer))
+                                         live=args.live, export=args.export, revise=args.revise_writer, repair=args.repair_fidelity))
     except CheckpointError as error:
         print(json.dumps({"passed": False, "error": str(error), "budget": asdict(budget)}, indent=2))
         return 1

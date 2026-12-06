@@ -238,29 +238,80 @@ def test_checkpoint_paths_require_private_directory(tmp_path):
 
 
 
-def test_writer_can_revise_a_rejected_presentation_without_regenerating(vertex_http, tmp_path):
+@pytest.mark.parametrize(("briefing_rejected", "legacy", "repair_passes"), [
+    (False, False, True),
+    (True, True, True),
+    (True, False, False),
+])
+def test_targeted_fidelity_repair(vertex_http, tmp_path, briefing_rejected, legacy, repair_passes):
     directory = private_fixture(tmp_path)
     requests, _, responses = vertex_http
     premise = DRAFTS[0]
     case = compile_creative(premise, Random(36))
-    writing, verification, *investigation = replies_for(case, premise)
+    writing, verification, *_ = replies_for(case, premise)
+    edits = json.loads(writing)["edits"]
     failed = json.loads(verification)
-    failed["findings"][0].update(issue="altered_fact", reason="The candidate changes a material fact.")
+    rejected_keys = {"evidence:empty_display"}
+    if briefing_rejected:
+        rejected_keys.add("briefing")
+    reason = "Private verifier note about the change in timing."
+    for finding in failed["findings"]:
+        if finding["key"] in rejected_keys:
+            finding.update(issue="altered_fact", reason=reason)
     responses.extend(map(vertex_reply, [premise.model_dump_json(), writing, json.dumps(failed)]))
     initial = run_stage(directory, "resume", seed=36)
     assert initial["completed"] == ("architect", "compile", "writer")
     assert initial["results"][-1]["reason"] == "semantic_rejection"
-    assert not (directory / ARTIFACT_FILE).exists()
+    assert reason not in json.dumps(initial) and not (directory / ARTIFACT_FILE).exists()
+    prior = load_payload(directory)
+    assert {item["key"] for item in prior["runs"][-1]["fidelity_findings"]} == rejected_keys
+    assert all(item["reason"] == reason for item in prior["runs"][-1]["fidelity_findings"])
+    if legacy:
+        prior["runs"][-1].pop("fidelity_findings")
+        prior.pop("fidelity_repair_used")
+        (directory / CHECKPOINT_FILE).write_text(json.dumps({"checkpoint": prior, "sha256": outcome_digest(prior)}))
+        responses.append(vertex_reply(json.dumps(failed)))
 
-    responses.extend(map(vertex_reply, [writing, verification, *investigation]))
-    revised = run_stage(directory, "writer", revise=True)
-    assert revised["passed"] and len(requests) == 4
-    assert revised["completed"] == ("architect", "compile", "writer")
-    checkpoint = load_payload(directory)
-    assert checkpoint["runs"][2]["superseded"] and not checkpoint["runs"][-1]["superseded"]
-    feedback = json.loads(json.loads(requests[-1].content)["contents"][0]["parts"][-1]["text"])
-    assert feedback["revision_feedback"] == {"issue": "semantic_rejection"}
-    assert run_stage(directory, "resume", export=True)["exported"] and len(requests) == 8
+    retained = [edit for edit in edits if edit["key"] not in rejected_keys]
+    if briefing_rejected:
+        briefing = {"key": "briefing", "text": case.briefing.replace("Someone stole", "A thief took")}
+        retained.append(briefing)
+        responses.append(vertex_reply(json.dumps({"edits": [briefing]})))
+    review = mock_fidelity(retained)
+    if not repair_passes:
+        review["findings"][-1].update(issue="omission", reason="A second review found a missing detail.")
+    responses.append(vertex_reply(json.dumps(review)))
+
+    repaired = run_stage(directory, "verifier", repair=True, budget=LiveBudget(3, 1_200_000))
+    assert repaired["passed"] is repair_passes
+    assert reason not in json.dumps(repaired)
+    assert len(requests) == 4 + int(legacy) + int(briefing_rejected)
+    saved = load_payload(directory)
+    assert saved["fidelity_repair_used"] and saved["canonical"] == prior["canonical"]
+    assert sorted(saved["overlay"]["edits"], key=lambda edit: edit["key"]) == sorted(retained, key=lambda edit: edit["key"])
+    assert saved["candidate"]["evidence"] == prior["canonical"]["evidence"]
+    assert saved["candidate"]["knowledge"] == prior["candidate"]["knowledge"]
+    assert not (directory / ARTIFACT_FILE).exists()
+    verifier_input = json.loads(json.loads(requests[-1].content)["contents"][0]["parts"][-1]["text"])
+    assert {item["key"]: item["candidate"] for item in verifier_input["passages"]} == {
+        edit["key"]: edit["text"] for edit in retained
+    }
+    if briefing_rejected:
+        writer_input = json.loads(json.loads(requests[-2].content)["contents"][0]["parts"][-1]["text"])
+        assert [item["key"] for item in writer_input["packets"]] == ["briefing"]
+        assert writer_input["revision_feedback"]["finding"] == {"key": "briefing", "issue": "altered_fact", "reason": reason}
+    if not repair_passes:
+        with pytest.raises(CheckpointError, match="repair limit"):
+            run_stage(directory, "resume", export=True)
+        return
+
+    candidate = apply_overlay(case, PresentationOverlay(edits=retained)).case
+    survey = json.loads(CriticInvestigation(GameSession(candidate)).opening())
+    gold = walkthrough(premise)
+    critic_steps = investigation_steps(gold, survey, mock_narrative_verdict(gold.verdict(), survey))
+    responses.extend(map(vertex_reply, critic_steps))
+    assert run_stage(directory, "resume", export=True)["exported"]
+    assert load_pregenerated(directory / ARTIFACT_FILE).case.briefing == candidate.briefing
 
 
 def test_checkpoint_rejects_out_of_order_stages_before_any_requests(vertex_http, tmp_path):

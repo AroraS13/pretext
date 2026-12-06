@@ -103,7 +103,25 @@ uv run python -m evaluation.v2_generation_checkpoint --live \
   --max-calls 5 --max-tokens 1200000 --deadline 50
 ```
 
-Use `--stage resume --export` with an approved budget to run all remaining stages. From a validated draft, the writer, verifier, and critic need at most seven model calls total and up to 150 seconds. The command stops at the first nonpassing stage. A transport failure retains the previous checkpoint and its charged reservations. A fidelity or narrative rejection permits one explicit `--stage writer --revise-writer` invocation with the same writer budget. The revision keeps the draft, canonical case, and previous usage while requiring fresh verification and detective review. A draft audit rejection requires a fresh architect checkpoint.
+Use `--stage resume --export` with an approved budget to run all remaining stages. From a validated draft, the writer, verifier, and critic need at most seven model calls total and up to 150 seconds. The command stops at the first nonpassing stage. A transport failure retains the previous checkpoint and its charged reservations. A narrative rejection permits one explicit `--stage writer --revise-writer` invocation with the same writer budget. The revision keeps the draft, canonical case, and previous usage while requiring fresh verification and detective review. A draft audit rejection requires a fresh architect checkpoint.
+
+
+For a semantic rejection, use the targeted repair command. The checkpoint keeps rejected findings
+with their passage IDs, categories, and reasons in the private file. Repair restores rejected
+optional passages to canonical text. If the briefing was rejected, the writer receives only its
+briefing packet and specific finding. Every unaffected edit is retained. The repaired candidate
+must pass a fresh factual verification before the independent critic can run.
+
+```sh
+uv run python -m evaluation.v2_generation_checkpoint --live \
+  --checkpoint-dir "$alibi_checkpoint" --stage verifier --repair-fidelity \
+  --max-calls 3 --max-tokens 1200000 --deadline 100
+```
+
+The command allows one repair. An older rejected checkpoint may need one verifier call to recover
+its findings. Repair then uses at most one briefing call and one full verification call. A second
+semantic rejection blocks acceptance. After a passing repair, resume or run the critic stage with
+its own approved budget.
 
 The private checkpoint records stage results, model configuration, tool provenance, cumulative reported usage, and unsettled reservations. It checks the stored digest, recompiles with the stored seed, reapplies the writer overlay, checks factual review coverage, and replays the critic's investigation against the current rules before export. The digest detects accidental edits to trusted local artifacts. Keep the checkpoint directory and its accepted replay file outside Git and frontend assets.
 
