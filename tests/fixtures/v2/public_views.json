@@ -1,0 +1,541 @@
+{
+  "opening": {
+    "version": "2.0",
+    "session_id": "offline-example",
+    "case_id": "meridian_at_blackwood",
+    "source": "handcrafted",
+    "interview_mode": "scripted",
+    "director_mode": "scripted",
+    "title": "The Meridian at Blackwood",
+    "briefing": "The Meridian Dial, a brass tide instrument on loan to Blackwood Manor, went on display before tonight’s lantern recital. At the end of the recital, the dial in the case was a copy. The other guests are taking accounts before the household calls the constable. You were invited to read the tide table aloud, and your movements are under scrutiny too.",
+    "player_alibi": "You spent the entire blackout in the music room with Thomas Wells. You read the tide table while he worked the cylinder recorder and read back every line. Your chair faced the music stand.",
+    "current_room_id": "gallery",
+    "rooms": [
+      {
+        "id": "gallery",
+        "name": "Exhibition Gallery",
+        "description": "A lantern hangs over the display. A velvet screen divides it from the serving hatch."
+      },
+      {
+        "id": "library",
+        "name": "Library",
+        "description": "The exhibition’s shipping papers share a table with old accession records."
+      },
+      {
+        "id": "security",
+        "name": "Security Office",
+        "description": "Paper timing drums track the lantern and the old exhibition cabinet."
+      },
+      {
+        "id": "study",
+        "name": "Private Study",
+        "description": "A dial safe sits below the merchant’s book."
+      },
+      {
+        "id": "music",
+        "name": "Music Room",
+        "description": "A cylinder recorder sits between two chairs. A serving mirror faces the far wall."
+      }
+    ],
+    "objects": [
+      {
+        "id": "prop_display_case",
+        "room_id": "gallery",
+        "name": "Display cabinet",
+        "puzzle_id": null,
+        "unlocked": true,
+        "collected": false
+      },
+      {
+        "id": "prop_opening_plate",
+        "room_id": "gallery",
+        "name": "Opening photograph",
+        "puzzle_id": null,
+        "unlocked": true,
+        "collected": false
+      },
+      {
+        "id": "prop_cue_sheet",
+        "room_id": "gallery",
+        "name": "Lantern cue sheet",
+        "puzzle_id": null,
+        "unlocked": true,
+        "collected": false
+      },
+      {
+        "id": "prop_shutter_trace",
+        "room_id": "gallery",
+        "name": "Lantern drum slip",
+        "puzzle_id": null,
+        "unlocked": true,
+        "collected": false
+      },
+      {
+        "id": "prop_replica_invoice",
+        "room_id": "library",
+        "name": "Theatre invoice",
+        "puzzle_id": null,
+        "unlocked": true,
+        "collected": false
+      },
+      {
+        "id": "prop_packing_insert",
+        "room_id": "library",
+        "name": "Empty shipping insert",
+        "puzzle_id": null,
+        "unlocked": true,
+        "collected": false
+      },
+      {
+        "id": "prop_accession_card",
+        "room_id": "library",
+        "name": "Mount inventory",
+        "puzzle_id": null,
+        "unlocked": true,
+        "collected": false
+      },
+      {
+        "id": "prop_return_notice",
+        "room_id": "library",
+        "name": "Executed return deed",
+        "puzzle_id": null,
+        "unlocked": true,
+        "collected": false
+      },
+      {
+        "id": "prop_passage_plan",
+        "room_id": "security",
+        "name": "Passage and sightline plan",
+        "puzzle_id": null,
+        "unlocked": true,
+        "collected": false
+      },
+      {
+        "id": "prop_logger_plate",
+        "room_id": "security",
+        "name": "Recorder legend",
+        "puzzle_id": null,
+        "unlocked": true,
+        "collected": false
+      },
+      {
+        "id": "prop_tray_log",
+        "room_id": "security",
+        "name": "Playback compartment",
+        "puzzle_id": "recorder",
+        "unlocked": false,
+        "collected": false
+      },
+      {
+        "id": "prop_safe_plate",
+        "room_id": "study",
+        "name": "Safe index",
+        "puzzle_id": null,
+        "unlocked": true,
+        "collected": false
+      },
+      {
+        "id": "prop_underwriting_rider",
+        "room_id": "study",
+        "name": "Safe papers",
+        "puzzle_id": "study_safe",
+        "unlocked": false,
+        "collected": false
+      },
+      {
+        "id": "prop_market_book",
+        "room_id": "study",
+        "name": "Merchant’s book",
+        "puzzle_id": null,
+        "unlocked": true,
+        "collected": false
+      },
+      {
+        "id": "prop_duet_cylinder",
+        "room_id": "music",
+        "name": "Recital cylinder",
+        "puzzle_id": null,
+        "unlocked": true,
+        "collected": false
+      }
+    ],
+    "characters": [
+      {
+        "id": "curator",
+        "name": "Edward Crane",
+        "role": "Curator",
+        "introduction": "He catalogued the dial and arranged the lantern recital."
+      },
+      {
+        "id": "collector",
+        "name": "Evelyn Ashford",
+        "role": "Collector",
+        "introduction": "She tried to buy the dial before the loan was announced."
+      },
+      {
+        "id": "butler",
+        "name": "Thomas Wells",
+        "role": "Butler",
+        "introduction": "He knows the house and prepared its rooms for the recital."
+      },
+      {
+        "id": "investor",
+        "name": "Julian Mercer",
+        "role": "Investor",
+        "introduction": "His firm paid for tonight’s exhibition and secured the display cabinet."
+      }
+    ],
+    "methods": [
+      {
+        "id": "early_switch",
+        "label": "Substituted a replica before the exhibition opened"
+      },
+      {
+        "id": "lift_glass",
+        "label": "Lifted the display glass during the blackout"
+      },
+      {
+        "id": "tray_exchange",
+        "label": "Exchanged the dial through the service tray"
+      }
+    ],
+    "motives": [
+      {
+        "id": "private_sale",
+        "label": "Complete a private sale of the original"
+      },
+      {
+        "id": "delay_audit",
+        "label": "Delay a collateral inspection"
+      },
+      {
+        "id": "block_return",
+        "label": "Prevent the dial’s return to the lending trust"
+      }
+    ],
+    "evidence": [],
+    "claims": [],
+    "history": [],
+    "events": [],
+    "suspicion": {
+      "curator": 0,
+      "collector": 0,
+      "butler": 0,
+      "investor": 0,
+      "player": 1
+    },
+    "progress": {
+      "actions": 0,
+      "discoveries": 0,
+      "recorded_claims": 0,
+      "interview_turns": 0
+    },
+    "casebook": {
+      "pinned_ids": [],
+      "notes": {},
+      "links": []
+    },
+    "trace": [],
+    "result": null
+  },
+  "midgame": {
+    "turn": {
+      "sequence": 1,
+      "suspect_id": "collector",
+      "question": "Where were you during the blackout?",
+      "reply": "I had a seat in the front row. Ask anyone who wasn’t busy watching the lantern.",
+      "attitude": "guarded",
+      "claim_ids": [
+        "collector_alibi"
+      ]
+    },
+    "view": {
+      "version": "2.0",
+      "session_id": "offline-example",
+      "case_id": "meridian_at_blackwood",
+      "source": "handcrafted",
+      "interview_mode": "scripted",
+      "director_mode": "scripted",
+      "title": "The Meridian at Blackwood",
+      "briefing": "The Meridian Dial, a brass tide instrument on loan to Blackwood Manor, went on display before tonight’s lantern recital. At the end of the recital, the dial in the case was a copy. The other guests are taking accounts before the household calls the constable. You were invited to read the tide table aloud, and your movements are under scrutiny too.",
+      "player_alibi": "You spent the entire blackout in the music room with Thomas Wells. You read the tide table while he worked the cylinder recorder and read back every line. Your chair faced the music stand.",
+      "current_room_id": "gallery",
+      "rooms": [
+        {
+          "id": "gallery",
+          "name": "Exhibition Gallery",
+          "description": "A lantern hangs over the display. A velvet screen divides it from the serving hatch."
+        },
+        {
+          "id": "library",
+          "name": "Library",
+          "description": "The exhibition’s shipping papers share a table with old accession records."
+        },
+        {
+          "id": "security",
+          "name": "Security Office",
+          "description": "Paper timing drums track the lantern and the old exhibition cabinet."
+        },
+        {
+          "id": "study",
+          "name": "Private Study",
+          "description": "A dial safe sits below the merchant’s book."
+        },
+        {
+          "id": "music",
+          "name": "Music Room",
+          "description": "A cylinder recorder sits between two chairs. A serving mirror faces the far wall."
+        }
+      ],
+      "objects": [
+        {
+          "id": "prop_display_case",
+          "room_id": "gallery",
+          "name": "Display cabinet",
+          "puzzle_id": null,
+          "unlocked": true,
+          "collected": true
+        },
+        {
+          "id": "prop_opening_plate",
+          "room_id": "gallery",
+          "name": "Opening photograph",
+          "puzzle_id": null,
+          "unlocked": true,
+          "collected": true
+        },
+        {
+          "id": "prop_cue_sheet",
+          "room_id": "gallery",
+          "name": "Lantern cue sheet",
+          "puzzle_id": null,
+          "unlocked": true,
+          "collected": true
+        },
+        {
+          "id": "prop_shutter_trace",
+          "room_id": "gallery",
+          "name": "Lantern drum slip",
+          "puzzle_id": null,
+          "unlocked": true,
+          "collected": false
+        },
+        {
+          "id": "prop_replica_invoice",
+          "room_id": "library",
+          "name": "Theatre invoice",
+          "puzzle_id": null,
+          "unlocked": true,
+          "collected": false
+        },
+        {
+          "id": "prop_packing_insert",
+          "room_id": "library",
+          "name": "Empty shipping insert",
+          "puzzle_id": null,
+          "unlocked": true,
+          "collected": false
+        },
+        {
+          "id": "prop_accession_card",
+          "room_id": "library",
+          "name": "Mount inventory",
+          "puzzle_id": null,
+          "unlocked": true,
+          "collected": false
+        },
+        {
+          "id": "prop_return_notice",
+          "room_id": "library",
+          "name": "Executed return deed",
+          "puzzle_id": null,
+          "unlocked": true,
+          "collected": false
+        },
+        {
+          "id": "prop_passage_plan",
+          "room_id": "security",
+          "name": "Passage and sightline plan",
+          "puzzle_id": null,
+          "unlocked": true,
+          "collected": false
+        },
+        {
+          "id": "prop_logger_plate",
+          "room_id": "security",
+          "name": "Recorder legend",
+          "puzzle_id": null,
+          "unlocked": true,
+          "collected": false
+        },
+        {
+          "id": "prop_tray_log",
+          "room_id": "security",
+          "name": "Playback compartment",
+          "puzzle_id": "recorder",
+          "unlocked": false,
+          "collected": false
+        },
+        {
+          "id": "prop_safe_plate",
+          "room_id": "study",
+          "name": "Safe index",
+          "puzzle_id": null,
+          "unlocked": true,
+          "collected": false
+        },
+        {
+          "id": "prop_underwriting_rider",
+          "room_id": "study",
+          "name": "Safe papers",
+          "puzzle_id": "study_safe",
+          "unlocked": false,
+          "collected": false
+        },
+        {
+          "id": "prop_market_book",
+          "room_id": "study",
+          "name": "Merchant’s book",
+          "puzzle_id": null,
+          "unlocked": true,
+          "collected": false
+        },
+        {
+          "id": "prop_duet_cylinder",
+          "room_id": "music",
+          "name": "Recital cylinder",
+          "puzzle_id": null,
+          "unlocked": true,
+          "collected": false
+        }
+      ],
+      "characters": [
+        {
+          "id": "curator",
+          "name": "Edward Crane",
+          "role": "Curator",
+          "introduction": "He catalogued the dial and arranged the lantern recital."
+        },
+        {
+          "id": "collector",
+          "name": "Evelyn Ashford",
+          "role": "Collector",
+          "introduction": "She tried to buy the dial before the loan was announced."
+        },
+        {
+          "id": "butler",
+          "name": "Thomas Wells",
+          "role": "Butler",
+          "introduction": "He knows the house and prepared its rooms for the recital."
+        },
+        {
+          "id": "investor",
+          "name": "Julian Mercer",
+          "role": "Investor",
+          "introduction": "His firm paid for tonight’s exhibition and secured the display cabinet."
+        }
+      ],
+      "methods": [
+        {
+          "id": "early_switch",
+          "label": "Substituted a replica before the exhibition opened"
+        },
+        {
+          "id": "lift_glass",
+          "label": "Lifted the display glass during the blackout"
+        },
+        {
+          "id": "tray_exchange",
+          "label": "Exchanged the dial through the service tray"
+        }
+      ],
+      "motives": [
+        {
+          "id": "private_sale",
+          "label": "Complete a private sale of the original"
+        },
+        {
+          "id": "delay_audit",
+          "label": "Delay a collateral inspection"
+        },
+        {
+          "id": "block_return",
+          "label": "Prevent the dial’s return to the lending trust"
+        }
+      ],
+      "evidence": [
+        {
+          "id": "display_case",
+          "room_id": "gallery",
+          "object_id": "prop_display_case",
+          "title": "Display cabinet",
+          "text": "The dial has a smooth rim and feels solid. A wax bridge still spans the join between the glass and its frame. The recessed service tray runs beneath that seam."
+        },
+        {
+          "id": "cue_sheet",
+          "room_id": "gallery",
+          "object_id": "prop_cue_sheet",
+          "title": "Lantern cue sheet",
+          "text": "From first bell to last bell (9:12–9:13), someone must hold the spring-loaded hood shut with both hands on the gallery floor. Letting go interrupts the blackout. Recorder playback follows the lighting cues in this order: white, slate, amber."
+        },
+        {
+          "id": "opening_plate",
+          "room_id": "gallery",
+          "object_id": "prop_opening_plate",
+          "title": "Opening photograph",
+          "text": "The 9:06 plate shows the dial through the cabinet glass. A split maker’s punch interrupts the rim just beside the noon mark."
+        }
+      ],
+      "claims": [
+        {
+          "id": "collector_alibi",
+          "suspect_id": "collector",
+          "text": "I had a seat in the front row. Ask anyone who wasn’t busy watching the lantern.",
+          "superseded": false
+        }
+      ],
+      "history": [
+        {
+          "sequence": 1,
+          "suspect_id": "collector",
+          "question": "Where were you during the blackout?",
+          "reply": "I had a seat in the front row. Ask anyone who wasn’t busy watching the lantern.",
+          "attitude": "guarded",
+          "claim_ids": [
+            "collector_alibi"
+          ]
+        }
+      ],
+      "events": [
+        {
+          "id": "envelope_doubt",
+          "actor_id": "investor",
+          "target_id": "player",
+          "claim": "You pocketed something Wells passed you before the bell. Who can place you during the blackout?",
+          "status": "deferred",
+          "response": null
+        }
+      ],
+      "suspicion": {
+        "curator": 0,
+        "collector": 0,
+        "butler": 0,
+        "investor": 0,
+        "player": 2
+      },
+      "progress": {
+        "actions": 5,
+        "discoveries": 3,
+        "recorded_claims": 1,
+        "interview_turns": 1
+      },
+      "casebook": {
+        "pinned_ids": [],
+        "notes": {},
+        "links": []
+      },
+      "trace": [],
+      "result": null
+    }
+  }
+}

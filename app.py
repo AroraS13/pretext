@@ -1,6 +1,8 @@
 """Shared API shell. Separate agent-owned routers avoid overlapping changes."""
 from pathlib import Path
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from alibi.contracts import GameView, MoveRequest, InspectRequest, UnlockRequest, AccusationRequest
@@ -8,17 +10,38 @@ from alibi.engine import store, GameError
 from alibi_agents.generation_routes import router as generation_router
 from alibi_agents.suspect_routes import router as suspect_router
 
-app = FastAPI(title="Alibi", version="0.1.0")
+from alibi.v2.engine import GameError as V2GameError, SessionStore as V2SessionStore
+from alibi.v2.routes import create_router
+
+app = FastAPI(title="Alibi", version="2.0")
 ROOT = Path(__file__).parent
 app.mount("/static", StaticFiles(directory=ROOT / "frontend"), name="static")
 app.include_router(generation_router)
 app.include_router(suspect_router)
+app.include_router(create_router(V2SessionStore()))
 
 @app.exception_handler(GameError)
 async def game_error(request: Request, exc: GameError):
     return JSONResponse(status_code=400, content={"detail": str(exc)})
 
+@app.exception_handler(V2GameError)
+async def v2_game_error(request: Request, exc: V2GameError):
+    return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+
+@app.exception_handler(RequestValidationError)
+async def request_error(request: Request, exc: RequestValidationError):
+    if request.url.path.startswith("/api/v2/"):
+        return JSONResponse(status_code=422, content={"detail": "Check the fields and try again."})
+    return await request_validation_exception_handler(request, exc)
+
+
 @app.get("/")
+def v2_index():
+    return FileResponse(ROOT / "frontend" / "v2.html")
+
+
+@app.get("/v1")
 def index():
     return FileResponse(ROOT / "frontend" / "index.html")
 

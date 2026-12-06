@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Alibi · Blackwood Manor</title>
+  <link rel="stylesheet" href="/static/v2.css">
+</head>
+<body>
+  <header>
+    <div><h1>Alibi</h1><p>Blackwood Manor</p></div>
+    <button id="start" type="button">Start investigation</button>
+  </header>
+  <main>
+    <p id="notice" role="status" aria-live="polite"></p>
+    <div id="investigation"></div>
+    <nav id="views" aria-label="Investigation views" hidden></nav>
+    <section id="panel" aria-label="Current investigation view"></section>
+  </main>
+  <script type="module" src="/static/v2-main.js"></script>
+</body>
+</html>
