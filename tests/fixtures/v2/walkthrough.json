@@ -1,0 +1,254 @@
+[
+  [
+    "inspect",
+    {
+      "object_id": "prop_display_case"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_cue_sheet"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_opening_plate"
+    }
+  ],
+  [
+    "events/respond",
+    {
+      "event_id": "envelope_doubt",
+      "action": "defer"
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "collector",
+      "question": "Where were you during the blackout?",
+      "presented_evidence_ids": [],
+      "presented_claim_ids": []
+    }
+  ],
+  [
+    "move",
+    {
+      "room_id": "library"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_replica_invoice"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_accession_card"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_return_notice"
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "collector",
+      "question": "Explain the replica on this invoice.",
+      "presented_evidence_ids": [
+        "replica_invoice"
+      ],
+      "presented_claim_ids": []
+    }
+  ],
+  [
+    "move",
+    {
+      "room_id": "security"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_passage_plan"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_logger_plate"
+    }
+  ],
+  [
+    "unlock",
+    {
+      "puzzle_id": "recorder",
+      "code": "683"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_tray_log"
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "butler",
+      "question": "What did you see in the serving mirror?",
+      "presented_evidence_ids": [
+        "passage_plan"
+      ],
+      "presented_claim_ids": [
+        "collector_prop"
+      ]
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "collector",
+      "question": "Who was holding the lantern hood?",
+      "presented_evidence_ids": [
+        "cue_sheet"
+      ],
+      "presented_claim_ids": []
+    }
+  ],
+  [
+    "move",
+    {
+      "room_id": "study"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_safe_plate"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_market_book"
+    }
+  ],
+  [
+    "unlock",
+    {
+      "puzzle_id": "study_safe",
+      "code": "274"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_underwriting_rider"
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "curator",
+      "question": "Who signed the C17 rider?",
+      "presented_evidence_ids": [
+        "underwriting_rider"
+      ],
+      "presented_claim_ids": []
+    }
+  ],
+  [
+    "move",
+    {
+      "room_id": "music"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_duet_cylinder"
+    }
+  ],
+  [
+    "events/respond",
+    {
+      "event_id": "envelope_doubt",
+      "action": "defend",
+      "cited_ids": [
+        "duet_cylinder"
+      ]
+    }
+  ],
+  [
+    "events/respond",
+    {
+      "event_id": "replica_doubt",
+      "action": "challenge",
+      "cited_ids": [
+        "replica_invoice",
+        "collector_prop",
+        "display_case"
+      ]
+    }
+  ],
+  [
+    "accuse",
+    {
+      "suspect_id": "investor",
+      "method_id": "tray_exchange",
+      "motive_id": "delay_audit",
+      "evidence_ids": [
+        "opening_plate",
+        "display_case",
+        "tray_log",
+        "duet_cylinder",
+        "passage_plan",
+        "cue_sheet",
+        "return_notice",
+        "underwriting_rider",
+        "market_book",
+        "replica_invoice"
+      ],
+      "claim_ids": [
+        "butler_mirror",
+        "collector_rope",
+        "curator_c17"
+      ],
+      "confirmed": false
+    }
+  ],
+  [
+    "accuse",
+    {
+      "suspect_id": "investor",
+      "method_id": "tray_exchange",
+      "motive_id": "delay_audit",
+      "evidence_ids": [
+        "opening_plate",
+        "display_case",
+        "tray_log",
+        "duet_cylinder",
+        "passage_plan",
+        "cue_sheet",
+        "return_notice",
+        "underwriting_rider",
+        "market_book",
+        "replica_invoice"
+      ],
+      "claim_ids": [
+        "butler_mirror",
+        "collector_rope",
+        "curator_c17"
+      ],
+      "confirmed": true
+    }
+  ]
+]
