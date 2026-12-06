@@ -8,13 +8,14 @@ from fastapi import APIRouter, HTTPException
 from pydantic import ValidationError
 
 from alibi.v2.contracts import (
-    AccusationRequest, Casebook, CaseDefinition, DirectorDecision, DirectorRunner, EventResponseRequest,
+    Casebook, CaseDefinition, DirectorDecision, DirectorRunner, EventResponseRequest,
     GameView, GenerationOutcome, Generator, HintRequest, HintResponse, InspectRequest, InterviewFailure,
     InterviewRuntimeError, InterrogateRequest, InterrogateResponse, MoveRequest, SuspectDecision,
     SuspectRunner, TraceEvent, UnlockRequest, WordingVerdict, WordingVerifier,
 )
 from alibi.v2.demo import scripted_director, scripted_suspect, starter_fallback
 from alibi.v2.engine import GameError, GameSession, ReplyRejected, SessionStore
+from alibi.v2.filing import FilingRequest, FilingView
 from alibi.v2.reference import reference_case
 
 logger = logging.getLogger(__name__)
@@ -84,7 +85,7 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
             return store.create(reference_case(), source="fallback", **modes,
                                 trace=(TraceEvent(role="generator", event="rejected"),)).view()
 
-    @router.get("/{session_id}", response_model=GameView)
+    @router.get("/{session_id}", response_model=FilingView | GameView)
     def read(session_id: str):
         return store.get(session_id).view()
 
@@ -163,8 +164,8 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
     def save_casebook(session_id: str, request: Casebook):
         return store.get(session_id).save_casebook(request)
 
-    @router.post("/{session_id}/accuse", response_model=GameView)
-    def accuse(session_id: str, request: AccusationRequest):
-        return store.get(session_id).accuse(request)
+    @router.post("/{session_id}/accuse", response_model=FilingView)
+    def accuse(session_id: str, request: FilingRequest):
+        return store.get(session_id).file_accusation(request)
 
     return router

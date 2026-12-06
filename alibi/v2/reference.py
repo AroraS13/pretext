@@ -5,6 +5,11 @@ from alibi.v2.contracts import (
 )
 from alibi.v2 import reference_presentation as presentation
 
+REFERENCE_CASE_ID = "meridian_at_blackwood"
+# Evelyn's account of the call and Crane's presence corroborate the study line's timing.
+REFERENCE_FILING_RULE = Rule(requires=("passage_plan", "call_slip", "collector_call", "collector_crane"),
+                             suspects=("curator", "butler", "investor"))
+
 
 def clue(id, room, label, text, *facts, puzzle=None, marks=None, title=None):
     if marks:
@@ -37,7 +42,7 @@ def reference_case() -> CaseDefinition:
 
 def _reference_facts() -> CaseDefinition:
     return CaseDefinition(
-        id="meridian_at_blackwood",  # Stable reference slot used by the offline generation evaluator.
+        id=REFERENCE_CASE_ID,  # Stable reference slot used by the offline generation evaluator.
         title="The Widow’s Ruby",
         briefing=(
             "The Widow’s Ruby was a queen’s promise to pay the boatmen who carried her people to safety. "
