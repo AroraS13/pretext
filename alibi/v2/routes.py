@@ -1,14 +1,15 @@
 """Shared V2 router and injection points for downstream runtimes."""
 import asyncio
 import logging
+from collections.abc import Callable, Mapping
 from time import monotonic
 
 from fastapi import APIRouter, HTTPException
 from pydantic import ValidationError
 
 from alibi.v2.contracts import (
-    AccusationRequest, Casebook, DirectorDecision, DirectorRunner, EventResponseRequest, GameView,
-    GenerationOutcome, Generator, HintRequest, HintResponse, InspectRequest, InterviewFailure,
+    AccusationRequest, Casebook, CaseDefinition, DirectorDecision, DirectorRunner, EventResponseRequest,
+    GameView, GenerationOutcome, Generator, HintRequest, HintResponse, InspectRequest, InterviewFailure,
     InterviewRuntimeError, InterrogateRequest, InterrogateResponse, MoveRequest, SuspectDecision,
     SuspectRunner, TraceEvent, UnlockRequest, WordingVerdict, WordingVerifier,
 )
@@ -37,7 +38,8 @@ async def run_interview_stage(runtime, context, output_type):
 
 def create_router(store: SessionStore, *, generator: Generator = starter_fallback,
                   suspect: SuspectRunner = scripted_suspect, director: DirectorRunner = scripted_director,
-                  wording_verifier: WordingVerifier | None = None) -> APIRouter:
+                  wording_verifier: WordingVerifier | None = None,
+                  offline_cases: Mapping[str, Callable[[], CaseDefinition]] | None = None) -> APIRouter:
     router = APIRouter(prefix="/api/v2/sessions")
     modes = {
         "interview_mode": "scripted" if suspect is scripted_suspect else "agent",
@@ -62,6 +64,12 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
     @router.post("", response_model=GameView)
     def new_game():
         return store.create(**modes).view()
+
+    @router.post("/offline/{scenario}", response_model=GameView)
+    def start_offline_sample(scenario: str):
+        if offline_cases is None or scenario not in offline_cases:
+            raise HTTPException(404, "Choose an available offline sample.")
+        return store.create(offline_cases[scenario](), **modes).view()
 
     @router.post("/generated", response_model=GameView)
     async def generate():

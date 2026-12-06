@@ -1,37 +1,38 @@
-# The Meridian at Blackwood — solution and competing hypotheses
+# The Widow’s Ruby
 
-Reviewer-only. Play cold before opening this file. [walkthrough.json](walkthrough.json) is an executable HTTP replay including both puzzle answers and the final filing. The game serves neither file.
+Reviewer-only walkthrough. Play cold before opening this file. The [HTTP replay](walkthrough.json) contains both combinations and the final filing. The app does not serve these files.
 
 ## What happened
 
-| Minute | Actual events |
+| When | What happened |
 | --- | --- |
-| 8:00 p.m. | Crane witnesses Mercer sign the C17 counterfoil and hears him ask about an adjourned inspection. |
-| 8:47 p.m. | Wells passes the guest a sealed wage petition to witness. Mercer sees the handoff but cannot see its contents. |
-| 9:06–9:07 p.m. | The original is photographed, identified by its split maker’s punch, and its display glass is sealed. |
-| 9:12–9:13 p.m. | The player and Wells record the tide reading in the music room. Ashford works on her stage prop behind the gallery screen. Crane manually holds the hood shut. Mercer turns the tray from the west recess, takes the real dial and replaces it with a weighted copy. |
-| 9:14 p.m. | Crane notices the smooth-rimmed substitute and the intact glass seal. |
-| Midnight / 9 a.m. | The trust takes title under the deed regardless of physical loss. The separate loan inspection can be postponed if the original is missing, leaving the draw outstanding and delaying discovery of the false declaration. |
+| During Veyra’s revolution | The queen pledged her necklace to pay for refugees’ passage. The newspapers said it went down on the last ship. Her agent had already entrusted it to Elinor Ashford, who was helping arrange crossings from Blackwood. |
+| Night of 16 October 1920 | The guest’s father took payment for two seats. Elinor put her coat around the other passenger and gave her the ticket in Elinor’s own name. Wells drove the woman to the landing. Only one passenger boarded. |
+| After midnight | Elinor was photographed at Blackwood holding the ruby. Anton Voss had bought a list of the refugees’ real names and took a woman named Marta away. Elinor left the jewel with Mercer’s father to pay for more crossings and later went into hiding as Ada Reed. Wells gave the police the name from the ticket. Evelyn pointed them toward the railway. |
+| Before tonight’s sale | Mercer offered the necklace he inherited as a recent recovery from abroad. Elinor filed a private claim and gave Blackwood a return address. Voss agreed to buy if the address came with the lot. Wells asked Crane to withdraw the necklace, which would keep all the papers in the safe. Crane could not persuade Mercer to do it. |
+| 9:06–9:07 p.m. | Crane photographed the original with the silver link in view and sealed the glass. His commissioned glass copy was on the shelf behind the gallery screen. |
+| 9:12–9:13 p.m. | While the gallery dimmed for the slides, the guest and Mercer recorded the proposed sale prices in the music room. Evelyn called Elinor on the fixed study telephone. Crane was with her. Wells switched the necklaces from the rear passage and hid the real ruby in the piano bench. |
+| After the filing | The ruby was recovered and the handover was stopped. Evelyn warned Elinor before her address reached Voss. The fare receipt backs the father’s account. Marta’s fate remains unresolved. |
 
-## Competing hypotheses
+## What a player can infer
 
-| Theory | Why it initially fits | What tests it |
-| --- | --- | --- |
-| Crane switched it before opening to cover a catalog error | He handled the display and gives a false location for the recital. | Split punch in the opening photograph and smooth rim at discovery exclude the pre-opening swap. His whereabouts are still unresolved. |
-| Crane used the tray during the recital | He knows the cabinet and can be lying about the study. He also knows about the lender’s inspection and could be covering for Mercer. | Ashford, speaking from a location she initially concealed, identifies him at the hood. The spring and uninterrupted blackout require continuous manual presence at that station. |
-| Ashford raised the glass for a private buyer | The order for a copy, concealed prop and viewing all sound like preparations for a substitution. | Unbroken wax and the tray strip contradict a glass lift. A tray exchange still fits her disputed account until the mirror testimony. |
-| Ashford used the tray to swap in a prepared copy | The invoice and her false front-row account give means and motive even when timing is established. | The hollow Lot H prop differs from the solid copy in the display. With the sightline map and Ashford's own admission, Wells can account for her throughout the cue. The buyer was viewing Lot H. |
-| Wells used a service route and enlisted the player | He knows the passages and admits a secret handoff. | Your duet cylinder spans both bells. The music room is too far from the one recess entrance. The wage petition explains the envelope. |
-| The player carried the dial away in the envelope | Mercer saw the exchange and the player was absent from the gallery. | The player can describe the duet from memory, and the cylinder places both readers in the music room through the cue. |
-| Mercer used the tray to prevent restitution or raise cash | He puts himself in the west passage, knows the sponsorship papers and can benefit financially from the dial. | The signed deed makes a disappearance ineffective against restitution. The documented private viewing is for a different object. Crane identifies the C17 signer and supplies the question about adjournment. Mercer's loan stays funded if authentication is deferred. |
+| Discovery | Question it raises and what the player can test |
+| --- | --- |
+| Glass stone, opening photograph and intact wax | The real necklace was in the cabinet at 9:06. How was it replaced without breaking the seal? The copy invoice gives Crane an obvious connection to the switch. The slide timing points toward the recorder. |
+| Sale catalogue and old album photo | The link in Elinor’s photograph identifies the necklace. Its presence here in 1920 contradicts the story that it sank and calls Crane’s account of its recent recovery into question. Ask why Elinor was wearing it and why the name on the ticket does not fit the photograph. |
+| Newspaper, fare receipt and boarding list | The railway and boat stories can’t both be right. Both could be wrong. The photograph puts Elinor at Blackwood after the boat left, while the receipt shows the guest’s father handled the booking. Present the photo and fares to Wells. His account explains how someone sailed in Elinor’s name and why he repeated the wrong name to police. |
+| Current telephone slip and Evelyn’s retraction | Ada Reed is Elinor and she is still alive. Evelyn spent the slide show on the telephone with her. What looked like a lie about where Evelyn could have taken the jewel was a lie to keep an old promise. The timing opens a new line of inquiry about who could see into the study and who wrote the slip. |
+| Passage plan, slides and recordings | The tray turned at the first bell. The music room recording and the distance to the tray clear Mercer and the guest for that minute. The fixed study telephone was also too far away. Mercer saw Evelyn at the phone. Evelyn could place Crane beside her throughout the call. Those are separate statements the physical records cannot supply. |
+| Telegram and private claim | Voss’s price bought the necklace and access to the file. He asks for the address of the woman who made the claim. The claimant says what happened to Marta after Voss bought the refugees’ names. The letter asks Blackwood to protect a living person. Voss’s interest in the lot suddenly means something different. |
+| Crane’s account of Wells’s request | Crane’s name is on the filing instruction. Confront him with both the wire and the letter. He heard Wells ask for exactly the result the theft produced. The sale terms explain why stealing the necklace kept the papers back. |
 
-The full physical set leaves Crane, Ashford and Mercer possible, all with a tray exchange and either a sale or an inspection delay as motive. The formal model admits six hypotheses at this point. Wells’s mirror account removes Ashford. Ashford's hood observation removes Crane. Crane’s counterfoil identification, with the rider and market papers, resolves motive. Removing the hood statement restores Crane, removing the mirror statement restores Ashford, and removing the counterfoil statement restores the sale theory. The formal model checks these authored relationships. The alternatives in the table also serve as a check on assumptions a human player could reasonably make.
+After a physical sweep, Crane, Evelyn and Wells remain viable. Mercer’s sighting clears Evelyn. Evelyn’s sighting clears Crane. Without either statement, the respective suspect remains possible. Without Crane’s account of the request to withdraw, private resale remains viable in the formal model. The financial conditions also rule out collecting on the transit insurance before the handover.
 
-## Suggested playthrough
+## Replay route
 
-1. Compare the display and opening photograph. Read the cue sheet. The first challenge can be deferred until the cylinder is found, or answered from memory.
-2. Ask Ashford where she was. Compare her story with either Lot H artifact in the library, then present it and ask about the replica. File that statement. It explains the hidden prop and gives a vantage point previously concealed.
-3. Investigate the passage plan. Present both the plan and Ashford’s statement to Wells and ask about the mirror. Present the cue sheet or drum slip to Ashford and ask who was holding the hood. Compare sightings with the locations needed to operate the tray. Optional follow-ups include confronting Crane with Ashford’s hood observation or asking Wells about the recorded envelope.
-4. Translate the gallery’s white, slate, amber cue order through the security legend for the recorder combination **683**. Inspect its contents. Compare the first glass impression and closing switch with the timing strip.
-5. Use the safe’s brass, glass, foam ordering and the library’s mount inventory for **274**. Inspect the rider and ask Crane who signed C17 while presenting the rider. Read the merchant’s entry and return deed to test the competing motives.
-6. File **Mercer / service tray exchange / delay collateral inspection**. For proof, cite display, opening photograph, timing strip, cylinder, plan and Wells’s mirror claim, cue sheet or drum slip and Ashford’s hood claim, return deed, rider, merchant’s book, one Lot H record and Crane’s C17 statement. Preview the filing, then confirm. Pending challenges are optional.
+1. Inspect the cabinet, opening photograph, slide cue sheet and invoice. Defer Evelyn’s challenge or answer with your alibi. Ask her where she was that evening and about Elinor. The catalogue gives Crane’s version of where the jewel came from.
+2. Read the old photo, fare receipt, clipping, sale notice and guest-room card in the library. Present the photo and fares to Wells and ask who used the ticket. This historical statement is optional for filing, but addresses what happened on the older timeline.
+3. Read the passage plan and recorder legend in security. Set the recorder to Crown, Boat, Widow using **683**. Examine the strip, then find the recording in the music room. Use it to answer Evelyn’s challenge if it is pending.
+4. In the study, read the telegram, telephone slip and safe index. Present the slip to Evelyn and ask who Miss Reed is. The old photo and fares also work as a confrontation. With her admission recorded, ask who else was in the study while presenting the telephone slip. Present the passage plan and Evelyn’s admission to Mercer and ask what he could see. If Crane has given his gallery account, present Evelyn’s sighting to let him retract it. The sighting, plan, and slip also answer Evelyn’s accusation against Crane.
+5. Order the library room numbers by Fern, Ivy, Rose to open the safe with **274**. Present both the letter and the telegram to Crane and ask what Wells said about Voss.
+6. File **Wells / switched the necklaces on the cabinet’s rear tray / stop the buyer taking the lot and its papers**. Cite the opening photo, cabinet and strip for the exchange. Cite the recording, passage plan, call slip and both sightings for who was there. Cite the sale notice, telegram, safe letter and Crane’s account of Wells’s request for why it happened. Preview and confirm.

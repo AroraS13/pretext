@@ -7,34 +7,51 @@ const notice = document.querySelector("#notice");
 const panel = document.querySelector("#panel");
 const heading = document.querySelector("#investigation");
 const nav = document.querySelector("#views");
+const launcher = document.querySelector("#case-launcher");
+const choice = document.querySelector("#case-choice");
+const start = document.querySelector("#start");
+const sessions = "/api/v2/sessions";
 const views = new Map([
   ["explore", "Explore"], ["interview", "Interview"],
   ["casebook", "Casebook"], ["accusation", "Accusation"],
 ]);
 let view = null;
 let tab = "explore";
+let offlineSample = false;
 let busy = false;
 
-async function request(path, body = {}) {
+async function request(path, body = {}, launch = null) {
   if (busy) return null;
   const focusId = document.activeElement?.id;
+  const generating = launch === "generated";
   busy = true;
   panel.inert = true;
   nav.inert = true;
-  document.querySelector("#start").disabled = true;
-  notice.textContent = "Working…";
+  start.disabled = choice.disabled = true;
+  if (launch) launcher.setAttribute("aria-busy", "true");
+  if (generating) start.textContent = "Generating…";
+  notice.textContent = generating ? "Generating and checking a mystery…" : launch ? "Opening the case…" : "Working…";
   try {
     const response = await fetch(path, {
       method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || "Request failed. Please try again.");
-    if (!view || (data.view || data).session_id !== view.session_id) tab = "explore";
-    const previousEvents = new Set(view?.events.map(event => event.id) || []);
-    view = data.view || data;
+    const next = data.view || data;
+    const newSession = view?.session_id !== next.session_id;
+    const previousEvents = new Set(newSession ? [] : view.events.map(event => event.id));
+    if (newSession) {
+      tab = "explore";
+      offlineSample = launch?.startsWith("offline/") ?? false;
+    }
+    view = next;
     const newEvent = view.events.some(event => !previousEvents.has(event.id));
-    notice.textContent = data.hint || (newEvent ? "A guest has raised a challenge. Open Interviews to respond." :
-      data.turn ? "Interview recorded." : "");
+    if (newSession && view.source === "fallback") {
+      notice.textContent = "Generation was unavailable. The reference case is ready to play.";
+    } else {
+      notice.textContent = data.hint || (newEvent ? "A guest has raised a challenge. Open Interview to respond." :
+        data.turn ? "Interview recorded." : "");
+    }
     render();
     return data;
   } catch (error) {
@@ -44,13 +61,15 @@ async function request(path, body = {}) {
     busy = false;
     panel.inert = false;
     nav.inert = false;
-    document.querySelector("#start").disabled = false;
+    start.disabled = choice.disabled = false;
+    launcher.removeAttribute("aria-busy");
+    start.textContent = view?.result ? "Start another investigation" : "Start investigation";
     if (focusId) document.getElementById(focusId)?.focus();
   }
 }
 
 function action(name, body) {
-  return request(`/api/v2/sessions/${encodeURIComponent(view.session_id)}/${name}`, body);
+  return request(`${sessions}/${encodeURIComponent(view.session_id)}/${name}`, body);
 }
 
 function render() {
@@ -65,8 +84,13 @@ function render() {
     panel.append(image);
     return;
   }
-  const source = {handcrafted: "Reference case", generated: "Generated case", fallback: "Handcrafted fallback"};
-  heading.replaceChildren(node("small", source[view.source]), node("h2", view.title), node("p", view.briefing));
+  const source = {
+    handcrafted: offlineSample ? "Offline sample" : "Reference case",
+    generated: "Generated case",
+    fallback: "Handcrafted fallback",
+  };
+  const mode = view.interview_mode === "agent" ? " · Live characters" : "";
+  heading.replaceChildren(node("small", source[view.source] + mode), node("h2", view.title), node("p", view.briefing));
   if (view.result && tab !== "casebook") tab = "accusation";
   for (const [id, label] of views) {
     const control = button(label, () => {
@@ -83,5 +107,9 @@ function render() {
   else renderCaseView(panel, view, action, tab);
 }
 
-document.querySelector("#start").onclick = () => request("/api/v2/sessions");
+start.onclick = () => {
+  const launch = choice.value;
+  const path = launch === "reference" ? sessions : `${sessions}/${launch}`;
+  return request(path, {}, launch);
+};
 render();

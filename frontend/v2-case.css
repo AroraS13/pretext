@@ -11,6 +11,12 @@
   overflow-wrap: anywhere;
 }
 
+#investigation > p {
+  max-inline-size: 64ch;
+  font: 1.1rem/1.65 Georgia, serif;
+  white-space: pre-line;
+}
+
 .alibi-case h3,
 .alibi-case h4 {
   margin: 0 0 .6rem;
@@ -238,7 +244,60 @@
 
 .ac-other-props { margin-top: .75rem; }
 .ac-inspection > .ac-primary { margin-bottom: .25rem; }
-.ac-evidence-copy { font: 1.03rem/1.65 Georgia, serif; }
+
+.ac-evidence-copy {
+  margin-block: .65rem;
+  font: 1.03rem/1.65 Georgia, serif;
+  white-space: pre-line;
+}
+
+.alibi-case .ac-evidence-copy > p { margin: 0; }
+.alibi-case .ac-evidence-copy > p + p { margin-block-start: .7em; }
+
+.ac-evidence-copy--observation {
+  border-inline-start: 2px solid var(--ac-rule);
+  padding-inline-start: .85rem;
+}
+
+.ac-evidence-copy:not(.ac-evidence-copy--observation) {
+  background: var(--ac-document-paper, #eee0c8);
+  color: var(--ac-document-ink, #291e16);
+  border: 1px solid var(--ac-document-rule, #948063);
+  padding: clamp(.8rem, 3vw, 1.25rem);
+  box-shadow: 0 2px 6px #0003;
+}
+
+.ac-evidence-copy.ac-evidence-copy--letter {
+  --ac-document-paper: #f1dfc5;
+  border-inline-start: 4px solid #a36d60;
+}
+
+.ac-evidence-copy.ac-evidence-copy--photograph {
+  --ac-document-paper: #2d2b26;
+  --ac-document-ink: #f1e8d7;
+  border: 4px solid #ccbea3;
+  box-shadow: inset 0 0 0 1px #706450, 0 2px 6px #0004;
+}
+
+.ac-evidence-copy.ac-evidence-copy--clipping {
+  --ac-document-paper: #e8ddc5;
+  border-block-start: 4px double #7e6e52;
+  border-block-end-style: dashed;
+}
+
+.ac-evidence-copy--clipping > p:first-child { font-weight: 700; }
+
+.ac-evidence-copy.ac-evidence-copy--receipt {
+  --ac-document-paper: #f2e9d6;
+  border-block-style: dashed;
+  font: .91rem/1.65 ui-monospace, monospace;
+}
+
+.ac-evidence-copy.ac-evidence-copy--record {
+  --ac-document-paper: #dce2d4;
+  --ac-document-rule: #788272;
+  border-block-start: 3px solid var(--ac-document-rule);
+}
 
 .ac-lock {
   padding: .65rem;
@@ -462,7 +521,7 @@
 
 .ac-epilogue-account { padding: clamp(1rem, 4vw, 2.3rem); }
 .ac-epilogue-account > h4 { margin-top: 1.3rem; }
-.ac-reconstruction { color: var(--ac-paper); font: 1.14rem/1.75 Georgia, serif; max-width: 68ch; }
+.ac-reconstruction { color: var(--ac-paper); font: 1.14rem/1.75 Georgia, serif; max-width: 68ch; white-space: pre-line; }
 
 @media (max-width: 740px) {
   .ac-room-layout, .ac-book { grid-template-columns: minmax(0, 1fr); }

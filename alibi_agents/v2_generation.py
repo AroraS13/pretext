@@ -12,14 +12,15 @@ from agents import Agent, MaxTurnsExceeded, ModelBehaviorError, ModelRefusalErro
 from agents.usage import Usage
 from pydantic import ValidationError
 
-from alibi.v2.contracts import GenerationOutcome, TraceEvent
+from alibi.v2.contracts import CaseDefinition, GenerationOutcome, TraceEvent
 from alibi.v2.engine import GameSession
 from alibi.v2.reference import reference_case
 from alibi_agents.generation_runtime import ModelFactory
 from alibi_agents.model import MODEL_TIMEOUT_ERRORS, model_for
-from alibi_agents.v2_critic import MAX_BATCHES, CriticInvestigation, CriticVerdict, investigate
-from alibi_agents.v2_critic_review import review_filing
+from alibi_agents.v2_critic import MAX_BATCHES, CriticInvestigation, NarrativeCriticVerdict, investigate
+from alibi_agents.v2_critic_review import ReviewFailure, review_filing
 from alibi_agents.v2_generation_case import MysteryDraft, SCENARIO_BRIEFS, compile_mystery
+from alibi_agents.v2_narrative_review import NARRATIVE_RUBRIC, NarrativeFailure, review_narrative
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,7 @@ REVISIONS = {
     "invalid_draft": "Return a complete draft using an offered scenario and the typed selections.",
     "invalid_case": "Select a different scenario. The previous template failed the case validation checks.",
     "case_quality": "Select a different scenario with a clear trail from physical clues to follow-up interviews.",
+    "narrative_quality": "Choose another scenario with personal stakes and clear discoveries that motivate follow-up.",
     "wrong_theory": "Select a different scenario that distinguishes the competing theories with witness evidence.",
     "unsupported_proof": "Select a different scenario with clear evidence and testimony to cite for who, how and why.",
     "invalid_review": "Select a different scenario with concise clue and interview dependencies.",
@@ -63,7 +65,10 @@ For each of who, how and why write the actual deduction and cite the IDs that es
 selection and eliminate its plausible rivals. Include material timing, access and corroboration
 records, along with identifying witness statements and the documents that distinguish the
 motives. Cite only retrieved records. A retracted statement is historical and cannot serve as
-proof. If the case fails review, report the issue and leave unsupported fields null."""
+proof. Report a logical issue and leave unsupported fields null if the filing fails.
+Use issue=none for a sound filing even if the writing needs revision.
+
+""" + NARRATIVE_RUBRIC
 
 
 def generation_model(role: str):
@@ -104,6 +109,24 @@ class Stage:
             "V2 %s %s reason=%s duration_ms=%s requests=%s input_tokens=%s output_tokens=%s",
             entry.role, entry.event, reason, entry.duration_ms, entry.requests, entry.input_tokens, entry.output_tokens,
         )
+
+
+@dataclass(frozen=True)
+class CaseReview:
+    verdict: NarrativeCriticVerdict
+    logical_failure: ReviewFailure | None
+    narrative_failure: NarrativeFailure | None
+
+
+async def review_case(case: CaseDefinition, factory: ModelFactory, stage: Stage, *, timeout: float) -> CaseReview:
+    """Run the independent detective once and retain its feedback for private evaluation."""
+    session = GameSession(case)
+    investigation = CriticInvestigation(session)
+    verdict = await stage.run(
+        factory, investigation.opening(), investigation, instructions=CRITIC_INSTRUCTIONS,
+        schema=NarrativeCriticVerdict, tools=(investigate,), timeout=min(timeout, CRITIC_TIMEOUT),
+    )
+    return CaseReview(verdict, review_filing(session, verdict), review_narrative(session.view(), verdict.narrative))
 
 
 class V2Generator:
@@ -155,14 +178,11 @@ class V2Generator:
             author.record(trace, "validated")
 
             critic = Stage("critic")
-            session = GameSession(case)
-            investigation = CriticInvestigation(session)
             try:
-                verdict = await critic.run(
-                    self.model_factory, investigation.opening(), investigation, instructions=CRITIC_INSTRUCTIONS,
-                    schema=CriticVerdict, tools=(investigate,), timeout=min(self.critic_timeout, deadline - monotonic()),
+                review = await review_case(
+                    case, self.model_factory, critic, timeout=min(self.critic_timeout, deadline - monotonic()),
                 )
-                feedback = review_filing(session, verdict)
+                feedback = review.logical_failure or review.narrative_failure
             except REJECTED_OUTPUT:
                 feedback = "invalid_review"
             except MODEL_TIMEOUT_ERRORS:

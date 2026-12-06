@@ -13,6 +13,7 @@ from alibi.v2.contracts import (
     UnlockRequest,
 )
 from alibi.v2.engine import GameError, GameSession
+from alibi_agents.v2_narrative_review import NarrativeReview
 
 MAX_BATCHES = 4
 # Topic names are authoring metadata, not sent to the detective. Aliases let ordinary questions
@@ -75,6 +76,10 @@ class CriticVerdict(Model):
     why: Finding | None
 
 
+class NarrativeCriticVerdict(CriticVerdict):
+    narrative: NarrativeReview
+
+
 @dataclass
 class CriticInvestigation:
     """Own an unregistered session. Only the returned observations enter the model context."""
@@ -99,6 +104,7 @@ class CriticInvestigation:
                     })
         return json.dumps({
             "title": initial.title, "briefing": initial.briefing, "alibi": initial.player_alibi,
+            "rooms": [item.model_dump() for item in initial.rooms],
             "suspects": [item.model_dump() for item in initial.characters],
             "methods": [item.model_dump() for item in initial.methods],
             "motives": [item.model_dump() for item in initial.motives],

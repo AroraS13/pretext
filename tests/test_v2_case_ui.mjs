@@ -7,9 +7,18 @@ import {join} from "node:path";
 const base = process.env.ALIBI_UI_URL ?? "http://127.0.0.1:8874";
 const chrome = process.env.ALIBI_CHROME_URL ?? "http://127.0.0.1:9339";
 const screenshots = process.env.ALIBI_SCREENSHOTS;
+const liveMock = process.env.ALIBI_UI_LIVE_MOCK === "1";
 const fixtureDir = "tests/fixtures/v2";
 const walkthrough = JSON.parse(await readFile(join(fixtureDir, "walkthrough.json"), "utf8"));
 const fixtures = JSON.parse(await readFile(join(fixtureDir, "public_views.json"), "utf8"));
+const documentFormats = new Map([
+  ["prop_display_case", "observation"],
+  ["prop_opening_plate", "photograph"],
+  ["prop_press_clipping", "clipping"],
+  ["prop_replica_invoice", "receipt"],
+  ["prop_buyer_wire", "letter"],
+  ["prop_cue_sheet", "record"],
+]);
 const target = await (await fetch(chrome + "/json/new?about:blank", {method: "PUT"})).json();
 const socket = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((resolve, reject) => {
@@ -110,12 +119,61 @@ async function chooseProof(ids, selector = "#panel") {
   }, ids, selector);
 }
 
+async function chooseReferences(ids, scope) {
+  await ui((ids, scope) => {
+    const groups = [...document.querySelectorAll(`${scope} .vi-references`)];
+    const lists = groups.length === 1 ? [[...latestView.evidence, ...latestView.claims]] :
+      [latestView.evidence, latestView.claims];
+    for (const [index, group] of groups.entries()) {
+      group.open = true;
+      for (const [offset, box] of [...group.querySelectorAll("input")].entries()) {
+        if (box.checked !== ids.includes(lists[index][offset].id)) box.click();
+      }
+    }
+  }, ids, scope);
+}
+
+async function question(text) {
+  await ui(text => {
+    const input = document.querySelector("#vi-question");
+    input.value = text;
+    input.dispatchEvent(new Event("input"));
+  }, text);
+}
+
+async function interviewFailures() {
+  const timeout = "Could you tell me what you did for Blackwood?";
+  await click("#tab-interview");
+  await click("#vi-pick-butler");
+  await question("Did you steal the ruby?");
+  await press("Ask question");
+  assert.match(await read("#notice"), /could not be verified/);
+  assert.equal(await ui(() => writes.at(-1).status), 502);
+  assert.equal(await read(".vi-transcript summary"), "Interview record (0)");
+  assert.doesNotMatch(await read("#panel"), /Yes, I stole the ruby/);
+  assert.equal(await ui(() => document.querySelector("#vi-question").value), "Did you steal the ruby?");
+  await question(timeout);
+  await press("Ask question");
+  assert.match(await read("#notice"), /timed out/);
+  assert.equal(await ui(() => writes.at(-1).status), 504);
+  assert.equal(await read(".vi-transcript summary"), "Interview record (0)");
+  assert.equal(await ui(() => document.querySelector("#vi-question").value), timeout);
+  await press("Ask question");
+  assert.equal(await ui(() => writes.at(-1).status), 200);
+  assert.match(await read(".vi-room"), /I drove guests to the landing/);
+  assert.equal(await read(".vi-transcript summary"), "Interview record (1)");
+  await click("#vi-pick-curator");
+  assert.equal(await read(".vi-transcript summary"), "Interview record (0)");
+  await click("#vi-pick-butler");
+  assert.equal(await read(".vi-transcript summary"), "Interview record (1)");
+}
+
 async function bookRoundTrip() {
   await click("#tab-casebook");
   await click("#ac-pin");
   await ui(() => {
     const note = document.querySelector("#ac-note");
-    note.value = "Before the first bell. Compare the rim under the lantern.";
+    note.value = "Before the first bell. Compare the clasp in the photograph.";
     note.dispatchEvent(new Event("input"));
   });
   await click("#ac-save-note");
@@ -135,7 +193,7 @@ async function bookRoundTrip() {
   await click("#tab-interview");
   await click("#tab-casebook");
   assert.match(await read(".ac-timeline-list li:first-child"), /Lantern cue sheet|Opening photograph/);
-  assert.match(await read(".ac-timeline-list"), /Compare the rim/);
+  assert.match(await read(".ac-timeline-list"), /Compare the clasp/);
 }
 
 async function play({wrong = false, mobile = false} = {}) {
@@ -154,10 +212,19 @@ async function play({wrong = false, mobile = false} = {}) {
   await click("#start");
   await until("#ac-room-title");
   await until("link#alibi-case-styles");
+  await ui(async () => {
+    const styles = document.querySelector("#alibi-case-styles");
+    if (styles.sheet) return;
+    await new Promise(resolve => styles.addEventListener("load", resolve, {once: true}));
+  });
+  assert.match(await read("#investigation > p"), /\n\n/);
+  assert.equal(await ui(() => getComputedStyle(document.querySelector("#investigation > p")).whiteSpace), "pre-line");
   assert.equal(await ui(() => document.querySelectorAll(".ac-rooms button").length), fixtures.opening.rooms.length);
   assert.equal(await read("#ac-inspection-title"), "Look closer");
+  assert.equal(await ui(() => latestView.interview_mode), liveMock ? "agent" : "scripted");
+  assert.equal(await ui(() => latestView.director_mode), liveMock ? "agent" : "scripted");
   assert.equal(await ui(() => writes.filter(({name}) => name === "inspect").length), 0);
-  assert.doesNotMatch(await read("#panel"), /smooth rim/);
+  assert.doesNotMatch(await read("#panel"), /gold-coloured/);
   if (!mobile) await screenshot("01-exhibition-gallery");
   else {
     assert.equal(await ui(() => document.documentElement.scrollWidth), 390);
@@ -167,6 +234,7 @@ async function play({wrong = false, mobile = false} = {}) {
     }), true);
     await screenshot("02-mobile-exploration", true);
   }
+  if (liveMock && !mobile) await interviewFailures();
 
   let visited = 0;
   const examined = new Set();
@@ -194,12 +262,19 @@ async function play({wrong = false, mobile = false} = {}) {
           assert.equal(hit, true);
           await click("#" + body.object_id);
           assert.equal(await ui(() => document.activeElement.id), "ac-inspection-title");
-          assert.doesNotMatch(await read("#ac-inspection"), /smooth rim/);
+          assert.doesNotMatch(await read("#ac-inspection"), /gold-coloured/);
         } else await click("#" + body.object_id);
       }
       await click("#ac-examine");
       examined.add(body.object_id);
       assert.match(await read(".ac-inspection .ac-label"), /Collected evidence/);
+      const format = documentFormats.get(body.object_id);
+      if (format) {
+        const copy = `#ac-inspection .ac-evidence-copy--${format}`;
+        await until(copy);
+        assert.match(await read(`${copy} > p`), /\S/);
+        if (!mobile && format === "clipping") await screenshot("09-newspaper-clipping", true);
+      }
       if (!mobile && body.object_id === walkthrough[0][1].object_id) {
         await screenshot("08-evidence-inspection", true);
       }
@@ -237,29 +312,48 @@ async function play({wrong = false, mobile = false} = {}) {
     }
     if (name === "interrogate") {
       await click("#tab-interview");
-      await ui(({suspect_id, question}) => {
-        const picker = document.querySelector("#interview-picker");
-        picker.value = suspect_id;
-        picker.dispatchEvent(new Event("change"));
-        document.querySelector("#interview-question").value = question;
-      }, body);
-      await chooseProof([...body.presented_evidence_ids, ...body.presented_claim_ids], "#panel form");
-      await press("Ask");
+      await click("#vi-pick-" + body.suspect_id);
+      assert.equal(await ui(() => document.querySelector(".vi-character[aria-pressed=true]").id),
+        `vi-pick-${body.suspect_id}`);
+      assert.equal(await ui(async () => (await Promise.all([...document.images].map(image => image.decode()))).length), 5);
+      if (mobile) assert.equal(await ui(() => document.documentElement.scrollWidth), 390);
+      const previousTurns = await ui(() => document.querySelectorAll(".vi-turn").length);
+      await question(body.question);
+      const refs = [...body.presented_evidence_ids, ...body.presented_claim_ids];
+      await chooseReferences(refs, ".vi-interview-form");
+      await press(refs.length ? "Confront with selected references" : "Ask question");
       assert.match(await read("#notice"), /recorded|challenge/);
+      assert.equal(await ui(() => document.querySelectorAll(".vi-turn").length), previousTurns + 1);
+      assert.equal(await read(".vi-turn:last-child .vi-questioned"), body.question);
+      const posted = await ui(() => writes.at(-1).body);
+      assert.deepEqual(posted.presented_evidence_ids.sort(), [...body.presented_evidence_ids].sort());
+      assert.deepEqual(posted.presented_claim_ids.sort(), [...body.presented_claim_ids].sort());
     }
     if (name === "events/respond") {
       await click("#tab-interview");
-      if (body.action === "defer") await press("Defer");
-      else {
-        const scope = body.event_id === "envelope_doubt" ? "you" : "Evelyn";
-        await ui((scope, ids) => {
-          const event = [...document.querySelectorAll("#panel .event")]
-            .find(row => row.querySelector("h4").textContent.includes("challenges " + scope));
-          for (const box of event.querySelectorAll("input[type=checkbox]")) box.checked = ids.includes(box.value);
-          [...event.querySelectorAll("button")].find(button => button.textContent === "Challenge with references").click();
-        }, scope, body.cited_ids);
-        await idle();
+      const player = body.event_id === "envelope_doubt";
+      const scope = player ? ".vi-event-player" : ".vi-events > .vi-event:not(.vi-event-player)";
+      assert.match(await read(`${scope} h4`), player ? /accuses you/ : /accuses Edward/);
+      assert.match(await read(scope), /Guest claim · unverified/);
+      if (body.action === "defer") {
+        await chooseReferences(["display_case"], scope);
+        await press("Challenge with references", scope);
+        assert.equal(await ui(() => writes.at(-1).status), 400);
+        assert.match(await read(`${scope} .vi-event-status`), /Awaiting response/);
+        await press("Defer", scope);
+        assert.match(await read(`${scope} .vi-event-status`), /Set aside/);
+      } else if (body.action === "defend" && mobile) {
+        await click(`${scope} .vi-alibi summary`);
+        await press("Offer personal alibi", scope);
+        assert.equal(await ui(() => writes.at(-1).body.use_personal_alibi), true);
+      } else {
+        await chooseReferences(body.cited_ids, scope);
+        await press(body.action === "defend" ? "Defend with references" : "Challenge with references", scope);
+        const posted = await ui(() => writes.at(-1).body);
+        assert.deepEqual(posted.cited_ids.sort(), [...body.cited_ids].sort());
       }
+      assert.equal(await ui(() => writes.at(-1).status), 200);
+      if (body.action !== "defer") assert.match(await read(".vi-event-archive"), /Answered/);
     }
     if (name !== "accuse" || body.confirmed) continue;
     assert.equal(visited, 4);
@@ -271,6 +365,11 @@ async function play({wrong = false, mobile = false} = {}) {
       assert.equal(await read("#ac-inspection-title"), prop.name);
     }
     await bookRoundTrip();
+    await click("#ac-all-records");
+    await ui(() => [...document.querySelectorAll(".ac-record-list button")]
+      .find(item => item.textContent.startsWith("Opening photograph")).click());
+    await until(".ac-book-page .ac-evidence-copy--photograph");
+    await click("#ac-timeline");
     if (!mobile) await screenshot("05-casebook-timeline");
     assert.match(await ui(() => writes.filter(({name}) => name === "casebook").at(-1).body.notes &&
       Object.values(writes.filter(({name}) => name === "casebook").at(-1).body.notes)[0]), /first bell/);
@@ -315,8 +414,16 @@ async function play({wrong = false, mobile = false} = {}) {
     if (!mobile && !wrong) await screenshot("07-reconstruction-spoilers", true);
     assert.equal(await read("#tab-explore"), undefined);
     await click("#tab-casebook");
-    assert.match(await read(".ac-timeline-list"), /Compare the rim/);
+    assert.match(await read(".ac-timeline-list"), /Compare the clasp/);
     assert.equal(await read("#ac-pin"), undefined);
+    const closedId = await ui(() => latestView.session_id);
+    assert.equal(await read("#start"), "Start another investigation");
+    await ui(() => { document.querySelector("#case-choice").value = "offline/wren_clock"; });
+    await click("#start");
+    assert.match(await read("#investigation"), /Offline sample.*The Wren Clock/s);
+    assert.notEqual(await ui(() => latestView.session_id), closedId);
+    assert.deepEqual(await ui(() => [latestView.evidence, latestView.claims, latestView.history, latestView.result]),
+      [[], [], [], null]);
   }
 }
 
@@ -344,11 +451,12 @@ async function publicFixture() {
   await click("#generated_prop_6");
   await click("#ac-examine");
   assert.match(await read(".ac-evidence-copy"), /Generated estate observation/);
+  await until(".ac-evidence-copy--observation");
   assert.equal(await ui(() => writes.at(-1).body.object_id), "generated_prop_6");
   await click("#tab-casebook");
   assert.match(await read(".ac-book-index"), /Retracted statement/);
   await ui(() => document.querySelector(".ac-record-list:last-child button").click());
-  assert.match(await read(".ac-book-page blockquote"), /front row/);
+  assert.match(await read(".ac-book-page blockquote"), /aisle/);
   await click("#tab-accusation");
   await ui(() => {
     for (const select of document.querySelectorAll(".ac-theory select")) {
@@ -371,16 +479,18 @@ try {
   await cdp("Page.addScriptToEvaluateOnNewDocument", {source: `
     let failFinal = false;
     let fixture = null;
+    let latestView = null;
     const writes = [];
     const realFetch = window.fetch.bind(window);
-    window.fetch = (path, init) => {
+    window.fetch = async (path, init) => {
       const name = path.split("/").slice(5).join("/");
       const body = JSON.parse(init.body);
       const json = (data, code = 200) => new Response(JSON.stringify(data), {status: code});
-      writes.push({name, body});
+      const entry = {name, body};
+      writes.push(entry);
       if (failFinal && name === "accuse" && body.confirmed) {
         failFinal = false;
-        return Promise.resolve(json({detail: "Please try again."}, 502));
+        return json({detail: "Please try again."}, 502);
       }
       if (fixture) {
         if (name === "inspect") {
@@ -389,15 +499,22 @@ try {
           fixture.evidence.push({id: "new_observation", room_id: object.room_id, object_id: object.id,
             title: "New observation", text: "Generated estate observation."});
         }
-        return Promise.resolve(json(fixture));
+        return json(fixture);
       }
-      return realFetch(path, init);
+      const response = await realFetch(path, init);
+      entry.status = response.status;
+      if (response.ok) {
+        const packet = await response.clone().json();
+        latestView = packet.view ?? packet;
+      }
+      return response;
     };
   `});
   await play();
-  console.log("Desktop: reference walkthrough, both locks, casebook, incomplete proof, confirmation retry and correct closure");
+  console.log("Desktop: reference walkthrough, interviews, NPC deferral and defense, both locks, casebook, incomplete proof, correct closure and new sample");
+  if (liveMock) console.log("Mocked character SDK: unsupported wording rejected, timeout retried, histories isolated");
   await play({wrong: true, mobile: true});
-  console.log("Mobile: reference walkthrough, both locks, casebook persistence and wrong closure");
+  console.log("Mobile: reference walkthrough, interviews, personal alibi and challenge, both locks, casebook, wrong closure and new sample");
   await publicFixture();
   console.log("Fixture: generated room and prop IDs, overflow props and retracted testimony without history");
   assert.deepEqual(errors, [], "No uncaught browser errors");

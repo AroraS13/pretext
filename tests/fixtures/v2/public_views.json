@@ -6,35 +6,35 @@
     "source": "handcrafted",
     "interview_mode": "scripted",
     "director_mode": "scripted",
-    "title": "The Meridian at Blackwood",
-    "briefing": "The Meridian Dial, a brass tide instrument on loan to Blackwood Manor, went on display before tonight’s lantern recital. At the end of the recital, the dial in the case was a copy. The other guests are taking accounts before the household calls the constable. You were invited to read the tide table aloud, and your movements are under scrutiny too.",
-    "player_alibi": "You spent the entire blackout in the music room with Thomas Wells. You read the tide table while he worked the cylinder recorder and read back every line. Your chair faced the music stand.",
+    "title": "The Widow’s Ruby",
+    "briefing": "A priceless necklace has been stolen during a private sale at Blackwood Manor. When the curator, Edward Crane, examines the jewel in its display cabinet, he discovers that someone has replaced it with a glass imitation.\n\nKnown as the Widow’s Ruby, the necklace was once pledged by the Queen of Veyra to the boatmen who helped her people escape. Newspapers reported that it had gone down with the last ship out of Veyra, and for years no one knew otherwise. Its mysterious reappearance is what brought the guests to Blackwood tonight.\n\nYou’ve come on behalf of the museum to examine the documents accompanying the necklace, but you have a personal reason for being here. Seventeen years ago, a young woman named Elinor Ashford disappeared from this very estate. Blackwood blamed your father for her disappearance, and now his signature appears among the papers you’ve come to examine.\n\nJulian Mercer, the man behind tonight’s sale, insists that the transaction can still go ahead. At ten o’clock, the buyer is due to collect both the necklace and its records.\n\nSomeone at Blackwood knows what happened tonight. They may also know what happened seventeen years ago.",
+    "player_alibi": "Mercer and you were in the music room from the first bell to the second. You read each lot number into the recorder and he read the corresponding price. Your chair faced the list. His faced the study door.",
     "current_room_id": "gallery",
     "rooms": [
       {
         "id": "gallery",
         "name": "Exhibition Gallery",
-        "description": "A lantern hangs over the display. A velvet screen divides it from the serving hatch."
+        "description": "The exhibition has come to an abrupt end. The lantern is dark, with a slide still in its holder, and the necklace that brought everyone to Blackwood lies beneath the glass."
       },
       {
         "id": "library",
         "name": "Library",
-        "description": "The exhibition’s shipping papers share a table with old accession records."
+        "description": "During the years when Blackwood sheltered refugees, the house kept a record of its guests in this library. Some of the people who passed through its doors travelled under borrowed names."
       },
       {
         "id": "security",
         "name": "Security Office",
-        "description": "Paper timing drums track the lantern and the old exhibition cabinet."
+        "description": "The recorder here tracks the movements of the old jewellery cabinet. Its playback drawer provides access to the recorded traces."
       },
       {
         "id": "study",
         "name": "Private Study",
-        "description": "A dial safe sits below the merchant’s book."
+        "description": "The lamp is still burning beside the telephone. Nearby, you find the merchant’s book and a safe."
       },
       {
         "id": "music",
         "name": "Music Room",
-        "description": "A cylinder recorder sits between two chairs. A serving mirror faces the far wall."
+        "description": "This is where you and Mercer recorded the details of the sale. The chairs are still beside the wax recorder, with a view from Mercer’s seat through the doorway to the telephone in the study."
       }
     ],
     "objects": [
@@ -63,25 +63,41 @@
         "collected": false
       },
       {
-        "id": "prop_shutter_trace",
-        "room_id": "gallery",
-        "name": "Lantern drum slip",
-        "puzzle_id": null,
-        "unlocked": true,
-        "collected": false
-      },
-      {
         "id": "prop_replica_invoice",
-        "room_id": "library",
-        "name": "Theatre invoice",
+        "room_id": "gallery",
+        "name": "Jeweller’s invoice slip",
         "puzzle_id": null,
         "unlocked": true,
         "collected": false
       },
       {
-        "id": "prop_packing_insert",
+        "id": "prop_sale_catalogue",
+        "room_id": "gallery",
+        "name": "Auction catalogue",
+        "puzzle_id": null,
+        "unlocked": true,
+        "collected": false
+      },
+      {
+        "id": "prop_old_photo",
         "room_id": "library",
-        "name": "Empty shipping insert",
+        "name": "Album photograph",
+        "puzzle_id": null,
+        "unlocked": true,
+        "collected": false
+      },
+      {
+        "id": "prop_passage_tickets",
+        "room_id": "library",
+        "name": "Shipping invoice",
+        "puzzle_id": null,
+        "unlocked": true,
+        "collected": false
+      },
+      {
+        "id": "prop_press_clipping",
+        "room_id": "library",
+        "name": "Newspaper insert",
         "puzzle_id": null,
         "unlocked": true,
         "collected": false
@@ -89,15 +105,15 @@
       {
         "id": "prop_accession_card",
         "room_id": "library",
-        "name": "Mount inventory",
+        "name": "Guest-room inventory card",
         "puzzle_id": null,
         "unlocked": true,
         "collected": false
       },
       {
-        "id": "prop_return_notice",
+        "id": "prop_sale_notice",
         "room_id": "library",
-        "name": "Executed return deed",
+        "name": "Sale notice",
         "puzzle_id": null,
         "unlocked": true,
         "collected": false
@@ -105,7 +121,7 @@
       {
         "id": "prop_passage_plan",
         "room_id": "security",
-        "name": "Passage and sightline plan",
+        "name": "Passage plan",
         "puzzle_id": null,
         "unlocked": true,
         "collected": false
@@ -135,15 +151,7 @@
         "collected": false
       },
       {
-        "id": "prop_underwriting_rider",
-        "room_id": "study",
-        "name": "Safe papers",
-        "puzzle_id": "study_safe",
-        "unlocked": false,
-        "collected": false
-      },
-      {
-        "id": "prop_market_book",
+        "id": "prop_buyer_wire",
         "room_id": "study",
         "name": "Merchant’s book",
         "puzzle_id": null,
@@ -151,9 +159,25 @@
         "collected": false
       },
       {
+        "id": "prop_call_slip",
+        "room_id": "study",
+        "name": "Telephone slip",
+        "puzzle_id": null,
+        "unlocked": true,
+        "collected": false
+      },
+      {
+        "id": "prop_safe_papers",
+        "room_id": "study",
+        "name": "Safe papers",
+        "puzzle_id": "study_safe",
+        "unlocked": false,
+        "collected": false
+      },
+      {
         "id": "prop_duet_cylinder",
         "room_id": "music",
-        "name": "Recital cylinder",
+        "name": "Sale recording cylinder",
         "puzzle_id": null,
         "unlocked": true,
         "collected": false
@@ -164,53 +188,53 @@
         "id": "curator",
         "name": "Edward Crane",
         "role": "Curator",
-        "introduction": "He catalogued the dial and arranged the lantern recital."
+        "introduction": "He authenticated the ruby and wrote the sale catalogue. Mercer paid for his first museum post."
       },
       {
         "id": "collector",
         "name": "Evelyn Ashford",
         "role": "Collector",
-        "introduction": "She tried to buy the dial before the loan was announced."
+        "introduction": "Elinor was her elder sister. She went to court to settle the estate when the search was called off."
       },
       {
         "id": "butler",
         "name": "Thomas Wells",
         "role": "Butler",
-        "introduction": "He knows the house and prepared its rooms for the recital."
+        "introduction": "He drove guests to the landing when Blackwood took in exiles. Your father used to work with him."
       },
       {
         "id": "investor",
         "name": "Julian Mercer",
         "role": "Investor",
-        "introduction": "His firm paid for tonight’s exhibition and secured the display cabinet."
+        "introduction": "His family ran the boats that carried Blackwood’s guests. He arranged tonight’s private sale."
       }
     ],
     "methods": [
       {
         "id": "early_switch",
-        "label": "Substituted a replica before the exhibition opened"
+        "label": "Put the copy in the cabinet before the photograph"
       },
       {
         "id": "lift_glass",
-        "label": "Lifted the display glass during the blackout"
+        "label": "Lifted the glass to switch the necklaces"
       },
       {
         "id": "tray_exchange",
-        "label": "Exchanged the dial through the service tray"
+        "label": "Switched the necklaces on the cabinet’s rear tray"
       }
     ],
     "motives": [
       {
         "id": "private_sale",
-        "label": "Complete a private sale of the original"
+        "label": "Sell the ruby privately"
       },
       {
-        "id": "delay_audit",
-        "label": "Delay a collateral inspection"
+        "id": "block_handover",
+        "label": "Stop the buyer taking the lot and its papers"
       },
       {
-        "id": "block_return",
-        "label": "Prevent the dial’s return to the lending trust"
+        "id": "insurance",
+        "label": "Collect insurance on the missing ruby"
       }
     ],
     "evidence": [],
@@ -242,8 +266,8 @@
     "turn": {
       "sequence": 1,
       "suspect_id": "collector",
-      "question": "Where were you during the blackout?",
-      "reply": "I had a seat in the front row. Ask anyone who wasn’t busy watching the lantern.",
+      "question": "Where were you during the slides?",
+      "reply": "I sat by the aisle for all three slides. I didn’t leave the gallery.",
       "attitude": "guarded",
       "claim_ids": [
         "collector_alibi"
@@ -256,35 +280,35 @@
       "source": "handcrafted",
       "interview_mode": "scripted",
       "director_mode": "scripted",
-      "title": "The Meridian at Blackwood",
-      "briefing": "The Meridian Dial, a brass tide instrument on loan to Blackwood Manor, went on display before tonight’s lantern recital. At the end of the recital, the dial in the case was a copy. The other guests are taking accounts before the household calls the constable. You were invited to read the tide table aloud, and your movements are under scrutiny too.",
-      "player_alibi": "You spent the entire blackout in the music room with Thomas Wells. You read the tide table while he worked the cylinder recorder and read back every line. Your chair faced the music stand.",
+      "title": "The Widow’s Ruby",
+      "briefing": "A priceless necklace has been stolen during a private sale at Blackwood Manor. When the curator, Edward Crane, examines the jewel in its display cabinet, he discovers that someone has replaced it with a glass imitation.\n\nKnown as the Widow’s Ruby, the necklace was once pledged by the Queen of Veyra to the boatmen who helped her people escape. Newspapers reported that it had gone down with the last ship out of Veyra, and for years no one knew otherwise. Its mysterious reappearance is what brought the guests to Blackwood tonight.\n\nYou’ve come on behalf of the museum to examine the documents accompanying the necklace, but you have a personal reason for being here. Seventeen years ago, a young woman named Elinor Ashford disappeared from this very estate. Blackwood blamed your father for her disappearance, and now his signature appears among the papers you’ve come to examine.\n\nJulian Mercer, the man behind tonight’s sale, insists that the transaction can still go ahead. At ten o’clock, the buyer is due to collect both the necklace and its records.\n\nSomeone at Blackwood knows what happened tonight. They may also know what happened seventeen years ago.",
+      "player_alibi": "Mercer and you were in the music room from the first bell to the second. You read each lot number into the recorder and he read the corresponding price. Your chair faced the list. His faced the study door.",
       "current_room_id": "gallery",
       "rooms": [
         {
           "id": "gallery",
           "name": "Exhibition Gallery",
-          "description": "A lantern hangs over the display. A velvet screen divides it from the serving hatch."
+          "description": "The exhibition has come to an abrupt end. The lantern is dark, with a slide still in its holder, and the necklace that brought everyone to Blackwood lies beneath the glass."
         },
         {
           "id": "library",
           "name": "Library",
-          "description": "The exhibition’s shipping papers share a table with old accession records."
+          "description": "During the years when Blackwood sheltered refugees, the house kept a record of its guests in this library. Some of the people who passed through its doors travelled under borrowed names."
         },
         {
           "id": "security",
           "name": "Security Office",
-          "description": "Paper timing drums track the lantern and the old exhibition cabinet."
+          "description": "The recorder here tracks the movements of the old jewellery cabinet. Its playback drawer provides access to the recorded traces."
         },
         {
           "id": "study",
           "name": "Private Study",
-          "description": "A dial safe sits below the merchant’s book."
+          "description": "The lamp is still burning beside the telephone. Nearby, you find the merchant’s book and a safe."
         },
         {
           "id": "music",
           "name": "Music Room",
-          "description": "A cylinder recorder sits between two chairs. A serving mirror faces the far wall."
+          "description": "This is where you and Mercer recorded the details of the sale. The chairs are still beside the wax recorder, with a view from Mercer’s seat through the doorway to the telephone in the study."
         }
       ],
       "objects": [
@@ -313,25 +337,41 @@
           "collected": true
         },
         {
-          "id": "prop_shutter_trace",
-          "room_id": "gallery",
-          "name": "Lantern drum slip",
-          "puzzle_id": null,
-          "unlocked": true,
-          "collected": false
-        },
-        {
           "id": "prop_replica_invoice",
+          "room_id": "gallery",
+          "name": "Jeweller’s invoice slip",
+          "puzzle_id": null,
+          "unlocked": true,
+          "collected": true
+        },
+        {
+          "id": "prop_sale_catalogue",
+          "room_id": "gallery",
+          "name": "Auction catalogue",
+          "puzzle_id": null,
+          "unlocked": true,
+          "collected": true
+        },
+        {
+          "id": "prop_old_photo",
           "room_id": "library",
-          "name": "Theatre invoice",
+          "name": "Album photograph",
           "puzzle_id": null,
           "unlocked": true,
           "collected": false
         },
         {
-          "id": "prop_packing_insert",
+          "id": "prop_passage_tickets",
           "room_id": "library",
-          "name": "Empty shipping insert",
+          "name": "Shipping invoice",
+          "puzzle_id": null,
+          "unlocked": true,
+          "collected": false
+        },
+        {
+          "id": "prop_press_clipping",
+          "room_id": "library",
+          "name": "Newspaper insert",
           "puzzle_id": null,
           "unlocked": true,
           "collected": false
@@ -339,15 +379,15 @@
         {
           "id": "prop_accession_card",
           "room_id": "library",
-          "name": "Mount inventory",
+          "name": "Guest-room inventory card",
           "puzzle_id": null,
           "unlocked": true,
           "collected": false
         },
         {
-          "id": "prop_return_notice",
+          "id": "prop_sale_notice",
           "room_id": "library",
-          "name": "Executed return deed",
+          "name": "Sale notice",
           "puzzle_id": null,
           "unlocked": true,
           "collected": false
@@ -355,7 +395,7 @@
         {
           "id": "prop_passage_plan",
           "room_id": "security",
-          "name": "Passage and sightline plan",
+          "name": "Passage plan",
           "puzzle_id": null,
           "unlocked": true,
           "collected": false
@@ -385,15 +425,7 @@
           "collected": false
         },
         {
-          "id": "prop_underwriting_rider",
-          "room_id": "study",
-          "name": "Safe papers",
-          "puzzle_id": "study_safe",
-          "unlocked": false,
-          "collected": false
-        },
-        {
-          "id": "prop_market_book",
+          "id": "prop_buyer_wire",
           "room_id": "study",
           "name": "Merchant’s book",
           "puzzle_id": null,
@@ -401,9 +433,25 @@
           "collected": false
         },
         {
+          "id": "prop_call_slip",
+          "room_id": "study",
+          "name": "Telephone slip",
+          "puzzle_id": null,
+          "unlocked": true,
+          "collected": false
+        },
+        {
+          "id": "prop_safe_papers",
+          "room_id": "study",
+          "name": "Safe papers",
+          "puzzle_id": "study_safe",
+          "unlocked": false,
+          "collected": false
+        },
+        {
           "id": "prop_duet_cylinder",
           "room_id": "music",
-          "name": "Recital cylinder",
+          "name": "Sale recording cylinder",
           "puzzle_id": null,
           "unlocked": true,
           "collected": false
@@ -414,53 +462,53 @@
           "id": "curator",
           "name": "Edward Crane",
           "role": "Curator",
-          "introduction": "He catalogued the dial and arranged the lantern recital."
+          "introduction": "He authenticated the ruby and wrote the sale catalogue. Mercer paid for his first museum post."
         },
         {
           "id": "collector",
           "name": "Evelyn Ashford",
           "role": "Collector",
-          "introduction": "She tried to buy the dial before the loan was announced."
+          "introduction": "Elinor was her elder sister. She went to court to settle the estate when the search was called off."
         },
         {
           "id": "butler",
           "name": "Thomas Wells",
           "role": "Butler",
-          "introduction": "He knows the house and prepared its rooms for the recital."
+          "introduction": "He drove guests to the landing when Blackwood took in exiles. Your father used to work with him."
         },
         {
           "id": "investor",
           "name": "Julian Mercer",
           "role": "Investor",
-          "introduction": "His firm paid for tonight’s exhibition and secured the display cabinet."
+          "introduction": "His family ran the boats that carried Blackwood’s guests. He arranged tonight’s private sale."
         }
       ],
       "methods": [
         {
           "id": "early_switch",
-          "label": "Substituted a replica before the exhibition opened"
+          "label": "Put the copy in the cabinet before the photograph"
         },
         {
           "id": "lift_glass",
-          "label": "Lifted the display glass during the blackout"
+          "label": "Lifted the glass to switch the necklaces"
         },
         {
           "id": "tray_exchange",
-          "label": "Exchanged the dial through the service tray"
+          "label": "Switched the necklaces on the cabinet’s rear tray"
         }
       ],
       "motives": [
         {
           "id": "private_sale",
-          "label": "Complete a private sale of the original"
+          "label": "Sell the ruby privately"
         },
         {
-          "id": "delay_audit",
-          "label": "Delay a collateral inspection"
+          "id": "block_handover",
+          "label": "Stop the buyer taking the lot and its papers"
         },
         {
-          "id": "block_return",
-          "label": "Prevent the dial’s return to the lending trust"
+          "id": "insurance",
+          "label": "Collect insurance on the missing ruby"
         }
       ],
       "evidence": [
@@ -469,28 +517,42 @@
           "room_id": "gallery",
           "object_id": "prop_display_case",
           "title": "Display cabinet",
-          "text": "The dial has a smooth rim and feels solid. A wax bridge still spans the join between the glass and its frame. The recessed service tray runs beneath that seam."
+          "text": "The necklace is still in its place on the velvet, but the ruby is nothing more than glass. Looking closely at the clasp, you notice that every link is gold-coloured.\n\nDespite the substitution, the wax seal around the glass lid is intact."
         },
         {
           "id": "cue_sheet",
           "room_id": "gallery",
           "object_id": "prop_cue_sheet",
           "title": "Lantern cue sheet",
-          "text": "From first bell to last bell (9:12–9:13), someone must hold the spring-loaded hood shut with both hands on the gallery floor. Letting go interrupts the blackout. Recorder playback follows the lighting cues in this order: white, slate, amber."
+          "text": "LANTERN PRESENTATION\n\n9:12 p.m. | First bell: dim the lamps.\nSlides, in order: Crown, Boat, Widow.\n9:13 p.m. | Second bell: restore the lights."
         },
         {
           "id": "opening_plate",
           "room_id": "gallery",
           "object_id": "prop_opening_plate",
           "title": "Opening photograph",
-          "text": "The 9:06 plate shows the dial through the cabinet glass. A split maker’s punch interrupts the rim just beside the noon mark."
+          "text": "Taken at 9:06 p.m., this photograph shows the necklace beneath the cabinet glass. A single silver link stands out among the gold links of its clasp."
+        },
+        {
+          "id": "replica_invoice",
+          "room_id": "gallery",
+          "object_id": "prop_replica_invoice",
+          "title": "Jeweller’s invoice slip",
+          "text": "JEWELLER’S ORDER\n\nCustomer: Mr E. Crane\nItem: Glass replica of the Widow’s Ruby\nPurpose: Exhibition photography\n\nDelivery instructions:\nLeave both necklaces at Blackwood after the photographic sitting."
+        },
+        {
+          "id": "sale_catalogue",
+          "room_id": "gallery",
+          "object_id": "prop_sale_catalogue",
+          "title": "Auction catalogue",
+          "text": "LOT 1: THE WIDOW’S RUBY\n\nOnce pledged by the Queen of Veyra to the boatmen who helped her people flee the country, this celebrated jewel is offered for private sale following its recovery from a private collection abroad this spring.\n\nAuthenticated by Edward Crane."
         }
       ],
       "claims": [
         {
           "id": "collector_alibi",
           "suspect_id": "collector",
-          "text": "I had a seat in the front row. Ask anyone who wasn’t busy watching the lantern.",
+          "text": "I sat by the aisle for all three slides. I didn’t leave the gallery.",
           "superseded": false
         }
       ],
@@ -498,8 +560,8 @@
         {
           "sequence": 1,
           "suspect_id": "collector",
-          "question": "Where were you during the blackout?",
-          "reply": "I had a seat in the front row. Ask anyone who wasn’t busy watching the lantern.",
+          "question": "Where were you during the slides?",
+          "reply": "I sat by the aisle for all three slides. I didn’t leave the gallery.",
           "attitude": "guarded",
           "claim_ids": [
             "collector_alibi"
@@ -509,9 +571,9 @@
       "events": [
         {
           "id": "envelope_doubt",
-          "actor_id": "investor",
+          "actor_id": "collector",
           "target_id": "player",
-          "claim": "You pocketed something Wells passed you before the bell. Who can place you during the blackout?",
+          "claim": "Wells slipped you something before the lights went down. I’d like to know who was with you while the necklace went missing.",
           "status": "deferred",
           "response": null
         }
@@ -524,8 +586,8 @@
         "player": 2
       },
       "progress": {
-        "actions": 5,
-        "discoveries": 3,
+        "actions": 7,
+        "discoveries": 5,
         "recorded_claims": 1,
         "interview_turns": 1
       },
