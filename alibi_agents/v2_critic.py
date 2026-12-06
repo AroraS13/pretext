@@ -76,6 +76,11 @@ class InvestigationBatch(Model):
     interviews: Annotated[list[Inquiry], Field(max_length=8)]
 
 
+class InvestigationSnapshot(Model):
+    batches: tuple[InvestigationBatch, ...] = Field(max_length=MAX_BATCHES)
+    verdict_input: str = Field(max_length=100_000)
+
+
 class Finding(Model):
     citations: Annotated[list[ID], Field(min_length=1, max_length=9)]
     deduction: Annotated[str, StringConstraints(strip_whitespace=True, min_length=12, max_length=500)]
@@ -98,6 +103,7 @@ class CriticInvestigation:
     """Own an unregistered session. Only the returned observations enter the model context."""
     _session: GameSession
     batches: list[InvestigationBatch] = field(default_factory=list)
+    transcript: list[dict] = field(default_factory=list)
 
     def opening(self) -> str:
         """Batch the initial room tour and all visible props, including available lock hints."""
@@ -160,11 +166,13 @@ class CriticInvestigation:
             turn = self._session.apply_decision(request, simulate_witness(context), revision)
             feedback.append({"suspect_id": turn.suspect_id, "reply": turn.reply, "claim_ids": turn.claim_ids})
         view = self._session.view()
-        return json.dumps({
+        result = {
             "evidence": [item.model_dump() for item in view.evidence if item.id not in evidence_ids],
             "claims": [item.model_dump() for item in view.claims if item != claims.get(item.id)],
             "feedback": feedback,
-        }, ensure_ascii=False)
+        }
+        self.transcript.append({"questions": [item.model_dump() for item in interviews], "observations": result})
+        return json.dumps(result, ensure_ascii=False)
 
 
 @function_tool(failure_error_function=None)

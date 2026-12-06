@@ -162,7 +162,7 @@ def test_narrative_criticism_is_independent_of_a_supported_filing(case, impact, 
     review = asyncio.run(review_case(case, models, Stage("critic"), timeout=1.0))
     assert review.logical_failure is None and review.narrative_failure == failure
     assert review.verdict.narrative.notes[0] == note
-    assert models.calls == ["critic"] and len(detective.requests) == 3
+    assert models.calls == ["critic"] and len(detective.requests) == 4
     assert GameSession(case).view().evidence == ()
 
 
@@ -211,10 +211,10 @@ def test_narrative_blocker_revises_writing_with_scoped_feedback(caplog, repeat_b
 def test_missing_narrative_review_is_a_rejected_structured_output(caplog):
     caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
     premise = DRAFTS[0]
-    detective = ScriptedModel([walkthrough(premise).verdict().model_dump_json()])
+    detective = ScriptedModel(["Ready to file.", walkthrough(premise).verdict().model_dump_json()])
     models = CreativeModels(drafts=[premise], critics=[detective, ScriptedModel([TimeoutError()])])
     outcome, run = asyncio.run(V2Generator(models).generate())
     assert outcome.source == "fallback"
     assert run.attempts[0].logic == run.attempts[0].narrative == "invalid_review"
     assert run.metrics[-1].reason == "timeout"
-    assert "reason=invalid_output" in caplog.text
+    assert "reason=critic_invalid_verdict" in caplog.text

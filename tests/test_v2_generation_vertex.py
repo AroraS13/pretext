@@ -22,8 +22,7 @@ from alibi_agents.v2_generation_writer import (
 from evaluation.live_budget import INPUT_TOKEN_RESERVATION, BudgetedModel, LiveBudget
 from evaluation.v2_generation_creative_fixtures import DRAFTS, mock_fidelity, mock_writer_edits, walkthrough
 from evaluation.v2_generation_eval import compare_writers, live_eval, main, verifier_probe
-from evaluation.v2_generation_fixtures import investigation_steps
-from evaluation.v2_narrative_fixtures import mock_narrative_verdict
+from evaluation.v2_narrative_fixtures import mock_narrative_verdict, review_steps
 from test_generation_vertex import vertex_http, vertex_reply
 
 
@@ -33,7 +32,7 @@ def replies_for(case, premise):
     candidate = apply_overlay(case, PresentationOverlay(edits=edits)).case
     survey = json.loads(CriticInvestigation(GameSession(candidate)).opening())
     gold = walkthrough(premise)
-    steps = investigation_steps(gold, survey, mock_narrative_verdict(gold.verdict(), survey))
+    steps = review_steps(gold, survey, mock_narrative_verdict(gold.verdict(), survey))
     return [json.dumps({"edits": edits}), json.dumps(mock_fidelity(edits)), *steps]
 
 
@@ -77,12 +76,12 @@ def test_v2_structured_generation_and_batched_critic_use_verified_vertex_route(
         return await original_response(self, system_instructions, input, model_settings, *args, **kwargs)
 
     monkeypatch.setattr(BudgetedModel, "get_response", capture_settings)
-    report = asyncio.run(live_eval(1, LiveBudget(6, INPUT_TOKEN_RESERVATION + 5000), timeouts=timeouts))
-    assert report["generated"] == 1 and report["budget"]["calls_started"] == len(requests) == 6
-    assert report["budget"]["input_tokens_reserved_or_spent"] == 78
-    assert report["budget"]["output_tokens_reserved_or_spent"] == 42
-    assert auth_providers == ["vertex_ai"] * 6 and not replies
-    assert report["runs"][0]["calls_started"] == 6
+    report = asyncio.run(live_eval(1, LiveBudget(7, INPUT_TOKEN_RESERVATION + 5000), timeouts=timeouts))
+    assert report["generated"] == 1 and report["budget"]["calls_started"] == len(requests) == 7
+    assert report["budget"]["input_tokens_reserved_or_spent"] == 91
+    assert report["budget"]["output_tokens_reserved_or_spent"] == 49
+    assert auth_providers == ["vertex_ai"] * 7 and not replies
+    assert report["runs"][0]["calls_started"] == 7
     assert report["timeouts"]["deadline"] == timeouts.deadline
     for metric, seconds, provider in zip(report["runs"][0]["stages"], stage_seconds, provider_seconds, strict=True):
         assert seconds - 0.5 < metric["timeout_seconds"] <= seconds
@@ -95,7 +94,8 @@ def test_v2_structured_generation_and_batched_critic_use_verified_vertex_route(
         ("generator", FLASH_MODEL, MysteryDraft),
         ("writer", FLASH_LITE_MODEL, PresentationOverlay),
         ("verifier", FLASH_MODEL, GenerationFidelityVerdict),
-        *(("critic", critic_model, NarrativeCriticVerdict),) * 3,
+        *(("critic", critic_model, None),) * 3,
+        ("critic", critic_model, NarrativeCriticVerdict),
     ]
     for index, (request, (role, model, schema)) in enumerate(zip(requests, expected, strict=True)):
         assert request.url.host == "aiplatform.googleapis.com"
@@ -107,14 +107,18 @@ def test_v2_structured_generation_and_batched_critic_use_verified_vertex_route(
         assert settings.retry.max_retries == 0 and settings.extra_args["num_retries"] == 0
         body = json.loads(request.content)
         config = body["generationConfig"]
-        wire_schema = config["response_json_schema"]
-        assert set(wire_schema["properties"]) == set(schema.model_fields)
-        assert config["response_mime_type"] == "application/json" and "response_schema" not in config
+        wire_schema = config.get("response_json_schema")
+        if schema:
+            assert set(wire_schema["properties"]) == set(schema.model_fields)
+            assert config["response_mime_type"] == "application/json" and "response_schema" not in config
+        else:
+            assert wire_schema is None
         assert config["max_output_tokens"] == MAX_OUTPUT[role]
         assert config["thinkingConfig"] == {"thinkingLevel": "MINIMAL" if role == "generator" else "LOW"}
         payload = json.dumps(body["contents"], ensure_ascii=False)
         assert case.crime.reconstruction not in payload
-        if role == "critic":
+        if role == "critic" and schema:
+            assert "tools" not in body
             assert_compact_wire_schema(wire_schema)
             properties = wire_schema["properties"]
             theory, nullable = properties["theory"]["anyOf"]
@@ -126,6 +130,8 @@ def test_v2_structured_generation_and_batched_critic_use_verified_vertex_route(
                 assert set(finding["required"]) == {"citations", "deduction"} and nullable == {"type": "null"}
             note = properties["narrative"]["properties"]["notes"]["items"]
             assert set(note["required"]) == {"criterion", "impact", "reference", "excerpt", "observation", "revision"}
+            assert "objection_account" in payload and "transcript" in payload
+        if role == "critic" and not schema:
             declaration, = [item for tool in body["tools"] for item in tool["function_declarations"]]
             assert declaration["name"] == "investigate"
             parameters = declaration["parameters"]
@@ -175,15 +181,15 @@ def test_writer_comparison_reuses_identical_authorized_payload(vertex_http, tmp_
     report = asyncio.run(compare_writers(LiveBudget(15, INPUT_TOKEN_RESERVATION + 6000),
                                          timeouts=EXTENDED_TIMEOUTS, output_dir=tmp_path,
                                          rates={FLASH_LITE_MODEL: [1, 3], FLASH_MODEL: [2, 4]}))
-    assert report["budget"]["calls_started"] == len(requests) == 11
+    assert report["budget"]["calls_started"] == len(requests) == 13
     assert {run["writer"] for run in report["runs"]} == {FLASH_LITE_MODEL, FLASH_MODEL}
     assert all(run["source"] == "generated" for run in report["runs"])
     assert all(run["stages"][0]["estimated_reported_cost_usd"] > 0 for run in report["runs"])
     assert (tmp_path / "arm-A.json").is_file() and (tmp_path / "arm-B.json").is_file()
-    first, second = (json.loads(requests[index].content) for index in (1, 6))
+    first, second = (json.loads(requests[index].content) for index in (1, 7))
     assert first["contents"] == second["contents"]
     assert first["generationConfig"] == second["generationConfig"]
-    assert requests[1].url.path != requests[6].url.path
+    assert requests[1].url.path != requests[7].url.path
 
 
 def test_extended_architect_timeout_preserves_unsettled_reservation(monkeypatch, caplog, capsys, vertex_http, tmp_path):

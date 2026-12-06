@@ -90,7 +90,7 @@ async def offline_eval(*, timeouts=SYNCHRONOUS_TIMEOUTS):
         label = f"creative_premise_{index}"
         outcome, report = await run(label, drafts=[premise], critics=[MockDetective(premise)])
         checks[label] = (outcome.source == "generated" and outcome.case.crime.theory == walkthrough(premise).verdict().theory
-                         and [event.requests for event in outcome.trace] == [1, 1, 1, 3]
+                         and [event.requests for event in outcome.trace] == [1, 1, 1, 4]
                          and all(getattr(report.attempts[0], axis) == "pass"
                                  for axis in ("compilation", "fidelity", "logic", "narrative")))
 

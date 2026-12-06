@@ -148,6 +148,11 @@ def mock_narrative_verdict(verdict: CriticVerdict, survey: dict, **overrides) ->
     )
 
 
+def review_steps(walkthrough, survey, verdict, *, investigate=True):
+    steps = investigation_steps(walkthrough, survey, verdict)
+    return [*(steps[:-1] if investigate else []), "Ready to file.", steps[-1]]
+
+
 class MockNarrativeDetective(ScriptedModel):
     def __init__(self, scenario, verdict=None, *, investigate=True, **overrides):
         super().__init__([])
@@ -160,8 +165,5 @@ class MockNarrativeDetective(ScriptedModel):
         if not self.requests:
             survey = json.loads(input[0]["content"])
             self.verdict = mock_narrative_verdict(self.verdict, survey, **self.overrides)
-            if self.investigate:
-                self.steps.extend(investigation_steps(self.walkthrough, survey, self.verdict))
-            else:
-                self.steps.append(self.verdict.model_dump_json())
+            self.steps.extend(review_steps(self.walkthrough, survey, self.verdict, investigate=self.investigate))
         return await super().get_response(system_instructions, input, *args, **kwargs)

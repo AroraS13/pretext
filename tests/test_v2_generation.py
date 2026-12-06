@@ -203,7 +203,7 @@ def test_extended_stage_and_fidelity_waits_use_profile_limits(monkeypatch):
     outcome, run = asyncio.run(V2Generator(models).generate(timeouts=EXTENDED_TIMEOUTS))
     assert outcome.source == "generated"
     wrapper_limits = [seconds for name, seconds in waits if name == "run_sdk"]
-    assert wrapper_limits == pytest.approx([30, 40, 30, 50], abs=0.5)
+    assert wrapper_limits == pytest.approx([30, 40, 30, 50, 50], abs=0.5)
     assert all(seconds is None for name, seconds in waits if name == "verify")
     assert run.attempts[0].fidelity == run.attempts[0].logic == run.attempts[0].narrative == "pass"
 
@@ -254,7 +254,7 @@ def test_generated_game_starts_clean_and_can_be_solved_via_http():
     client = TestClient(app)
     opening = client.post("/api/v2/sessions/generated").json()
     assert opening["source"] == "generated" and opening["evidence"] == opening["claims"] == []
-    assert opening["result"] is None and len(store.sessions) == 1 and len(detective.requests) == 3
+    assert opening["result"] is None and len(store.sessions) == 1 and len(detective.requests) == 4
     assert "Scripted positive verdict" not in json.dumps(opening)
     base = "/api/v2/sessions/" + opening["session_id"]
 
@@ -470,3 +470,14 @@ def test_pregenerated_outcome_retains_trace_without_requesting_models(tmp_path, 
     fallback = asyncio.run(V2Generator(models)())
     assert fallback.source == "fallback" and fallback.case.id == "meridian_at_blackwood"
     assert models.calls == []
+
+
+def test_critic_model_refusal_has_a_distinct_diagnostic():
+    from agents import ModelRefusalError
+
+    secret = "PRIVATE_REFUSAL"
+    models = CreativeModels(drafts=[DRAFTS[0]], critics=[ScriptedModel(["Ready to file.", ModelRefusalError(secret)])])
+    outcome, run = asyncio.run(V2Generator(models).generate(max_attempts=1))
+    assert outcome.source == "fallback"
+    assert run.metrics[-1].reason == "critic_model_refusal"
+    assert secret not in repr(run.metrics)

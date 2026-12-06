@@ -8,8 +8,8 @@ from alibi.v2.contracts import Theory
 from alibi_agents.v2_generation_creative import HOW, WHO, WHY
 from alibi_agents.v2_generation_draft import MysteryDraft, cast
 from evaluation.generation_fake import ScriptedModel
-from evaluation.v2_generation_fixtures import Walkthrough, investigation_steps
-from evaluation.v2_narrative_fixtures import mock_narrative_verdict
+from evaluation.v2_generation_fixtures import Walkthrough
+from evaluation.v2_narrative_fixtures import mock_narrative_verdict, review_steps
 
 GUESTS = [
     {"id": "curator", "role_at_gathering": "keeps the records for the committee", "relationship_to": "investor",
@@ -143,8 +143,7 @@ class MockDetective(ScriptedModel):
                 filing = filing.model_copy(update={"theory": self.theory})
             overrides = {"opening": self.opening} if self.opening else {}
             verdict = mock_narrative_verdict(filing, survey, **overrides)
-            steps = investigation_steps(self.walkthrough, survey, verdict)
-            self.steps.extend(steps if self.investigate else steps[-1:])
+            self.steps.extend(review_steps(self.walkthrough, survey, verdict, investigate=self.investigate))
         return await super().get_response(system_instructions, input, *args, **kwargs)
 
 
