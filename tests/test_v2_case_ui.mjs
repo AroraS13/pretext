@@ -1,0 +1,407 @@
+// Offline browser regression against the shared shell and deterministic V2 router.
+// Run from the repo root with Chrome remote debugging and uvicorn already running.
+import assert from "node:assert/strict";
+import {mkdir, readFile, writeFile} from "node:fs/promises";
+import {join} from "node:path";
+
+const base = process.env.ALIBI_UI_URL ?? "http://127.0.0.1:8874";
+const chrome = process.env.ALIBI_CHROME_URL ?? "http://127.0.0.1:9339";
+const screenshots = process.env.ALIBI_SCREENSHOTS;
+const fixtureDir = "tests/fixtures/v2";
+const walkthrough = JSON.parse(await readFile(join(fixtureDir, "walkthrough.json"), "utf8"));
+const fixtures = JSON.parse(await readFile(join(fixtureDir, "public_views.json"), "utf8"));
+const target = await (await fetch(chrome + "/json/new?about:blank", {method: "PUT"})).json();
+const socket = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((resolve, reject) => {
+  socket.onopen = resolve;
+  socket.onerror = reject;
+});
+
+const waiting = new Map();
+const errors = [];
+let sequence = 0;
+socket.onmessage = ({data}) => {
+  const packet = JSON.parse(data);
+  if (packet.id) {
+    const {resolve, reject, timer} = waiting.get(packet.id);
+    clearTimeout(timer);
+    waiting.delete(packet.id);
+    if (packet.error) reject(new Error(packet.error.message));
+    else resolve(packet.result);
+  } else if (packet.method === "Runtime.exceptionThrown") {
+    errors.push(packet.params.exceptionDetails.text);
+  }
+};
+
+function cdp(method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const id = ++sequence;
+    const timer = setTimeout(() => {
+      waiting.delete(id);
+      reject(new Error("Chrome timed out on " + method));
+    }, 15_000);
+    waiting.set(id, {resolve, reject, timer});
+    socket.send(JSON.stringify({id, method, params}));
+  });
+}
+
+async function ui(run, ...args) {
+  const expression = `(${run})(...${JSON.stringify(args)})`;
+  const response = await cdp("Runtime.evaluate", {expression, returnByValue: true, awaitPromise: true});
+  if (response.exceptionDetails) throw new Error(response.exceptionDetails.exception?.description);
+  return response.result.value;
+}
+
+function until(selector) {
+  return ui(async selector => {
+    for (let attempt = 0; attempt < 150; attempt++) {
+      if (document.querySelector(selector)) return;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw new Error("Timed out waiting for " + selector);
+  }, selector);
+}
+
+function idle() {
+  return until("#start:not(:disabled)");
+}
+
+async function click(selector) {
+  await ui(selector => {
+    const control = document.querySelector(selector);
+    if (!control || control.disabled || control.closest("[inert]")) throw new Error("Unavailable " + selector);
+    control.click();
+  }, selector);
+  await idle();
+}
+
+async function press(text, scope = "#panel") {
+  await ui((text, scope) => {
+    const control = [...document.querySelectorAll(scope + " button")]
+      .find(button => button.textContent.trim() === text);
+    if (!control || control.disabled) throw new Error("Unavailable " + text);
+    control.click();
+  }, text, scope);
+  await idle();
+}
+
+function read(selector) {
+  return ui(selector => document.querySelector(selector)?.textContent, selector);
+}
+
+async function screenshot(name, section = false) {
+  if (!screenshots) return;
+  await mkdir(screenshots, {recursive: true});
+  await cdp("Page.bringToFront");
+  await ui(async section => {
+    await Promise.all([...document.images].map(image => image.decode().catch(() => {})));
+    if (section) document.querySelector(".alibi-case").scrollIntoView();
+    else window.scrollTo(0, 0);
+  }, section);
+  const {data} = await cdp("Page.captureScreenshot", {format: "jpeg", quality: 85, captureBeyondViewport: false});
+  await writeFile(join(screenshots, `${name}.jpg`), Buffer.from(data, "base64"));
+}
+
+async function chooseProof(ids, selector = "#panel") {
+  await ui((ids, selector) => {
+    for (const check of document.querySelectorAll(selector + " input[type=checkbox]")) {
+      if (check.checked !== ids.includes(check.value)) check.click();
+    }
+  }, ids, selector);
+}
+
+async function bookRoundTrip() {
+  await click("#tab-casebook");
+  await click("#ac-pin");
+  await ui(() => {
+    const note = document.querySelector("#ac-note");
+    note.value = "Before the first bell. Compare the rim under the lantern.";
+    note.dispatchEvent(new Event("input"));
+  });
+  await click("#ac-save-note");
+  await ui(() => {
+    document.querySelector("#ac-connect").selectedIndex = 1;
+  });
+  await press("Add connection");
+  assert.match(await read(".ac-connection"), /Lantern cue sheet|Opening photograph/);
+  await ui(() => document.querySelectorAll(".ac-record-list button")[1].click());
+  await click("#ac-pin");
+  await ui(() => document.querySelector(".ac-record-list:last-child button").click());
+  await click("#ac-pin");
+  await click("#ac-timeline");
+  await ui(() => document.querySelectorAll(".ac-timeline-list button")[1].click());
+  await click("#ac-earlier");
+  assert.match(await read(".ac-timeline-list li:first-child"), /Lantern cue sheet|Opening photograph/);
+  await click("#tab-interview");
+  await click("#tab-casebook");
+  assert.match(await read(".ac-timeline-list li:first-child"), /Lantern cue sheet|Opening photograph/);
+  assert.match(await read(".ac-timeline-list"), /Compare the rim/);
+}
+
+async function play({wrong = false, mobile = false} = {}) {
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: mobile ? 390 : 1360, height: mobile ? 844 : 1120, deviceScaleFactor: 1, mobile,
+  });
+  await cdp("Page.navigate", {url: base + "/"});
+  await ui(async () => {
+    for (let attempt = 0; attempt < 150; attempt++) {
+      if (document.querySelector("#start")?.onclick) return;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw new Error("Investigation shell did not initialize");
+  });
+  await idle();
+  await click("#start");
+  await until("#ac-room-title");
+  await until("link#alibi-case-styles");
+  assert.equal(await ui(() => document.querySelectorAll(".ac-rooms button").length), fixtures.opening.rooms.length);
+  assert.equal(await read("#ac-inspection-title"), "Look closer");
+  assert.equal(await ui(() => writes.filter(({name}) => name === "inspect").length), 0);
+  assert.doesNotMatch(await read("#panel"), /smooth rim/);
+  if (!mobile) await screenshot("01-exhibition-gallery");
+  else {
+    assert.equal(await ui(() => document.documentElement.scrollWidth), 390);
+    assert.equal(await ui(() => {
+      const [x, y] = ["width", "height"].map(key => document.querySelector(".ac-hotspot").getBoundingClientRect()[key]);
+      return x >= 44 && y >= 44;
+    }), true);
+    await screenshot("02-mobile-exploration", true);
+  }
+
+  let visited = 0;
+  const examined = new Set();
+  for (const [name, body] of walkthrough) {
+    if (["move", "inspect", "unlock"].includes(name)) await click("#tab-explore");
+    if (name === "move") {
+      const before = await ui(() => writes.filter(({name}) => name === "inspect").length);
+      await click("#room-" + body.room_id);
+      assert.equal(await read("#ac-inspection-title"), "Look closer");
+      assert.equal(await ui(() => writes.filter(({name}) => name === "inspect").length), before);
+      visited++;
+    }
+    if (name === "inspect") {
+      if (!await ui(() => Boolean(document.querySelector("#ac-examine"))) ||
+          !await ui(id => document.getElementById(id)?.getAttribute("aria-expanded") === "true", body.object_id)) {
+        // Smoke-test focus and the on-screen hit target on the opening prop.
+        if (!mobile && body.object_id === walkthrough[0][1].object_id) {
+          const hit = await ui(id => {
+            const prop = document.getElementById(id);
+            prop.focus();
+            const rect = prop.getBoundingClientRect();
+            return document.activeElement === prop &&
+              document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2).closest("button") === prop;
+          }, body.object_id);
+          assert.equal(hit, true);
+          await click("#" + body.object_id);
+          assert.equal(await ui(() => document.activeElement.id), "ac-inspection-title");
+          assert.doesNotMatch(await read("#ac-inspection"), /smooth rim/);
+        } else await click("#" + body.object_id);
+      }
+      await click("#ac-examine");
+      examined.add(body.object_id);
+      assert.match(await read(".ac-inspection .ac-label"), /Collected evidence/);
+      if (!mobile && body.object_id === walkthrough[0][1].object_id) {
+        await screenshot("08-evidence-inspection", true);
+      }
+    }
+    if (name === "unlock") {
+      const propId = walkthrough[walkthrough.findIndex(step => step[1] === body) + 1][1].object_id;
+      await click("#" + propId);
+      assert.equal(await ui(() => [...document.querySelectorAll(".ac-wheel input")].map(input => input.value).join("")), "");
+      await click("#ac-lock-hint");
+      assert.ok(await read(".ac-hint"));
+      if (!mobile && !wrong) {
+        await screenshot(body.puzzle_id === "recorder" ? "03-recorder-lock" : "04-study-safe");
+      }
+      await ui(() => {
+        for (const wheel of document.querySelectorAll(".ac-wheel input")) wheel.value = "0";
+      });
+      await press("Try combination");
+      assert.match(await read("#notice"), /does not fit/);
+      assert.match(await read(".ac-inspection .ac-status"), /stayed shut/);
+      // Turn the mechanisms by their actual buttons, including the wrap from 9 to 0 on the first wheel.
+      await ui(code => {
+        for (const [index, wheel] of [...document.querySelectorAll(".ac-wheel")].entries()) {
+          const [advance, reverse] = wheel.querySelectorAll("button");
+          if (index === 0) {
+            reverse.click();
+            if (wheel.querySelector("input").value !== "9") throw new Error("Wheel failed to wrap");
+            advance.click();
+          }
+          for (let step = 0; step < Number(code[index]); step++) advance.click();
+        }
+      }, body.code);
+      await press("Try combination");
+      assert.equal(await read(".ac-inspection .ac-lock"), undefined);
+      assert.equal(await read(".ac-inspection .ac-evidence-copy"), undefined);
+    }
+    if (name === "interrogate") {
+      await click("#tab-interview");
+      await ui(({suspect_id, question}) => {
+        const picker = document.querySelector("#interview-picker");
+        picker.value = suspect_id;
+        picker.dispatchEvent(new Event("change"));
+        document.querySelector("#interview-question").value = question;
+      }, body);
+      await chooseProof([...body.presented_evidence_ids, ...body.presented_claim_ids], "#panel form");
+      await press("Ask");
+      assert.match(await read("#notice"), /recorded|challenge/);
+    }
+    if (name === "events/respond") {
+      await click("#tab-interview");
+      if (body.action === "defer") await press("Defer");
+      else {
+        const scope = body.event_id === "envelope_doubt" ? "you" : "Evelyn";
+        await ui((scope, ids) => {
+          const event = [...document.querySelectorAll("#panel .event")]
+            .find(row => row.querySelector("h4").textContent.includes("challenges " + scope));
+          for (const box of event.querySelectorAll("input[type=checkbox]")) box.checked = ids.includes(box.value);
+          [...event.querySelectorAll("button")].find(button => button.textContent === "Challenge with references").click();
+        }, scope, body.cited_ids);
+        await idle();
+      }
+    }
+    if (name !== "accuse" || body.confirmed) continue;
+    assert.equal(visited, 4);
+    await click("#tab-explore");
+    for (const prop of fixtures.opening.objects.filter(item => !examined.has(item.id))) {
+      await click("#room-" + prop.room_id);
+      await click("#" + prop.id);
+      await click("#ac-examine");
+      assert.equal(await read("#ac-inspection-title"), prop.name);
+    }
+    await bookRoundTrip();
+    if (!mobile) await screenshot("05-casebook-timeline");
+    assert.match(await ui(() => writes.filter(({name}) => name === "casebook").at(-1).body.notes &&
+      Object.values(writes.filter(({name}) => name === "casebook").at(-1).body.notes)[0]), /first bell/);
+
+    await click("#tab-accusation");
+    await ui((body, wrong) => {
+      for (const key of ["suspect_id", "method_id", "motive_id"]) {
+        const select = document.getElementById("ac-" + key);
+        select.value = wrong && key === "suspect_id" ? [...select.options]
+          .find(option => option.value && option.value !== body[key]).value : body[key];
+        select.dispatchEvent(new Event("change"));
+      }
+    }, body, wrong);
+    await click("#ac-review");
+    assert.match(await read(".ac-filing .ac-status"), /both physical evidence/);
+    await chooseProof([body.evidence_ids[0], body.claim_ids[0]]);
+    await click("#ac-review");
+    assert.match(await read("#notice"), /needs more support/);
+    assert.equal(await read(".ac-confirmation"), undefined);
+    assert.equal(await read(".ac-reconstruction"), undefined);
+    await chooseProof([...body.evidence_ids, ...body.claim_ids]);
+
+    await click("#ac-review");
+    await until(".ac-confirmation[open]");
+    if (!mobile) await screenshot("06-confirm-accusation-spoilers");
+    assert.equal(await ui(() => writes.filter(({name, body}) => name === "accuse" && body.confirmed).length), 0);
+    await press("Return to filing", ".ac-confirmation");
+    await click("#tab-explore");
+    await click("#tab-accusation");
+    assert.equal(await ui(() => document.querySelectorAll(".ac-proof input:checked").length),
+      body.evidence_ids.length + body.claim_ids.length);
+    await click("#ac-review");
+    await ui(() => { failFinal = true; });
+    await press("Confirm accusation", ".ac-confirmation");
+    assert.match(await read(".ac-confirmation .ac-status"), /didn’t go through/);
+    assert.equal(await read(".ac-reconstruction"), undefined);
+    await press("Confirm accusation", ".ac-confirmation");
+    await until("#ac-result");
+    assert.equal(await read("#ac-result"), wrong ? "Case closed" : "Case solved");
+    assert.match(await read(".ac-epilogue-account"), wrong ? /2 of 3/ : /3 of 3/);
+    assert.ok(await read(".ac-reconstruction"));
+    if (!mobile && !wrong) await screenshot("07-reconstruction-spoilers", true);
+    assert.equal(await read("#tab-explore"), undefined);
+    await click("#tab-casebook");
+    assert.match(await read(".ac-timeline-list"), /Compare the rim/);
+    assert.equal(await read("#ac-pin"), undefined);
+  }
+}
+
+async function publicFixture() {
+  // One public midgame fixture verifies retracted testimony survives independently of interview history.
+  const snapshot = structuredClone(fixtures.midgame.view);
+  snapshot.session_id = "ui-fixture-generated";
+  snapshot.source = "generated";
+  snapshot.current_room_id = "east_wing";
+  snapshot.rooms = [{id: "east_wing", name: "Winter salon", description: "Rain beats against the glass."}];
+  const props = Array.from({length: 7}, (_, index) => ({
+    id: "generated_prop_" + index, room_id: "east_wing", name: "Estate object " + index,
+    unlocked: true, collected: false, puzzle_id: null,
+  }));
+  snapshot.objects = props;
+  snapshot.evidence = [];
+  snapshot.history = [];
+  snapshot.methods = [{id: "estate_method", label: "Exchanged the parcel"}];
+  snapshot.motives = [{id: "estate_motive", label: "Conceal an inheritance"}];
+  snapshot.claims[0].superseded = true;
+  await ui(snapshot => { fixture = snapshot; }, snapshot);
+  await click("#start");
+  assert.equal(await read("#ac-room-title"), "Winter salon");
+  assert.equal(await ui(() => document.querySelectorAll(".ac-hotspot, .ac-other-props button").length), 7);
+  await click("#generated_prop_6");
+  await click("#ac-examine");
+  assert.match(await read(".ac-evidence-copy"), /Generated estate observation/);
+  assert.equal(await ui(() => writes.at(-1).body.object_id), "generated_prop_6");
+  await click("#tab-casebook");
+  assert.match(await read(".ac-book-index"), /Retracted statement/);
+  await ui(() => document.querySelector(".ac-record-list:last-child button").click());
+  assert.match(await read(".ac-book-page blockquote"), /front row/);
+  await click("#tab-accusation");
+  await ui(() => {
+    for (const select of document.querySelectorAll(".ac-theory select")) {
+      select.selectedIndex = 1;
+      select.dispatchEvent(new Event("change"));
+    }
+  });
+  await chooseProof(["new_observation", snapshot.claims[0].id]);
+  await click("#ac-review");
+  await until(".ac-confirmation[open]");
+  assert.match(await read(".ac-confirmation"), /Conceal an inheritance/);
+  const filing = await ui(() => writes.at(-1).body);
+  assert.equal(filing.method_id, "estate_method");
+  assert.deepEqual(filing.evidence_ids, ["new_observation"]);
+}
+
+try {
+  await cdp("Page.enable");
+  await cdp("Runtime.enable");
+  await cdp("Page.addScriptToEvaluateOnNewDocument", {source: `
+    let failFinal = false;
+    let fixture = null;
+    const writes = [];
+    const realFetch = window.fetch.bind(window);
+    window.fetch = (path, init) => {
+      const name = path.split("/").slice(5).join("/");
+      const body = JSON.parse(init.body);
+      const json = (data, code = 200) => new Response(JSON.stringify(data), {status: code});
+      writes.push({name, body});
+      if (failFinal && name === "accuse" && body.confirmed) {
+        failFinal = false;
+        return Promise.resolve(json({detail: "Please try again."}, 502));
+      }
+      if (fixture) {
+        if (name === "inspect") {
+          const object = fixture.objects.find(object => object.id === body.object_id);
+          object.collected = true;
+          fixture.evidence.push({id: "new_observation", room_id: object.room_id, object_id: object.id,
+            title: "New observation", text: "Generated estate observation."});
+        }
+        return Promise.resolve(json(fixture));
+      }
+      return realFetch(path, init);
+    };
+  `});
+  await play();
+  console.log("Desktop: reference walkthrough, both locks, casebook, incomplete proof, confirmation retry and correct closure");
+  await play({wrong: true, mobile: true});
+  console.log("Mobile: reference walkthrough, both locks, casebook persistence and wrong closure");
+  await publicFixture();
+  console.log("Fixture: generated room and prop IDs, overflow props and retracted testimony without history");
+  assert.deepEqual(errors, [], "No uncaught browser errors");
+} finally {
+  socket.close();
+  await fetch(chrome + "/json/close/" + target.id);
+}
