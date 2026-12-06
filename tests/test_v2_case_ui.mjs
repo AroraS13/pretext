@@ -115,7 +115,7 @@ async function bookRoundTrip() {
   await click("#ac-pin");
   await ui(() => {
     const note = document.querySelector("#ac-note");
-    note.value = "Before the first bell. Compare the dent in the photograph.";
+    note.value = "Before the first bell. Compare the clasp in the photograph.";
     note.dispatchEvent(new Event("input"));
   });
   await click("#ac-save-note");
@@ -135,7 +135,7 @@ async function bookRoundTrip() {
   await click("#tab-interview");
   await click("#tab-casebook");
   assert.match(await read(".ac-timeline-list li:first-child"), /Lantern cue sheet|Opening photograph/);
-  assert.match(await read(".ac-timeline-list"), /Compare the dent/);
+  assert.match(await read(".ac-timeline-list"), /Compare the clasp/);
 }
 
 async function play({wrong = false, mobile = false} = {}) {
@@ -157,7 +157,7 @@ async function play({wrong = false, mobile = false} = {}) {
   assert.equal(await ui(() => document.querySelectorAll(".ac-rooms button").length), fixtures.opening.rooms.length);
   assert.equal(await read("#ac-inspection-title"), "Look closer");
   assert.equal(await ui(() => writes.filter(({name}) => name === "inspect").length), 0);
-  assert.doesNotMatch(await read("#panel"), /smooth lip/);
+  assert.doesNotMatch(await read("#panel"), /gold-coloured/);
   if (!mobile) await screenshot("01-exhibition-gallery");
   else {
     assert.equal(await ui(() => document.documentElement.scrollWidth), 390);
@@ -194,7 +194,7 @@ async function play({wrong = false, mobile = false} = {}) {
           assert.equal(hit, true);
           await click("#" + body.object_id);
           assert.equal(await ui(() => document.activeElement.id), "ac-inspection-title");
-          assert.doesNotMatch(await read("#ac-inspection"), /smooth lip/);
+          assert.doesNotMatch(await read("#ac-inspection"), /gold-coloured/);
         } else await click("#" + body.object_id);
       }
       await click("#ac-examine");
@@ -251,7 +251,7 @@ async function play({wrong = false, mobile = false} = {}) {
       await click("#tab-interview");
       if (body.action === "defer") await press("Defer");
       else {
-        const scope = body.event_id === "envelope_doubt" ? "you" : "Evelyn";
+        const scope = body.event_id === "envelope_doubt" ? "you" : "Edward";
         await ui((scope, ids) => {
           const event = [...document.querySelectorAll("#panel .event")]
             .find(row => row.querySelector("h4").textContent.includes("challenges " + scope));
@@ -315,7 +315,7 @@ async function play({wrong = false, mobile = false} = {}) {
     if (!mobile && !wrong) await screenshot("07-reconstruction-spoilers", true);
     assert.equal(await read("#tab-explore"), undefined);
     await click("#tab-casebook");
-    assert.match(await read(".ac-timeline-list"), /Compare the dent/);
+    assert.match(await read(".ac-timeline-list"), /Compare the clasp/);
     assert.equal(await read("#ac-pin"), undefined);
   }
 }
@@ -348,7 +348,7 @@ async function publicFixture() {
   await click("#tab-casebook");
   assert.match(await read(".ac-book-index"), /Retracted statement/);
   await ui(() => document.querySelector(".ac-record-list:last-child button").click());
-  assert.match(await read(".ac-book-page blockquote"), /front row/);
+  assert.match(await read(".ac-book-page blockquote"), /aisle/);
   await click("#tab-accusation");
   await ui(() => {
     for (const select of document.querySelectorAll(".ac-theory select")) {

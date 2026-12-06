@@ -20,7 +20,13 @@
   [
     "inspect",
     {
-      "object_id": "prop_shutter_trace"
+      "object_id": "prop_replica_invoice"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_sale_catalogue"
     }
   ],
   [
@@ -34,8 +40,19 @@
     "interrogate",
     {
       "suspect_id": "collector",
-      "question": "Where were you during the blackout?",
+      "question": "Where were you during the slides?",
       "presented_evidence_ids": [],
+      "presented_claim_ids": []
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "curator",
+      "question": "Who had access to the glass copy on this invoice?",
+      "presented_evidence_ids": [
+        "replica_invoice"
+      ],
       "presented_claim_ids": []
     }
   ],
@@ -48,7 +65,19 @@
   [
     "inspect",
     {
-      "object_id": "prop_replica_invoice"
+      "object_id": "prop_old_photo"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_passage_tickets"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_press_clipping"
     }
   ],
   [
@@ -60,16 +89,26 @@
   [
     "inspect",
     {
-      "object_id": "prop_return_notice"
+      "object_id": "prop_sale_notice"
     }
   ],
   [
     "interrogate",
     {
       "suspect_id": "collector",
-      "question": "Why did you order a copy of the bell?",
+      "question": "What happened to Elinor?",
+      "presented_evidence_ids": [],
+      "presented_claim_ids": []
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "butler",
+      "question": "Who used the ticket in Elinor’s name?",
       "presented_evidence_ids": [
-        "replica_invoice"
+        "passage_tickets",
+        "old_photo"
       ],
       "presented_claim_ids": []
     }
@@ -106,83 +145,6 @@
     }
   ],
   [
-    "interrogate",
-    {
-      "suspect_id": "butler",
-      "question": "What did you see in the serving mirror?",
-      "presented_evidence_ids": [
-        "passage_plan"
-      ],
-      "presented_claim_ids": [
-        "collector_prop"
-      ]
-    }
-  ],
-  [
-    "interrogate",
-    {
-      "suspect_id": "collector",
-      "question": "Who held the shutter during the reading?",
-      "presented_evidence_ids": [
-        "shutter_trace"
-      ],
-      "presented_claim_ids": []
-    }
-  ],
-  [
-    "move",
-    {
-      "room_id": "study"
-    }
-  ],
-  [
-    "inspect",
-    {
-      "object_id": "prop_safe_plate"
-    }
-  ],
-  [
-    "inspect",
-    {
-      "object_id": "prop_market_book"
-    }
-  ],
-  [
-    "interrogate",
-    {
-      "suspect_id": "curator",
-      "question": "What did the hotel say when they called?",
-      "presented_evidence_ids": [
-        "market_book"
-      ],
-      "presented_claim_ids": []
-    }
-  ],
-  [
-    "unlock",
-    {
-      "puzzle_id": "study_safe",
-      "code": "274"
-    }
-  ],
-  [
-    "inspect",
-    {
-      "object_id": "prop_teacher_letter"
-    }
-  ],
-  [
-    "interrogate",
-    {
-      "suspect_id": "curator",
-      "question": "Who else read Mrs Vale’s letter?",
-      "presented_evidence_ids": [
-        "teacher_letter"
-      ],
-      "presented_claim_ids": []
-    }
-  ],
-  [
     "move",
     {
       "room_id": "music"
@@ -205,39 +167,133 @@
     }
   ],
   [
+    "move",
+    {
+      "room_id": "study"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_safe_plate"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_buyer_wire"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_call_slip"
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "collector",
+      "question": "Who is Miss Reed?",
+      "presented_evidence_ids": [
+        "call_slip"
+      ],
+      "presented_claim_ids": []
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "collector",
+      "question": "Who else was there when you called?",
+      "presented_evidence_ids": [
+        "call_slip"
+      ],
+      "presented_claim_ids": []
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "investor",
+      "question": "Could you see Evelyn on the telephone?",
+      "presented_evidence_ids": [
+        "passage_plan"
+      ],
+      "presented_claim_ids": [
+        "collector_call"
+      ]
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "curator",
+      "question": "Where were you really during the slides?",
+      "presented_evidence_ids": [],
+      "presented_claim_ids": [
+        "collector_crane"
+      ]
+    }
+  ],
+  [
     "events/respond",
     {
-      "event_id": "replica_doubt",
+      "event_id": "copy_doubt",
       "action": "challenge",
       "cited_ids": [
-        "replica_invoice",
-        "collector_prop",
-        "display_case"
+        "passage_plan",
+        "call_slip",
+        "collector_crane"
       ]
+    }
+  ],
+  [
+    "unlock",
+    {
+      "puzzle_id": "study_safe",
+      "code": "274"
+    }
+  ],
+  [
+    "inspect",
+    {
+      "object_id": "prop_safe_papers"
+    }
+  ],
+  [
+    "interrogate",
+    {
+      "suspect_id": "curator",
+      "question": "What did Wells say about Voss and the letter?",
+      "presented_evidence_ids": [
+        "safe_papers",
+        "buyer_wire"
+      ],
+      "presented_claim_ids": []
     }
   ],
   [
     "accuse",
     {
-      "suspect_id": "investor",
+      "suspect_id": "butler",
       "method_id": "tray_exchange",
-      "motive_id": "hide_receipt",
+      "motive_id": "block_handover",
       "evidence_ids": [
         "opening_plate",
         "display_case",
         "tray_log",
         "duet_cylinder",
         "passage_plan",
-        "shutter_trace",
-        "return_notice",
-        "teacher_letter",
-        "market_book"
+        "call_slip",
+        "sale_notice",
+        "safe_papers",
+        "buyer_wire"
       ],
       "claim_ids": [
-        "butler_mirror",
-        "collector_lantern",
-        "curator_letter",
-        "curator_offer"
+        "investor_sighting",
+        "collector_crane",
+        "curator_voss"
       ],
       "confirmed": false
     }
@@ -245,25 +301,24 @@
   [
     "accuse",
     {
-      "suspect_id": "investor",
+      "suspect_id": "butler",
       "method_id": "tray_exchange",
-      "motive_id": "hide_receipt",
+      "motive_id": "block_handover",
       "evidence_ids": [
         "opening_plate",
         "display_case",
         "tray_log",
         "duet_cylinder",
         "passage_plan",
-        "shutter_trace",
-        "return_notice",
-        "teacher_letter",
-        "market_book"
+        "call_slip",
+        "sale_notice",
+        "safe_papers",
+        "buyer_wire"
       ],
       "claim_ids": [
-        "butler_mirror",
-        "collector_lantern",
-        "curator_letter",
-        "curator_offer"
+        "investor_sighting",
+        "collector_crane",
+        "curator_voss"
       ],
       "confirmed": true
     }

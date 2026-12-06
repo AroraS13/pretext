@@ -62,7 +62,7 @@ def test_verified_conversation_uses_scoped_profile_and_memory_without_filing_cla
     initial = session.view()
     exchanges = (
         ("Who are you and what do you do?", "Thomas Wells. I’m the butler here."),
-        ("How do you know Edward Crane?", "Crane works on the exhibition. He’s always willing to lend a hand."),
+        ("How do you know Edward Crane?", "Crane works on the exhibition. I help him find things in the old records."),
         ("You said you work here. Are you in charge of the rooms?", "Yes, I look after the house."),
     )
     for i, (question, wording) in enumerate(exchanges):
@@ -71,7 +71,7 @@ def test_verified_conversation_uses_scoped_profile_and_memory_without_filing_cla
         assert [turn.question for turn in context.history] == [past[0] for past in exchanges[:i]]
         assert context.character.role == "Butler"
         assert {person.id for person in context.acquaintances} == {"collector", "curator"}
-        assert "petition" not in context.model_dump_json()
+        assert "Ada Reed" not in context.model_dump_json()
 
         async def verify(candidate):
             assert candidate.wording == wording
@@ -79,7 +79,7 @@ def test_verified_conversation_uses_scoped_profile_and_memory_without_filing_cla
             assert candidate.relationships == context.relationships
             assert candidate.prior_questions == tuple(past[0] for past in exchanges[:i])
             assert candidate.selected_claims == candidate.own_claims == ()
-            assert "butler_mirror" not in candidate.model_dump_json()
+            assert "butler_passage" not in candidate.model_dump_json()
             assert "ledger" not in candidate.model_dump_json()
             if i:
                 assert exchanges[0][1] not in candidate.model_dump_json()
@@ -100,22 +100,22 @@ def test_verified_conversation_uses_scoped_profile_and_memory_without_filing_cla
 def test_reviewed_paraphrase_records_canonical_admission_and_retracts_old_claim():
     session = SessionStore().create()
     record_opening(session)
-    session.move("library")
-    session.inspect("prop_replica_invoice")
-    inquiry = request("collector", "The invoice is yours. Where were you really?", "replica_invoice")
+    session.move("study")
+    session.inspect("prop_call_slip")
+    inquiry = request("collector", "This call slip is from tonight. Who is Miss Reed?", "call_slip")
     wording = (
-        "I paid for a little bell for Nell to take when she moves in with her father. It fit in her hand. "
-        "I wrapped it behind the lantern screen during the reading. I wanted to spare her the questions."
+        "Miss Reed is my sister. She’s still alive. I rang her from the study while the slides were on. "
+        "She asked me to let people believe she was gone, and I’ve done so for seventeen years."
     )
 
     async def verify(candidate):
         assert candidate.wording == wording
-        assert [(claim.id, claim.kind) for claim in candidate.selected_claims] == [("collector_prop", "admission")]
+        assert [(claim.id, claim.kind) for claim in candidate.selected_claims] == [("collector_call", "admission")]
         assert [claim.id for claim in candidate.own_claims] == ["collector_alibi"]
-        assert [clue.id for clue in candidate.presented_evidence] == ["replica_invoice"]
-        return WordingVerdict(rejection=None, expressed_claim_ids=("collector_prop",))
+        assert [clue.id for clue in candidate.presented_evidence] == ["call_slip"]
+        return WordingVerdict(rejection=None, expressed_claim_ids=("collector_call",))
 
-    decision = proposed(wording, "collector_prop")
+    decision = proposed(wording, "collector_call")
     revision, _ = session.suspect_context(inquiry)
     with pytest.raises(ReplyRejected, match="verified"):
         session.apply_decision(inquiry, decision, revision)
@@ -123,23 +123,23 @@ def test_reviewed_paraphrase_records_canonical_admission_and_retracts_old_claim(
     turn, recorded = review(session, inquiry, decision, verify)
     assert recorded and turn.reply == wording
     old, admission = session.view().claims
-    assert old.superseded and admission.id == "collector_prop"
-    canonical = session.profiles["collector"].claims[1]
+    assert old.superseded and admission.id == "collector_call"
+    canonical = next(claim for claim in session.profiles["collector"].claims if claim.id == admission.id)
     assert admission.text == canonical.text and admission.text != wording
     _, context = session.suspect_context(request("collector", "Remind me what you admitted."))
-    assert {claim.id for claim in context.allowed_claims} == {"collector_prop"}
+    assert {claim.id for claim in context.allowed_claims} == {"collector_call"}
 
 
 def test_preflight_rejects_unpresented_or_foreign_claims_before_calling_verifier():
     session = SessionStore().create()
-    session.move("library")
-    session.inspect("prop_replica_invoice")
+    session.move("study")
+    session.inspect("prop_call_slip")
     before = session.view()
 
     async def verify(_):
         pytest.fail("Invalid selections must fail before wording review")
 
-    for id in ("collector_prop", "curator_letter"):
+    for id in ("collector_call", "curator_voss"):
         with pytest.raises(ReplyRejected):
             review(session, request("collector", "Tell me the truth."), proposed("I’ll tell you.", id), verify)
     assert session.view() == before
@@ -147,16 +147,16 @@ def test_preflight_rejects_unpresented_or_foreign_claims_before_calling_verifier
 
 @pytest.mark.parametrize("wording,code", [
     ("I work for the king as his locksmith.", "unsupported_assertion"),
-    ("The combination is printed on the petition to keep West Street open.", "unauthorized_disclosure"),
-    ("I was in the front row all evening. I never handled the replica.", "contradiction"),
-    ("I'll admit it. I took the school bell.", "false_admission"),
+    ("The combination is printed in Elinor’s letter.", "unauthorized_disclosure"),
+    ("I stayed in the gallery. I never called anyone.", "contradiction"),
+    ("I'll admit it. I took the ruby.", "false_admission"),
     ("Words chosen to evade a clear interpretation.", "uncertain"),
 ])
 def test_semantic_rejections_discard_entire_turn(wording, code):
     session = SessionStore().create()
     record_opening(session)
-    session.move("library")
-    session.inspect("prop_replica_invoice")
+    session.move("study")
+    session.inspect("prop_call_slip")
     before = session.view()
     revision = session.revision
 
@@ -164,27 +164,27 @@ def test_semantic_rejections_discard_entire_turn(wording, code):
         assert candidate.wording == wording
         return WordingVerdict(rejection=code, expressed_claim_ids=())
 
-    inquiry = request("collector", "What does the invoice mean?", "replica_invoice")
+    inquiry = request("collector", "Who is named on the telephone slip?", "call_slip")
     with pytest.raises(ReplyRejected) as failure:
-        review(session, inquiry, proposed(wording, "collector_prop"), reject)
+        review(session, inquiry, proposed(wording, "collector_call"), reject)
     assert failure.value.code == code
     assert session.view() == before and session.revision == revision
 
 
-@pytest.mark.parametrize("expressed", [(), ("collector_alibi",), ("collector_prop", "collector_prop")])
+@pytest.mark.parametrize("expressed", [(), ("collector_alibi",), ("collector_call", "collector_call")])
 def test_missing_or_extra_verifier_claims_cannot_advance_a_gate(expressed):
     session = SessionStore().create()
-    session.move("library")
-    session.inspect("prop_replica_invoice")
+    session.move("study")
+    session.inspect("prop_call_slip")
     before = session.view()
-    inquiry = request("collector", "Do you recognize this?", "replica_invoice")
+    inquiry = request("collector", "Do you recognize this?", "call_slip")
 
     async def approve(candidate):
-        assert candidate.wording == "The invoice appears to be genuine."
+        assert candidate.wording == "The telephone slip appears to be genuine."
         return WordingVerdict(rejection=None, expressed_claim_ids=expressed)
 
     with pytest.raises(ReplyRejected) as failure:
-        review(session, inquiry, proposed("The invoice appears to be genuine.", "collector_prop"), approve)
+        review(session, inquiry, proposed("The telephone slip appears to be genuine.", "collector_call"), approve)
     assert failure.value.code == "claim_mismatch"
     assert session.view() == before
 
@@ -192,15 +192,15 @@ def test_missing_or_extra_verifier_claims_cannot_advance_a_gate(expressed):
 def test_inconsistent_canonical_selections_fail_before_wording_review():
     session = SessionStore().create()
     record_opening(session)
-    session.move("library")
-    session.inspect("prop_replica_invoice")
+    session.move("study")
+    session.inspect("prop_call_slip")
 
     async def verify(_):
         pytest.fail("Conflicting canonical statements must fail before wording review")
 
-    inquiry = request("collector", "Did you stay in your seat?", "replica_invoice")
+    inquiry = request("collector", "Did you stay in your seat?", "call_slip")
     with pytest.raises(ReplyRejected) as failure:
-        review(session, inquiry, proposed("Two contradictory accounts.", "collector_alibi", "collector_prop"), verify)
+        review(session, inquiry, proposed("Two contradictory accounts.", "collector_alibi", "collector_call"), verify)
     assert failure.value.code == "contradiction"
     assert [claim.id for claim in session.view().claims] == ["collector_alibi"]
 
@@ -217,7 +217,7 @@ def test_verified_turn_cannot_commit_after_state_changes_during_review():
         return WordingVerdict(rejection=None, expressed_claim_ids=("collector_alibi",))
 
     with pytest.raises(GameError, match="changed"):
-        review(session, inquiry, proposed("I was sitting in the front row.", "collector_alibi"), verify)
+        review(session, inquiry, proposed("I was in the gallery, in the seat by the aisle.", "collector_alibi"), verify)
     assert session.view() == captured and not captured.claims
 
 
