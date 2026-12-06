@@ -25,10 +25,12 @@ from alibi.v2.reference import reference_case
 from alibi.v2.validation import validate_case
 from alibi_agents.generation_runtime import ModelFactory
 from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, MODEL_TIMEOUT_ERRORS, VERTEX_GEMINI_35_MODELS, model_for
-from alibi_agents.v2_critic import MAX_BATCHES, CriticInvestigation, NarrativeCriticVerdict, investigate
+from alibi_agents.v2_critic import MAX_BATCHES, CriticInvestigation, InvestigationBatch, NarrativeCriticVerdict, investigate
 from alibi_agents.v2_critic_review import ReviewFailure, review_filing
 from alibi_agents.v2_generation_creative import compile_creative
-from alibi_agents.v2_generation_draft import ARCHITECT_INSTRUCTIONS, MysteryDraft
+from alibi_agents.v2_generation_draft import (
+    ARCHITECT_INSTRUCTIONS, ArchitectOutputSchema, DraftProblem, MysteryDraft, draft_problems,
+)
 from alibi_agents.v2_generation_templates import CHARACTERS
 from alibi_agents.v2_generation_writer import (
     DRAFT_AUDIT_INSTRUCTIONS, WRITER_INSTRUCTIONS, DraftIssue, GenerationFidelityVerdict, OverlayError,
@@ -135,6 +137,7 @@ class Stage:
     provider_timeout_seconds: float | None = field(init=False, default=None)
     sdk_timeout_seconds: float | None = field(init=False, default=None)
     timeout_boundary: str | None = field(init=False, default=None)
+    validation_issues: tuple[DraftProblem, ...] = field(init=False, default=())
 
     async def run(self, factory: ModelFactory, prompt: str, context, *, instructions, schema, timeout=None, tools=()):
         limits = self.limits or getattr(SYNCHRONOUS_TIMEOUTS, self.role)
@@ -166,7 +169,11 @@ class Stage:
             extra_args={**(settings.extra_args or {}), "timeout": self.provider_timeout_seconds,
                         "num_retries": 0, "max_retries": 0},
         )
-        output_type = ReviewOutputSchema(schema) if self.role in {"verifier", "critic"} else schema
+        output_type = schema
+        if schema is MysteryDraft:
+            output_type = ArchitectOutputSchema()
+        elif self.role in {"verifier", "critic"}:
+            output_type = ReviewOutputSchema(schema)
         agent = Agent(name=self.role, model=model, model_settings=settings, instructions=instructions,
                       output_type=output_type, tools=list(tools))
         wrapper = RunContextWrapper(context=context, usage=self.usage)
@@ -192,7 +199,23 @@ class Stage:
         except MODEL_TIMEOUT_ERRORS:
             self.timeout_boundary = self.timeout_boundary or boundary
             raise
+        except REJECTED_OUTPUT as error:
+            if isinstance(output_type, ArchitectOutputSchema):
+                self.validation_issues = architect_validation(error, output_type)
+            raise
         return schema.model_validate(result.final_output)
+
+
+def architect_validation(error: Exception, output: ArchitectOutputSchema) -> tuple[DraftProblem, ...]:
+    if output.problems:
+        return output.problems
+    if isinstance(error, ModelRefusalError):
+        return (DraftProblem("model_refusal", "draft", "Return an original, fictional theft premise"),)
+    if isinstance(error, MaxTurnsExceeded):
+        return (DraftProblem("turn_limit", "draft", "Return the complete draft in one response"),)
+    if isinstance(error, ValidationError):
+        return draft_problems(error)
+    return (DraftProblem("invalid_output", "draft", "Return one complete structured draft without surrounding prose"),)
 
 
 @dataclass(frozen=True)
@@ -208,6 +231,7 @@ class GenerationMetric:
     provider_timeout_seconds: float | None
     sdk_timeout_seconds: float | None
     timeout_boundary: str | None
+    validation_issues: tuple[DraftProblem, ...]
 
 
 @dataclass
@@ -231,15 +255,17 @@ class GenerationRun:
         self.metrics.append(GenerationMetric(stage.role, event, reason, duration, usage.requests,
                                              usage.input_tokens, usage.output_tokens, stage.timeout_seconds,
                                              stage.provider_timeout_seconds, stage.sdk_timeout_seconds,
-                                             stage.timeout_boundary))
+                                             stage.timeout_boundary, stage.validation_issues))
         self.trace.append(TraceEvent(role="critic" if stage.role == "critic" else "generator",
                                      event=event, duration_ms=duration, requests=usage.requests,
                                      input_tokens=usage.input_tokens, output_tokens=usage.output_tokens))
         logger.info(
             "V2 %s %s reason=%s duration_ms=%s requests=%s input_tokens=%s output_tokens=%s "
-            "timeout_boundary=%s timeout_seconds=%s sdk_timeout_seconds=%s provider_timeout_seconds=%s",
+            "timeout_boundary=%s timeout_seconds=%s sdk_timeout_seconds=%s provider_timeout_seconds=%s "
+            "validation_issues=%s",
             stage.role, event, reason, duration, usage.requests, usage.input_tokens, usage.output_tokens,
             stage.timeout_boundary, stage.timeout_seconds, stage.sdk_timeout_seconds, stage.provider_timeout_seconds,
+            [asdict(issue) for issue in stage.validation_issues],
         )
 
 
@@ -248,6 +274,7 @@ class CaseReview:
     verdict: NarrativeCriticVerdict
     logical_failure: ReviewFailure | None
     narrative_failure: NarrativeFailure | None
+    batches: tuple[InvestigationBatch, ...]
 
 
 async def review_case(case: CaseDefinition, factory: ModelFactory, stage: Stage, *, timeout: float | None = None) -> CaseReview:
@@ -257,7 +284,22 @@ async def review_case(case: CaseDefinition, factory: ModelFactory, stage: Stage,
         factory, investigation.opening(), investigation, instructions=CRITIC_INSTRUCTIONS,
         schema=NarrativeCriticVerdict, tools=(investigate,), timeout=timeout,
     )
-    return CaseReview(verdict, review_filing(session, verdict), review_narrative(session.view(), verdict.narrative))
+    return score_investigation(session, verdict, tuple(investigation.batches))
+
+
+def score_investigation(
+    session: GameSession, verdict: NarrativeCriticVerdict, batches: tuple[InvestigationBatch, ...],
+) -> CaseReview:
+    return CaseReview(verdict, review_filing(session, verdict), review_narrative(session.view(), verdict.narrative), batches)
+
+
+def replay_review(case: CaseDefinition, verdict: NarrativeCriticVerdict, batches: tuple[InvestigationBatch, ...]) -> CaseReview:
+    session = GameSession(case)
+    investigation = CriticInvestigation(session)
+    investigation.opening()
+    for batch in batches:
+        investigation.batch(batch.locks, batch.interviews)
+    return score_investigation(session, verdict, batches)
 
 
 class Revision(ValueError):
@@ -431,8 +473,12 @@ class V2Generator:
                 if not failure.rewrite:
                     canonical = None
             except REJECTED_OUTPUT:
-                revision = Revision("invalid_output", feedback={"issue": "Return the required structured fields."},
-                                    rewrite=stage.role in {"writer", "verifier", "critic"})
+                if stage.role == "generator" and stage.validation_issues:
+                    revision = Revision(stage.validation_issues[0].category,
+                                        feedback={"corrections": [asdict(issue) for issue in stage.validation_issues]})
+                else:
+                    revision = Revision("invalid_output", feedback={"issue": "Return the required structured fields."},
+                                        rewrite=stage.role in {"writer", "verifier", "critic"})
                 if stage.role == "critic":
                     attempt.logic = attempt.narrative = "invalid_review"
                 run.record(stage, "rejected", revision.reason)

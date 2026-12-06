@@ -1,31 +1,94 @@
 """Creative decisions for the live architect. No field can set a mechanical fact."""
 
 import re
+from dataclasses import dataclass
+from unicodedata import category, normalize
 from typing import Annotated, Literal
 
-from pydantic import Field, StringConstraints, model_validator
+from agents import AgentOutputSchema, ModelBehaviorError
+from pydantic import AfterValidator, BeforeValidator, Field, StringConstraints, ValidationError, model_validator
+from pydantic_core import PydanticCustomError
 
 from alibi.v2.contracts import Model, SuspectID
 from alibi_agents.v2_generation_templates import CHARACTERS
 
-Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=45)]
-Fragment = Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=120)]
+LABEL_MAX = 70
+FRAGMENT_MAX = 180
+CAST_NAMES = tuple(name for _, name, _ in CHARACTERS)
+CAST_ALIASES = re.compile(r"\b(?:" + "|".join(re.escape(word) for name in CAST_NAMES for word in name.split()) + r")\b")
+CLOCK = re.compile(r"\b(?:[01]?\d|2[0-3]):[0-5]\d\b|\b\d{1,2}\s*[ap]\.?m\.?\b", re.I)
 
 
-class GuestDraft(Model):
+def normalize_fragment(value):
+    if not isinstance(value, str):
+        return value
+    if any(category(char) in {"Cc", "Cf"} and not char.isspace() for char in value):
+        raise PydanticCustomError("invisible_character", "Remove invisible control or formatting characters")
+    return " ".join(normalize("NFC", value).split()).rstrip(".!?").rstrip()
+
+
+def check_fragment(value: str) -> str:
+    if CLOCK.search(value):
+        raise PydanticCustomError("clock_time", "Leave clock times to the compiler")
+    if CAST_ALIASES.search(value) or any(name.casefold() in value.casefold() for name in CAST_NAMES):
+        raise PydanticCustomError("cast_name", "Use the assigned guest IDs for identities and omit cast names from fragments")
+    return value
+
+
+Label = Annotated[str, StringConstraints(min_length=3, max_length=LABEL_MAX, strict=True),
+                  BeforeValidator(normalize_fragment), AfterValidator(check_fragment)]
+Fragment = Annotated[str, StringConstraints(min_length=3, max_length=FRAGMENT_MAX, strict=True),
+                     BeforeValidator(normalize_fragment), AfterValidator(check_fragment)]
+
+
+class GuestResponse(Model):
     id: SuspectID
-    role_at_gathering: Fragment
+    role_at_gathering: str
     relationship_to: SuspectID
+    relationship: str
+    private_concern: str
+
+
+class HistoricalResponse(Model):
+    name: str
+    role: str
+
+
+class ArchitectResponse(Model):
+    """Provider contract. Creative text limits and normalization are local decisions."""
+
+    title: str
+    object_name: str
+    identifying_detail: str
+    public_significance: str
+    gathering: str
+    player_role: str
+    player_stakes: str
+    history: str
+    historical_person: HistoricalResponse | None
+    disputed_entry: str
+    decision: str
+    culprit: SuspectID
+    exposure: str
+    rival_parcel: str
+    rival_errand: str
+    commercial_lead: Literal["sale", "pledge"]
+    commercial_item: str
+    guests: Annotated[list[GuestResponse], Field(min_length=4, max_length=4)]
+
+
+class GuestDraft(GuestResponse):
+    role_at_gathering: Fragment
     relationship: Fragment
     private_concern: Fragment
 
 
-class HistoricalPerson(Model):
+class HistoricalPerson(HistoricalResponse):
     name: Label
     role: Fragment
 
 
-class MysteryDraft(Model):
+class MysteryDraft(ArchitectResponse):
     title: Label
     object_name: Label
     identifying_detail: Fragment
@@ -37,39 +100,100 @@ class MysteryDraft(Model):
     historical_person: HistoricalPerson | None
     disputed_entry: Fragment
     decision: Fragment
-    culprit: SuspectID
     exposure: Fragment
     rival_parcel: Label
     rival_errand: Fragment
-    commercial_lead: Literal["sale", "pledge"]
     commercial_item: Label
     guests: Annotated[list[GuestDraft], Field(min_length=4, max_length=4)]
 
     @model_validator(mode="after")
-    def check_fragments(self):
+    def check_consistency(self):
         if len({guest.id for guest in self.guests}) != 4:
-            raise ValueError("Supply each of the four guest IDs once")
-        if any(guest.id == guest.relationship_to for guest in self.guests):
-            raise ValueError("Each relationship needs another guest")
-        names = {self.object_name.casefold(), self.rival_parcel.casefold(), self.commercial_item.casefold()}
-        if len(names) != 3:
-            raise ValueError("The exhibit, parcel and commercial item must be distinct")
-        if self.title.casefold() in {"the widow’s ruby", "the widow's ruby"}:
-            raise ValueError("Use an original title")
-        cast_words = {word.casefold() for _, name, _ in CHARACTERS for word in name.split()}
-        for key, value in self.model_dump().items():
-            fragments = [value] if isinstance(value, str) else []
-            if key == "historical_person" and value:
-                fragments = list(value.values())
-            if key == "guests":
-                fragments = [guest[field] for guest in value
-                             for field in ("role_at_gathering", "relationship", "private_concern")]
-            for passage in fragments:
-                if (re.search(r"[^\w ,’'–-]|[\d_\n\r]", passage)
-                        or cast_words & set(re.findall(r"[^\W\d_]+", passage.casefold()))):
-                    raise ValueError("Use a single plain fragment with no dates or cast names")
+            raise PydanticCustomError("duplicate_guest", "Use each of the four guest IDs once", {"field": "guests"})
+        for index, guest in enumerate(self.guests):
+            if guest.id == guest.relationship_to:
+                raise PydanticCustomError("self_relationship", "Choose a different guest ID for the relationship",
+                                          {"field": f"guests[{index}].relationship_to"})
+        items = {re.sub(r"^(?:the|a|an) ", "", label.casefold())
+                 for label in (self.object_name, self.rival_parcel, self.commercial_item)}
+        if len(items) != 3:
+            raise PydanticCustomError("duplicate_item", "Use distinct objects for the exhibit, parcel and transaction",
+                                      {"field": "object_name,rival_parcel,commercial_item"})
+        if self.title.casefold().replace("’", "'") == "the widow's ruby":
+            raise PydanticCustomError("reference_title", "Choose an original title", {"field": "title"})
         return self
 
+
+@dataclass(frozen=True)
+class DraftProblem:
+    category: str
+    field: str
+    constraint: str
+
+
+_CROSS_FIELD = {
+    "duplicate_guest": "Use the four distinct guest IDs once each",
+    "self_relationship": "Choose a different guest ID for the relationship",
+    "duplicate_item": "Use three distinct objects for the exhibit, parcel and transaction",
+    "reference_title": "Choose an original title",
+}
+_FIELD_CONSTRAINTS = {
+    "missing": "Supply this required field",
+    "extra_forbidden": "Remove the unrecognized field from this object",
+    "string_type": "Supply a JSON string",
+    "model_type": "Supply a JSON object with the required fields",
+    "list_type": "Supply a JSON array",
+    "literal_error": "Use a value listed for this field in the schema",
+    "too_short": "Supply exactly four guest records",
+    "too_long": "Supply exactly four guest records",
+    "string_too_short": "Supply a meaningful fragment of at least three characters",
+    "string_too_long": f"Keep labels within {LABEL_MAX} characters and other fragments within {FRAGMENT_MAX}",
+    "invisible_character": "Remove invisible control or formatting characters",
+    "clock_time": "Leave clock times to the compiler",
+    "cast_name": "Reference guests through their typed IDs and omit their names from prose fragments",
+}
+_FIELDS = set(ArchitectResponse.model_fields) | set(GuestResponse.model_fields) | set(HistoricalResponse.model_fields)
+
+
+def draft_problems(error: ValidationError) -> tuple[DraftProblem, ...]:
+    problems = []
+    for item in error.errors(include_input=False, include_url=False)[:6]:
+        code = item["type"]
+        if code == "json_invalid":
+            problems.append(DraftProblem("schema_parsing", "draft", "Return a valid JSON object"))
+            continue
+        if code in _CROSS_FIELD:
+            problems.append(DraftProblem("cross_field_validation", item["ctx"]["field"], _CROSS_FIELD[code]))
+            continue
+        path = ""
+        for part in item["loc"]:
+            if isinstance(part, int):
+                path += "[item {}]".format(part + 1)
+            elif part in _FIELDS:
+                path += ("." if path else "") + part
+            else:
+                # An unknown key can contain model prose. Report only its containing object.
+                break
+        constraint = _FIELD_CONSTRAINTS.get(code, "Use the required schema type")
+        limit = item.get("ctx", {}).get("max_length")
+        if code == "string_too_long" and limit in (LABEL_MAX, FRAGMENT_MAX):
+            constraint = f"Use at most {limit} characters for this field"
+        problems.append(DraftProblem("field_constraint" if path or code == "extra_forbidden" else "schema_parsing",
+                                     path or "draft", constraint))
+    return tuple(problems)
+
+
+class ArchitectOutputSchema(AgentOutputSchema):
+    def __init__(self):
+        super().__init__(ArchitectResponse)
+        self.problems: tuple[DraftProblem, ...] = ()
+
+    def validate_json(self, json_str: str) -> MysteryDraft:
+        try:
+            return MysteryDraft.model_validate_json(json_str, strict=True)
+        except ValidationError as error:
+            self.problems = draft_problems(error)
+        raise ModelBehaviorError("Architect output failed local validation") from None
 
 def cast(draft: MysteryDraft):
     """Assign the consistent alibi, witness and false lead positions around the chosen culprit."""
@@ -92,8 +216,9 @@ prevent that comparison. A suspicious parcel carried by the rival is unrelated, 
 transaction tied to a third object. Insurance has not begun. Do not put times, rooms, alibis,
 the theft mechanics or disclosures into any prose field.
 
-Supply short fragments without terminal punctuation, dates, quotes or guest names. Use present
-tense and no leading articles on object, parcel and commercial item labels. The exhibit should be
+Use compact labels and short fragments. Ordinary punctuation, dates in the historical background,
+and descriptive quantities are fine. Leave clock times and combination codes to the compiler.
+Omit guest names from fragments and use no leading articles on object, parcel and commercial item labels. The exhibit should be
 portable and its identifying detail (a noun phrase such as 'a recessed copper tally') visible
 through glass. Public significance explains why it mattered before tonight without revealing the
 disputed entry. Write gathering as a purpose beginning with a verb ('settle ...'), player_role as

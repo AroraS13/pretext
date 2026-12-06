@@ -1,5 +1,6 @@
 """Compile the rear-shelf mechanism with an architect's story and a private ledger."""
 
+import re
 from random import Random
 
 from alibi.v2.contracts import Checkpoint, Claim, Crime, EventOption, Gate, Rule, Theory
@@ -25,7 +26,8 @@ def sentence_start(fragment: str) -> str:
 
 
 def compile_creative(draft: MysteryDraft, rng: Random):
-    log = Ledger(rng.choice((1240, 1290)), rng)
+    printed_triplets = frozenset(re.findall(r"(?=([0-9]{3}))", draft.model_dump_json()))
+    log = Ledger(rng.choice((1240, 1290)), rng, avoid_codes=printed_triplets)
     culprit, rival, observer, partner = cast(draft)
     names = {ident: name for ident, name, _ in CHARACTERS}
     rival_name, observer_name, partner_name = (names[person] for person in (rival, observer, partner))
