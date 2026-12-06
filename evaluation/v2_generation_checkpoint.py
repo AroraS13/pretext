@@ -20,7 +20,7 @@ from pydantic import Field
 
 from alibi.v2.contracts import CaseDefinition, GenerationOutcome, Model, TraceEvent
 from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, MODEL_TIMEOUT_ERRORS
-from alibi_agents.v2_critic import MAX_BATCHES, InvestigationBatch, NarrativeCriticVerdict
+from alibi_agents.v2_critic import MAX_BATCHES, InvestigationBatch, InvestigationSnapshot, NarrativeCriticVerdict
 from alibi_agents.v2_generation import (
     EXTENDED_TIMEOUTS, MAX_OUTPUT, MAX_TURNS, REJECTED_OUTPUT, Attempt, GenerationMetric, GenerationRun, V2Generator,
     generation_model, load_pregenerated, outcome_digest, replay_review, review_case, save_pregenerated, verify_presentation,
@@ -86,6 +86,8 @@ class Checkpoint(Model):
     critic: CriticResult | None = None
     runs: tuple[PhaseRun, ...] = ()
     fidelity_repair_used: bool = False
+    critic_investigation: InvestigationSnapshot | None = None
+    critic_verdict_retry_used: bool = False
 
     def completed(self) -> tuple[str, ...]:
         return tuple(phase for phase, value in zip(
@@ -195,6 +197,8 @@ async def check_checkpoint(state: Checkpoint) -> None:
         assessment = await assess_fidelity(state.canonical, state.candidate, replay_verifier)
         if state.verification.draft_issue or assessment.status != "pass":
             raise CheckpointError("Saved factual verification did not pass.")
+    if state.critic_investigation is not None and not state.verification:
+        raise CheckpointError("A saved critic investigation requires a factually verified candidate.")
     if state.critic:
         review = replay_review(state.candidate, state.critic.verdict, state.critic.batches)
         if review.logical_failure or review.narrative_failure:
@@ -334,7 +338,7 @@ async def model_phase(phase: Phase, state: Checkpoint, generator: V2Generator, s
                                 tuple(item for item in assessment.findings if item.issue != "faithful"))
         return {"verification": verdict}
 
-    review = await review_case(state.candidate, generator.model_factory, stage)
+    review = await review_case(state.candidate, generator.model_factory, stage, prior=state.critic_investigation)
     if failure := review.logical_failure or review.narrative_failure:
         raise RejectedStage(failure)
     return {"critic": CriticResult(verdict=review.verdict, batches=review.batches)}
@@ -366,7 +370,8 @@ async def execute_phase(
             configuration = ModelConfig(
                 name=model.model, vertex_location=extra.get("vertex_location", "global"),
                 thinking_level=extra.get("extra_body", {}).get("generationConfig", {}).get("thinkingConfig", {}).get("thinkingLevel"),
-                max_output_tokens=MAX_OUTPUT[role], max_turns=MAX_TURNS[role],
+                max_output_tokens=MAX_OUTPUT[role],
+                max_turns=1 if phase == "critic" and state.critic_investigation is not None else MAX_TURNS[role],
             )
             wrapped = BudgetedModel(model, budget)
             generator = V2Generator(lambda _: (wrapped, settings))
@@ -381,7 +386,9 @@ async def execute_phase(
         fidelity_findings = error.findings
     except REJECTED_OUTPUT:
         event = "rejected"
-        reason = stage.validation_issues[0].category if stage and stage.validation_issues else "invalid_output"
+        reason = stage.validation_issues[0].category if stage and stage.validation_issues else (
+            stage.critic_failure if stage and stage.critic_failure else "invalid_output"
+        )
     except MODEL_TIMEOUT_ERRORS:
         event, reason = "unavailable", "timeout"
     except Exception as error:
@@ -406,6 +413,13 @@ async def execute_phase(
     changes = additions if event == "passed" else {}
     if briefing_finding and entry.calls_started:
         changes["fidelity_repair_used"] = True
+    if phase == "critic":
+        if state.critic_investigation is not None and entry.calls_started:
+            changes["critic_verdict_retry_used"] = True
+        if stage and stage.critic_snapshot is not None and event != "passed" and (
+            reason == stage.critic_failure or event == "unavailable"
+        ):
+            changes["critic_investigation"] = stage.critic_snapshot
     runs = changes.pop("runs", state.runs)
     return state.model_copy(update={**changes, "runs": (*runs, entry)})
 
@@ -419,7 +433,8 @@ def revise_writer(state: Checkpoint) -> Checkpoint:
         raise CheckpointError("Use --repair-fidelity for a semantic rejection. Full writer revision requires a narrative rejection.")
     runs = tuple(run.model_copy(update={"superseded": True})
                  if run.status == "passed" and run.phase in {"writer", "verifier"} else run for run in state.runs)
-    return state.model_copy(update={"runs": runs, "overlay": None, "candidate": None, "verification": None})
+    return state.model_copy(update={"runs": runs, "overlay": None, "candidate": None, "verification": None,
+                                    "critic_investigation": None})
 
 
 async def advance(directory: Path, target: str, budget: LiveBudget, deadline: float, *,
@@ -447,6 +462,8 @@ async def advance(directory: Path, target: str, budget: LiveBudget, deadline: fl
             first = state.runs[0]
             if selected or state.seed != seed or first.model is None or first.model.name != architect_model:
                 raise CheckpointError("This comparison arm already ran. Use a fresh directory for a new pair.")
+        if "critic" in selected and state.critic_investigation is not None and state.critic_verdict_retry_used:
+            raise CheckpointError("The saved investigation has used its verdict retry.")
         if not live and any(phase in ROLES for phase in selected):
             raise CheckpointError("Model stages require --live and explicit call and token limits.")
 

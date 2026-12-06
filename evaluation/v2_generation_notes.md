@@ -123,9 +123,48 @@ its findings. Repair then uses at most one briefing call and one full verificati
 semantic rejection blocks acceptance. After a passing repair, resume or run the critic stage with
 its own approved budget.
 
+
 The private checkpoint records stage results, model configuration, tool provenance, cumulative reported usage, and unsettled reservations. It checks the stored digest, recompiles with the stored seed, reapplies the writer overlay, checks factual review coverage, and replays the critic's investigation against the current rules before export. The digest detects accidental edits to trusted local artifacts. Keep the checkpoint directory and its accepted replay file outside Git and frontend assets.
 
 Only a passed critic stage with all prior gates passed can produce `accepted-case.json` through `--export`. If review completed previously, use `--stage export --max-calls 0 --max-tokens 0 --deadline 10`. To play the resulting case, set `ALIBI_V2_PREGENERATED_PATH="$alibi_checkpoint/accepted-case.json"` in the launcher command below.
+
+
+## Finish or retry the detective critic
+
+The critic gets up to four investigation turns, followed by one structured verdict request
+with tools disabled. The report distinguishes investigation turn exhaustion from verdict
+validation failures, malformed tool arguments, and model refusals. A legacy `invalid_output`
+entry with five requests does not identify which failure occurred.
+
+With factual verification already complete, run the critic under the existing five-call bound.
+
+```sh
+uv run python -m evaluation.v2_generation_checkpoint --live \
+  --checkpoint-dir "$alibi_checkpoint" --stage critic --export \
+  --max-calls 5 --max-tokens 1200000 --deadline 50
+```
+
+If the final request fails, the private checkpoint saves the transcript, retrieved evidence
+and ordered tool batches. The next critic invocation replays those batches against the game
+engine and confirms that the transcript matches. It then allows one tool-free verdict retry.
+A legacy failure without a saved transcript needs a fresh bounded investigation first.
+
+```sh
+uv run python -m evaluation.v2_generation_checkpoint --live \
+  --checkpoint-dir "$alibi_checkpoint" --stage critic --export \
+  --max-calls 1 --max-tokens 1051000 --deadline 20
+```
+
+## Playtest a factually verified candidate before acceptance
+
+```sh
+uv run python -m evaluation.v2_generation_playtest \
+  --checkpoint-dir "$alibi_checkpoint" --port 8878
+```
+
+Open `http://127.0.0.1:8878/`. This developer-only server binds to loopback, uses scripted
+witnesses, and labels the candidate **UNVALIDATED**. It leaves the checkpoint untouched and
+creates no export. The accepted replay loader rejects its preview case ID.
 
 ## Full synchronous-style evaluation, after explicit budget approval
 

@@ -25,8 +25,7 @@ from evaluation.v2_generation_checkpoint import (
 from evaluation.v2_generation_creative_fixtures import (
     DRAFTS, CreativeModels, MockDetective, mock_fidelity, mock_writer_edits, walkthrough,
 )
-from evaluation.v2_generation_fixtures import investigation_steps
-from evaluation.v2_narrative_fixtures import mock_narrative_verdict
+from evaluation.v2_narrative_fixtures import mock_narrative_verdict, review_steps
 from test_generation_vertex import vertex_http, vertex_reply
 from test_v2_generation_vertex import replies_for
 
@@ -136,9 +135,9 @@ def test_checkpoint_resume_preserves_stages_and_only_exports_after_acceptance(ve
     report = run_stage(directory, "critic", export=True)
     assert report["passed"] and report["exported"]
     assert report["completed"][-1] == "critic"
-    assert report["cumulative_usage"]["calls_started"] == len(requests) == 6
-    assert report["cumulative_usage"]["input_tokens"] == 78
-    assert report["cumulative_usage"]["output_tokens"] == 42
+    assert report["cumulative_usage"]["calls_started"] == len(requests) == 7
+    assert report["cumulative_usage"]["input_tokens"] == 91
+    assert report["cumulative_usage"]["output_tokens"] == 49
     assert premise.title not in json.dumps(report)
     state = load_payload(directory)
     assert len(state["critic"]["batches"]) == 2
@@ -146,7 +145,7 @@ def test_checkpoint_resume_preserves_stages_and_only_exports_after_acceptance(ve
     assert (directory / CHECKPOINT_FILE).stat().st_mode & 0o777 == 0o600
     exported = load_pregenerated(directory / ARTIFACT_FILE)
     assert exported.source == "generated" and exported.case.title == premise.title
-    assert run_stage(directory, "export", expected_live=False)["exported"] and len(requests) == 6
+    assert run_stage(directory, "export", expected_live=False)["exported"] and len(requests) == 7
 
 
 def test_provider_failure_retains_prior_stages_and_usage_on_resume(vertex_http, tmp_path):
@@ -167,7 +166,7 @@ def test_provider_failure_retains_prior_stages_and_usage_on_resume(vertex_http, 
     continued = run_stage(directory, "resume", export=True)
     assert continued["passed"] and continued["exported"]
     assert [entry["phase"] for entry in continued["results"]] == ["writer", "verifier", "critic"]
-    assert len(requests) == continued["cumulative_usage"]["calls_started"] == 7
+    assert len(requests) == continued["cumulative_usage"]["calls_started"] == 8
 
 
 def test_tampering_and_missing_critic_evidence_prevent_replay(vertex_http, tmp_path):
@@ -194,7 +193,7 @@ def test_tampering_and_missing_critic_evidence_prevent_replay(vertex_http, tmp_p
     artifact.write_text(json.dumps(original))
     with pytest.raises(CheckpointError, match="detective review"):
         run_stage(directory, "export", expected_live=False)
-    assert not (directory / ARTIFACT_FILE).exists() and len(requests) == 6
+    assert not (directory / ARTIFACT_FILE).exists() and len(requests) == 7
 
 
 def test_architect_pair_uses_identical_inputs_and_compiler_checks(vertex_http, tmp_path):
@@ -308,7 +307,7 @@ def test_targeted_fidelity_repair(vertex_http, tmp_path, briefing_rejected, lega
     candidate = apply_overlay(case, PresentationOverlay(edits=retained)).case
     survey = json.loads(CriticInvestigation(GameSession(candidate)).opening())
     gold = walkthrough(premise)
-    critic_steps = investigation_steps(gold, survey, mock_narrative_verdict(gold.verdict(), survey))
+    critic_steps = review_steps(gold, survey, mock_narrative_verdict(gold.verdict(), survey))
     responses.extend(map(vertex_reply, critic_steps))
     assert run_stage(directory, "resume", export=True)["exported"]
     assert load_pregenerated(directory / ARTIFACT_FILE).case.briefing == candidate.briefing
@@ -356,7 +355,7 @@ def test_compiled_legacy_checkpoint_resumes_both_writer_failures(vertex_http, tm
     candidate = case.model_copy(update={"briefing": briefing["text"]})
     gold = walkthrough(premise)
     survey = json.loads(CriticInvestigation(GameSession(candidate)).opening())
-    critic_steps = investigation_steps(gold, survey, mock_narrative_verdict(gold.verdict(), survey))
+    critic_steps = review_steps(gold, survey, mock_narrative_verdict(gold.verdict(), survey))
     verdict = mock_fidelity([briefing], issue=None if fidelity_passes else "premature_disclosure")
     responses.extend(map(vertex_reply, [
         json.dumps({"edits": edits}), json.dumps(verdict), *(critic_steps if fidelity_passes else ()),
@@ -368,7 +367,7 @@ def test_compiled_legacy_checkpoint_resumes_both_writer_failures(vertex_http, tm
     assert report["results"][0]["metric"]["writer_edits"] == {
         "accepted": 1, "discarded": len(edits) - 1, "reasons": expected_discards,
     }
-    assert len(requests) == (6 if fidelity_passes else 3)
+    assert len(requests) == (7 if fidelity_passes else 3)
     assert load_payload(directory)["overlay"]["edits"] == [briefing]
     writer, verifier = [json.loads(request.content) for request in requests[1:3]]
     writer_input, verifier_input = [json.loads(body["contents"][0]["parts"][-1]["text"])
@@ -408,4 +407,107 @@ def test_legacy_written_checkpoint_can_keep_a_reviewable_exact_quote(vertex_http
     next(run for run in payload["runs"] if run["phase"] == "writer")["metric"].pop("writer_edits")
     path.write_text(json.dumps({"checkpoint": payload, "sha256": outcome_digest(payload)}))
     assert run_stage(directory, "writer")["results"] == []
+    assert not (directory / ARTIFACT_FILE).exists()
+
+
+def verified_checkpoint(directory, responses):
+    premise = DRAFTS[0]
+    case = compile_creative(premise, Random(36))
+    writing, verification, *critic = replies_for(case, premise)
+    responses.extend(map(vertex_reply, [premise.model_dump_json(), writing, verification]))
+    assert run_stage(directory, "architect", seed=36)["passed"]
+    assert run_stage(directory, "compile", expected_live=False)["passed"]
+    assert run_stage(directory, "writer")["passed"]
+    assert run_stage(directory, "verifier")["passed"]
+    return critic
+
+
+@pytest.mark.parametrize("retry_valid", [True, False])
+def test_critic_exhausts_investigation_then_retries_verdict_only(vertex_http, tmp_path, retry_valid):
+    directory = private_fixture(tmp_path)
+    requests, _, responses = vertex_http
+    first, second, _, verdict = verified_checkpoint(directory, responses)
+    path = directory / CHECKPOINT_FILE
+    old = load_payload(directory)
+    old.pop("critic_investigation")
+    old.pop("critic_verdict_retry_used")
+    old["runs"][-1]["metric"].pop("critic_stop")
+    path.write_text(json.dumps({"checkpoint": old, "sha256": outcome_digest(old)}))
+    empty = ("investigate", {"locks": [], "interviews": []})
+    responses.extend(map(vertex_reply, [first, second, empty, empty, '{"private_marker":"invalid"}']))
+
+    failed = run_stage(directory, "critic", budget=LiveBudget(5, 1_200_000))
+    assert not failed["passed"] and not (directory / ARTIFACT_FILE).exists()
+    assert failed["results"][-1]["reason"] == "critic_invalid_verdict"
+    assert failed["results"][-1]["metric"]["critic_stop"] == "investigation_turn_limit"
+    assert failed["results"][-1]["metric"]["requests"] == 5
+    assert "private_marker" not in json.dumps(failed)
+    checkpoint = load_payload(directory)
+    assert len(checkpoint["critic_investigation"]["batches"]) == 4 and checkpoint["critic"] is None
+    assert "objection_account" in checkpoint["critic_investigation"]["verdict_input"]
+    assert "critic_investigation" not in json.dumps(failed)
+
+    terminal = json.loads(requests[-1].content)
+    assert "tools" not in terminal
+    final_prompt = json.loads(terminal["contents"][0]["parts"][-1]["text"])
+    assert len(final_prompt["transcript"]) == 4
+    assert "objection_account" in json.dumps(final_prompt)
+    if not retry_valid:
+        verdict = json.dumps(json.loads(verdict) | {"who": None})
+    responses.append(vertex_reply(verdict))
+    retried = run_stage(directory, "critic", budget=LiveBudget(1, 1_200_000), export=True)
+    assert retried["passed"] is retry_valid
+    assert len(requests) == 9
+    last = json.loads(requests[-1].content)
+    assert "tools" not in last and last["contents"] == terminal["contents"]
+    assert retried["results"][-1]["metric"]["critic_stop"] == "saved_investigation"
+    if retry_valid:
+        assert load_pregenerated(directory / ARTIFACT_FILE).source == "generated"
+    else:
+        assert retried["results"][-1]["reason"] == "unsupported_proof"
+        assert not (directory / ARTIFACT_FILE).exists()
+        with pytest.raises(CheckpointError, match="used its verdict retry"):
+            run_stage(directory, "critic")
+
+
+def test_malformed_investigation_arguments_are_redacted(vertex_http, tmp_path):
+    directory = private_fixture(tmp_path)
+    requests, _, responses = vertex_http
+    verified_checkpoint(directory, responses)
+    secret = "PRIVATE_TOOL_ARGUMENT"
+    responses.append(vertex_reply(("investigate", {"locks": [{"puzzle_id": "wrong", "code": secret}], "interviews": []})))
+    failed = run_stage(directory, "critic")
+    assert failed["results"][-1]["reason"] == "critic_tool_arguments"
+    assert len(requests) == 4
+    assert load_payload(directory)["critic_investigation"] is None
+    assert secret not in json.dumps(failed)
+
+
+def test_private_preview_uses_verified_candidate_without_export(vertex_http, tmp_path):
+    from fastapi.testclient import TestClient
+    from evaluation.v2_generation_playtest import preview_app
+
+    directory = private_fixture(tmp_path)
+    requests, _, responses = vertex_http
+    with pytest.raises(CheckpointError, match="factually verified"):
+        asyncio.run(preview_app(directory))
+    verified_checkpoint(directory, responses)
+    previous = (directory / CHECKPOINT_FILE).read_bytes()
+    app = asyncio.run(preview_app(directory))
+    client = TestClient(app, base_url="http://127.0.0.1")
+    page = client.get("/")
+    assert "Unvalidated developer playtest" in page.text
+    assert "Unvalidated candidate" in page.text
+    assert client.get("/", headers={"host": "other.example"}).status_code == 400
+    opened = client.post("/api/v2/sessions/offline/developer-preview").json()
+    assert opened["title"].startswith("UNVALIDATED")
+    assert opened["case_id"].startswith("preview_")
+    assert opened["source"] != "generated" and opened["interview_mode"] == "scripted"
+    assert opened["result"] is None and opened["evidence"] == []
+    assert opened["briefing"] == load_payload(directory)["candidate"]["briefing"]
+    assert opened["trace"] == [] and "reconstruction" not in opened
+    assert client.post("/api/v2/sessions/generated").json()["source"] == "fallback"
+    with pytest.raises(CheckpointError, match="passing checkpoint"):
+        run_stage(directory, "export", expected_live=False)
+    assert len(requests) == 3 and (directory / CHECKPOINT_FILE).read_bytes() == previous
     assert not (directory / ARTIFACT_FILE).exists()
