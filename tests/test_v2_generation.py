@@ -346,6 +346,28 @@ def test_writer_rejects_unknown_locked_and_duplicate_slots(invalid_key):
         apply_overlay(case, packets, overlay)
 
 
+@pytest.mark.parametrize(("change", "reason"), [
+    (lambda edits: edits.append(edits[0]), "overlay_duplicate_key"),
+    (lambda edits: edits.append({"key": "evidence:private_sentinel", "text": "Private edit"}), "overlay_unknown_key"),
+    (lambda edits: edits[1].update(text="   "), "overlay_blank_text"),
+    (lambda edits: edits[1].update(text="“Private quotation”"), "overlay_quotes_changed"),
+    (lambda edits: edits[1].update(key="room:gallery"), "overlay_missing_evidence"),
+    (lambda edits: [edits[index].update(key=key) for index, key in enumerate(
+        ("room:gallery", "room:library", "room:music"))], "overlay_missing_briefing_evidence_statement"),
+])
+def test_writer_overlay_diagnostic_is_specific_and_redacted(change, reason, caplog):
+    premise = DRAFTS[0]
+    models = CreativeModels(drafts=[premise], writers=[MockWriter(change), MockWriter()],
+                            critics=[MockDetective(premise)])
+    caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
+    outcome, run = asyncio.run(V2Generator(models).generate())
+    assert outcome.source == "generated"
+    assert run.attempts[0].fidelity == "invalid_overlay"
+    assert run.metrics[1].reason == reason
+    assert f"reason={reason}" in caplog.text
+    assert "private_sentinel" not in caplog.text and "Private quotation" not in caplog.text
+
+
 def test_writer_preserves_exact_quote_and_ignores_cross_slot_details():
     case = compile_creative(DRAFTS[0], Random(7))
     packets = fact_packets(case)

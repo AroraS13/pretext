@@ -28,6 +28,27 @@ Select `--timeout-profile extended` in the evaluator for a longer experiment or 
 
 The synchronous launcher uses the 68-second profile inside its 75-second route limit. An extended run can generate an artifact for the launcher to replay. Evaluation JSON records the effective stage, SDK and provider limits, the timeout boundary when known, and how many requests started. SDK-reported usage can be absent for a request that timed out. Its token reservation is retained.
 
+
+## Vertex review diagnostics
+
+The second live attempt reached the factual verifier and received HTTP 400. The redacted report gives the status and stage. The original provider explanation was unavailable for this investigation.
+
+Capturing the request at the mocked HTTP transport showed that the pinned Agents SDK and LiteLLM sent the review contracts as `response_json_schema`. The architect request already used a nullable object and references and succeeded live. The writer request used a single array capped at 16. The verifier request combined a 96-item limit, nullable explanations in each item, a nullable correction object, references, and string constraints. The critic request used four nullable objects, nested citation arrays and five narrative notes, alongside its investigation tool. Vertex documents schema complexity and large array limits as possible causes of HTTP 400. Those features are plausible contributors to the verifier failure. [Vertex structured output guidance](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/capabilities/control-generated-output)
+
+The verifier and critic now send compact response schemas with inline definitions and simple types, enums, required properties and nullable branches. The SDK still validates every response against the full local Pydantic model. The generation harness still requires exact passage coverage, semantic fidelity, independently cited proof, and a passing narrative review. The critic retains its tool declaration and scoped investigation. Mock transport checks cover this request shape, and provider acceptance still requires the bounded live probe.
+
+Review reports classify actionable HTTP 400s as `provider_schema_rejected`, `provider_invalid_parameters`, or `provider_unsupported_configuration`. A generic provider rejection remains `provider_bad_request`. These categories use only recognized signals from the provider error and never include its text. Writer reports identify duplicate or unauthorized keys, blank text, changed quotes, or specific missing rewrite types.
+
+## Isolate the factual verifier after budget approval
+
+The probe sends two synthetic records through the same verifier transport, response schema and local validator. The model must approve an equivalent paraphrase and flag a changed quantity. It sends no playable case, draft, or investigation tools. It uses one request, a 30-second deadline and the existing extended verifier transport cap. A rejected request or unexpected verdict exits nonzero with a redacted JSON report.
+
+```sh
+uv run python -m evaluation.v2_generation_eval --live --verifier-only \
+  --samples 1 --max-calls 1 --max-tokens 1051000 \
+  --timeout-profile extended --deadline 30
+```
+
 ## Offline regression
 
 ```sh

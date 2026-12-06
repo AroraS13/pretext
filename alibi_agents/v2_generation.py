@@ -16,7 +16,7 @@ from agents import Agent, MaxTurnsExceeded, ModelBehaviorError, ModelRefusalErro
 from agents.exceptions import ModelTimeoutError
 from agents.retry import ModelRetrySettings
 from agents.usage import Usage
-from openai import APIConnectionError, APIStatusError, APITimeoutError
+from openai import APITimeoutError
 from pydantic import ValidationError
 
 from alibi.v2.contracts import CaseDefinition, GenerationOutcome, TraceEvent
@@ -31,10 +31,11 @@ from alibi_agents.v2_generation_creative import compile_creative
 from alibi_agents.v2_generation_draft import ARCHITECT_INSTRUCTIONS, MysteryDraft
 from alibi_agents.v2_generation_templates import CHARACTERS
 from alibi_agents.v2_generation_writer import (
-    DRAFT_AUDIT_INSTRUCTIONS, WRITER_INSTRUCTIONS, DraftIssue, GenerationFidelityVerdict, PresentationOverlay,
-    apply_overlay, fact_packets,
+    DRAFT_AUDIT_INSTRUCTIONS, WRITER_INSTRUCTIONS, DraftIssue, GenerationFidelityVerdict, OverlayError,
+    PresentationOverlay, apply_overlay, fact_packets,
 )
-from alibi_agents.v2_narrative_fidelity import FIDELITY_INSTRUCTIONS, FidelityVerdict, assess_fidelity
+from alibi_agents.v2_generation_vertex import ReviewOutputSchema, provider_failure
+from alibi_agents.v2_narrative_fidelity import FIDELITY_INSTRUCTIONS, FidelityPassage, FidelityVerdict, assess_fidelity
 from alibi_agents.v2_narrative_review import NARRATIVE_RUBRIC, NarrativeFailure, review_narrative
 
 logger = logging.getLogger(__name__)
@@ -165,8 +166,9 @@ class Stage:
             extra_args={**(settings.extra_args or {}), "timeout": self.provider_timeout_seconds,
                         "num_retries": 0, "max_retries": 0},
         )
+        output_type = ReviewOutputSchema(schema) if self.role in {"verifier", "critic"} else schema
         agent = Agent(name=self.role, model=model, model_settings=settings, instructions=instructions,
-                      output_type=schema, tools=list(tools))
+                      output_type=output_type, tools=list(tools))
         wrapper = RunContextWrapper(context=context, usage=self.usage)
 
         async def run_sdk():
@@ -265,16 +267,21 @@ class Revision(ValueError):
         self.rewrite = rewrite
 
 
-def provider_failure(error: Exception) -> str:
-    if isinstance(error, APIConnectionError):
-        return "provider_connection"
-    if isinstance(error, APIStatusError):
-        status = error.status_code
-        return {
-            400: "provider_bad_request", 401: "provider_authentication", 403: "provider_permission",
-            404: "provider_model_or_endpoint", 429: "provider_rate_limit",
-        }.get(status, "provider_server_error" if status >= 500 else "provider_status_error")
-    return "runtime_failure"
+async def verify_presentation(
+    factory: ModelFactory, stage: Stage, passages: tuple[FidelityPassage, ...], architect_fragments: dict | None,
+) -> GenerationFidelityVerdict:
+    audit = DRAFT_AUDIT_INSTRUCTIONS if architect_fragments is not None else (
+        "This transport probe supplies synthetic records only, without an architecture to review. "
+        "Set draft_issue to null and evaluate the passages below.\n"
+    )
+    return await stage.run(
+        factory, json.dumps({
+            "mechanism": MECHANISM if architect_fragments is not None else None,
+            "architect_fragments": architect_fragments,
+            "passages": [passage.model_dump() for passage in passages],
+        }, ensure_ascii=False),
+        None, instructions=audit + FIDELITY_INSTRUCTIONS, schema=GenerationFidelityVerdict,
+    )
 
 
 class V2Generator:
@@ -357,9 +364,9 @@ class V2Generator:
                 )
                 try:
                     candidate = apply_overlay(canonical, packets, overlay)
-                except ValueError as error:
+                except OverlayError as error:
                     attempt.fidelity = "invalid_overlay"
-                    raise Revision("invalid_overlay", feedback={"issue": str(error)}, rewrite=True) from None
+                    raise Revision(error.code, feedback={"issue": str(error)}, rewrite=True) from None
                 run.record(stage, "validated")
 
                 stage = self.start_stage("verifier", timeouts, deadline)
@@ -369,13 +376,8 @@ class V2Generator:
                 async def verify(passages):
                     nonlocal draft_issue, verifier_failure
                     try:
-                        verdict = await stage.run(
-                            self.model_factory, json.dumps({
-                                "mechanism": MECHANISM, "architect_fragments": draft.model_dump(exclude={"culprit"}),
-                                "passages": [passage.model_dump() for passage in passages],
-                            }, ensure_ascii=False),
-                            None, instructions=DRAFT_AUDIT_INSTRUCTIONS + FIDELITY_INSTRUCTIONS,
-                            schema=GenerationFidelityVerdict,
+                        verdict = await verify_presentation(
+                            self.model_factory, stage, passages, draft.model_dump(exclude={"culprit"}),
                         )
                     except REJECTED_OUTPUT:
                         raise ValueError("Invalid fidelity verdict") from None

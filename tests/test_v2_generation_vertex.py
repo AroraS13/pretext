@@ -2,10 +2,12 @@
 
 import asyncio
 import json
+import logging
 from random import Random
 
 import httpx
 import pytest
+from agents import ModelBehaviorError
 
 from alibi.v2.engine import GameSession
 from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL
@@ -13,12 +15,13 @@ from alibi_agents.v2_critic import CriticInvestigation, NarrativeCriticVerdict
 from alibi_agents.v2_generation import EXTENDED_TIMEOUTS, MAX_OUTPUT, SYNCHRONOUS_TIMEOUTS
 from alibi_agents.v2_generation_creative import compile_creative
 from alibi_agents.v2_generation_draft import MysteryDraft
+from alibi_agents.v2_generation_vertex import ReviewOutputSchema
 from alibi_agents.v2_generation_writer import (
     GenerationFidelityVerdict, PresentationOverlay, apply_overlay, fact_packets,
 )
 from evaluation.live_budget import INPUT_TOKEN_RESERVATION, BudgetedModel, LiveBudget
 from evaluation.v2_generation_creative_fixtures import DRAFTS, mock_fidelity, mock_writer_edits, walkthrough
-from evaluation.v2_generation_eval import compare_writers, live_eval, main
+from evaluation.v2_generation_eval import compare_writers, live_eval, main, verifier_probe
 from evaluation.v2_generation_fixtures import investigation_steps
 from evaluation.v2_narrative_fixtures import mock_narrative_verdict
 from test_generation_vertex import vertex_http, vertex_reply
@@ -32,6 +35,21 @@ def replies_for(case, premise):
     gold = walkthrough(premise)
     steps = investigation_steps(gold, survey, mock_narrative_verdict(gold.verdict(), survey))
     return [json.dumps({"edits": edits}), json.dumps(mock_fidelity(edits)), *steps]
+
+
+def assert_compact_wire_schema(schema):
+    assert schema["type"] == "object" and schema["additionalProperties"] is False
+
+    def walk(node):
+        assert set(node) <= {"type", "properties", "required", "additionalProperties", "enum", "items", "anyOf"}
+        for child in node.get("properties", {}).values():
+            walk(child)
+        for child in node.get("anyOf", []):
+            walk(child)
+        if "items" in node:
+            walk(node["items"])
+
+    walk(schema)
 
 
 @pytest.mark.parametrize(("critic_model", "timeouts", "stage_seconds", "provider_seconds"), [
@@ -89,22 +107,50 @@ def test_v2_structured_generation_and_batched_critic_use_verified_vertex_route(
         assert settings.retry.max_retries == 0 and settings.extra_args["num_retries"] == 0
         body = json.loads(request.content)
         config = body["generationConfig"]
-        assert set(config["response_json_schema"]["properties"]) == set(schema.model_fields)
+        wire_schema = config["response_json_schema"]
+        assert set(wire_schema["properties"]) == set(schema.model_fields)
+        assert config["response_mime_type"] == "application/json" and "response_schema" not in config
         assert config["max_output_tokens"] == MAX_OUTPUT[role]
         assert config["thinkingConfig"] == {"thinkingLevel": "MINIMAL" if role == "generator" else "LOW"}
         payload = json.dumps(body["contents"], ensure_ascii=False)
         assert case.crime.reconstruction not in payload
         if role == "critic":
-            assert [item["name"] for tool in body["tools"] for item in tool["function_declarations"]] == ["investigate"]
+            assert_compact_wire_schema(wire_schema)
+            properties = wire_schema["properties"]
+            theory, nullable = properties["theory"]["anyOf"]
+            assert set(theory["required"]) == {"suspect_id", "method_id", "motive_id"}
+            assert nullable == {"type": "null"}
+            for axis in ("who", "how", "why"):
+                finding, nullable = properties[axis]["anyOf"]
+                assert finding["properties"]["citations"] == {"type": "array", "items": {"type": "string"}}
+                assert set(finding["required"]) == {"citations", "deduction"} and nullable == {"type": "null"}
+            note = properties["narrative"]["properties"]["notes"]["items"]
+            assert set(note["required"]) == {"criterion", "impact", "reference", "excerpt", "observation", "revision"}
+            declaration, = [item for tool in body["tools"] for item in tool["function_declarations"]]
+            assert declaration["name"] == "investigate"
+            parameters = declaration["parameters"]
+            assert set(parameters["required"]) == {"locks", "interviews"}
+            assert parameters["properties"]["locks"]["maxItems"] == 2
+            assert parameters["properties"]["interviews"]["maxItems"] == 8
             if index == 3:
                 assert "display_trace" not in payload and "objection_account" not in payload
             if index == 4:
                 assert "display_trace" in payload and "objection_account" not in payload
             if index == 5:
                 assert "objection_account" in payload
+        if role == "generator":
+            assert "$defs" in wire_schema and wire_schema["properties"]["guests"]["maxItems"] == 4
         if role == "writer":
+            assert wire_schema["properties"]["edits"]["maxItems"] == 16
             assert "display_trace" not in payload and premise.exposure not in payload
         if role == "verifier":
+            assert_compact_wire_schema(wire_schema)
+            properties = wire_schema["properties"]
+            finding = properties["findings"]["items"]
+            assert set(finding["required"]) == {"key", "issue", "reason"}
+            assert finding["properties"]["reason"] == {"anyOf": [{"type": "string"}, {"type": "null"}]}
+            issue, nullable = properties["draft_issue"]["anyOf"]
+            assert set(issue["required"]) == {"field", "correction"} and nullable == {"type": "null"}
             assert "display_trace" not in payload and "archive_letter" not in payload
 
 
@@ -168,3 +214,97 @@ def test_extended_architect_timeout_preserves_unsettled_reservation(monkeypatch,
     assert not stage["requests"] and not stage["input_tokens"] and not stage["output_tokens"]
     assert not case_path.exists()
     assert private not in json.dumps(report) and private not in caplog.text
+
+
+
+@pytest.mark.parametrize(("message", "field", "expected"), [
+    ("The specified schema produces a constraint that has too many states for serving.", None,
+     "provider_schema_rejected"),
+    ("Request rejected.", "generationConfig.responseJsonSchema.properties.findings", "provider_schema_rejected"),
+    ("Request rejected.", "generation_config.temperature", "provider_invalid_parameters"),
+    ("Invalid JSON payload received. Unknown name in generation_config.", None, "provider_invalid_parameters"),
+    ("Function calling with a response mime type is unsupported.", None, "provider_unsupported_configuration"),
+    ("Request contains an invalid argument.", None, "provider_bad_request"),
+])
+def test_redacted_vertex_bad_request_classification(monkeypatch, vertex_http, caplog, message, field, expected):
+    caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
+    requests, _, replies = vertex_http
+    monkeypatch.setattr("alibi_agents.v2_generation.SystemRandom", lambda: Random(9))
+    premise = DRAFTS[0]
+    case = compile_creative(premise, Random(9))
+    replies.extend(map(vertex_reply, [premise.model_dump_json(), replies_for(case, premise)[0]]))
+    sentinel = "PRIVATE_400_SENTINEL"
+    response = {"code": 400, "status": "INVALID_ARGUMENT", "message": f"{message} {sentinel}"}
+    if field:
+        response["details"] = [{"@type": "type.googleapis.com/google.rpc.BadRequest",
+                                "fieldViolations": [{"field": field, "description": sentinel}]}]
+    replies.append((400, {"error": response}))
+    report = asyncio.run(live_eval(1, LiveBudget(8, 1_200_000), timeouts=EXTENDED_TIMEOUTS))
+    stage = report["runs"][0]["stages"][-1]
+    assert stage["stage"] == "verifier" and stage["reason"] == expected
+    assert report["runs"][0]["source"] == "fallback"
+    assert len(requests) == report["budget"]["calls_started"] == 3 and not stage["requests"]
+    assert "reason=" + expected in caplog.text
+    assert sentinel not in caplog.text and sentinel not in json.dumps(report)
+
+
+def test_simplified_response_schema_keeps_strict_pydantic_validation():
+    verifier = ReviewOutputSchema(GenerationFidelityVerdict)
+    critic = ReviewOutputSchema(NarrativeCriticVerdict)
+    with pytest.raises(ModelBehaviorError):
+        verifier.validate_json(json.dumps({"findings": [], "draft_issue": None}))
+    with pytest.raises(ModelBehaviorError):
+        verifier.validate_json(json.dumps({
+            "findings": [{"key": "invalid key", "issue": "altered_fact", "reason": "short"}], "draft_issue": None,
+        }))
+    with pytest.raises(ModelBehaviorError):
+        verifier.validate_json(json.dumps({
+            "findings": [{"key": "briefing", "issue": "faithful", "reason": None}],
+            "draft_issue": {"field": "plot", "correction": "too short", "extra": True},
+        }))
+    with pytest.raises(ModelBehaviorError):
+        critic.validate_json(json.dumps({
+            "issue": "none", "theory": None, "who": {"deduction": "The cited evidence proves it.", "citations": []},
+            "how": None, "why": None, "narrative": {"notes": []},
+        }))
+
+
+@pytest.mark.parametrize("alteration", ["accepted", "misgraded", "invalid_verdict"])
+def test_verifier_only_cli_uses_one_synthetic_request(monkeypatch, vertex_http, capsys, alteration):
+    requests, _, replies = vertex_http
+    findings = [
+        {"key": "evidence:delivery_memo", "issue": "faithful", "reason": None},
+        {"key": "evidence:supply_receipt", "issue": "altered_fact", "reason": "The number of folders changed."},
+    ]
+    if alteration == "misgraded":
+        findings[1].update(issue="faithful", reason=None)
+    if alteration == "invalid_verdict":
+        findings[1]["reason"] = "short"
+    replies.append(vertex_reply(json.dumps({"findings": findings, "draft_issue": None})))
+    monkeypatch.setattr("sys.argv", [
+        "v2_generation_eval", "--live", "--verifier-only", "--samples", "1", "--max-calls", "1",
+        "--max-tokens", "1051000", "--timeout-profile", "extended", "--deadline", "30",
+    ])
+    assert main() == (0 if alteration == "accepted" else 1)
+    report = json.loads(capsys.readouterr().out)
+    assert report["passed"] == (alteration == "accepted")
+    assert report["mode"] == "live_verifier_probe" and report["budget"]["calls_started"] == len(requests) == 1
+    if alteration != "accepted":
+        assert report["stage"]["reason"] == ("probe_mismatch" if alteration == "misgraded" else "invalid_review")
+    body = json.loads(requests[0].content)
+    schema = body["generationConfig"]["response_json_schema"]
+    assert schema == ReviewOutputSchema(GenerationFidelityVerdict).json_schema()
+    assert_compact_wire_schema(schema)
+    assert "tools" not in body
+    user = json.loads(next(part["text"] for content in body["contents"] for part in content["parts"]
+                           if part.get("text", "").startswith("{")))
+    assert user["architect_fragments"] is None and user["mechanism"] is None
+    assert [passage["key"] for passage in user["passages"]] == ["evidence:delivery_memo", "evidence:supply_receipt"]
+    assert "The number of folders changed" not in json.dumps(report)
+
+
+def test_verifier_probe_does_not_dispatch_an_unreserved_request(vertex_http):
+    requests, _, _ = vertex_http
+    report = asyncio.run(verifier_probe(LiveBudget(1, 10), timeouts=EXTENDED_TIMEOUTS))
+    assert not requests and not report["passed"]
+    assert report["budget"]["calls_started"] == 0 and report["budget"]["denied"] == 1

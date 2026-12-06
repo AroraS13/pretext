@@ -130,8 +130,14 @@ async def assess_fidelity(
         return FidelityAssessment("invalid_review")
     except Exception:
         return FidelityAssessment("unavailable")
+    return assess_findings(passages, verdict)
+
+
+def assess_findings(passages: tuple[FidelityPassage, ...], verdict: FidelityVerdict) -> FidelityAssessment:
+    """Require one consistent finding per supplied passage."""
+    expected = {passage.key for passage in passages}
     findings = tuple(verdict.findings)
-    if len(findings) != len(changed) or {item.key for item in findings} != changed:
+    if len(findings) != len(passages) or {item.key for item in findings} != expected:
         return FidelityAssessment("invalid_review")
     if any((item.issue == "faithful") != (item.reason is None) for item in findings):
         return FidelityAssessment("invalid_review")

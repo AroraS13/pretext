@@ -15,11 +15,13 @@ from alibi.v2.contracts import Gate, Rule
 from alibi.v2.validation import validate_case
 from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, MODEL_TIMEOUT_ERRORS
 from alibi_agents.v2_generation import (
-    EXTENDED_TIMEOUTS, SYNCHRONOUS_TIMEOUTS, GenerationRun,
-    V2Generator, generation_model, provider_failure, save_pregenerated,
+    EXTENDED_TIMEOUTS, REJECTED_OUTPUT, SYNCHRONOUS_TIMEOUTS, GenerationRun,
+    V2Generator, generation_model, save_pregenerated, verify_presentation,
 )
 from alibi_agents.v2_generation_creative import compile_creative
+from alibi_agents.v2_generation_vertex import provider_failure
 from alibi_agents.v2_generation_writer import fact_packets
+from alibi_agents.v2_narrative_fidelity import FidelityPassage, assess_findings
 from alibi_agents.v2_generation_case import compile_mystery
 from evaluation.live_budget import BudgetedModel, LiveBudget, require_budgeted_model
 
@@ -202,6 +204,63 @@ async def compare_writers(budget: LiveBudget, *, timeouts=SYNCHRONOUS_TIMEOUTS, 
     return report
 
 
+async def verifier_probe(budget: LiveBudget, *, timeouts=SYNCHRONOUS_TIMEOUTS, rates=None):
+    """Send the production verifier schema and two synthetic comparisons in a single request."""
+    if budget.max_calls != 1 or budget.max_tokens is None or budget.max_tokens < 1:
+        raise ValueError("The verifier probe requires a one-call budget and a positive token limit")
+    model, settings = generation_model("verifier")
+    require_budgeted_model(model)
+    wrapped = BudgetedModel(model, budget)
+
+    def factory(_role):
+        return wrapped, settings
+
+    verifier = V2Generator(factory)
+    stage = verifier.start_stage("verifier", timeouts, monotonic() + timeouts.deadline)
+    run = GenerationRun()
+    passages = (
+        FidelityPassage(key="evidence:delivery_memo", source="The parcel arrived on Monday and was left unopened.",
+                        candidate="The parcel was left unopened when it arrived on Monday."),
+        FidelityPassage(key="evidence:supply_receipt", source="The receipt lists three paper folders.",
+                        candidate="The receipt lists four paper folders."),
+    )
+    checks = {}
+    try:
+        verdict = await verify_presentation(factory, stage, passages, None)
+    except REJECTED_OUTPUT:
+        run.record(stage, "rejected", "invalid_review")
+    except MODEL_TIMEOUT_ERRORS:
+        run.record(stage, "unavailable", "timeout")
+    except Exception as error:
+        run.record(stage, "unavailable", provider_failure(error))
+    else:
+        assessment = assess_findings(passages, verdict)
+        issues = {item.key: item.issue for item in assessment.findings}
+        checks = {
+            "one_valid_finding_per_passage": assessment.status == "semantic_rejection",
+            "equivalent_wording_accepted": issues.get(passages[0].key) == "faithful",
+            "changed_quantity_rejected": issues.get(passages[1].key) in {"altered_fact", "contradiction"},
+            "draft_issue_absent": verdict.draft_issue is None,
+        }
+        passed = all(checks.values())
+        run.record(stage, "review_passed" if passed else "rejected", None if passed else "probe_mismatch")
+
+    metric = asdict(run.metrics[0])
+    rate = (rates or {}).get(model.model)
+    if rate and metric["requests"]:
+        metric["estimated_reported_cost_usd"] = (
+            metric["input_tokens"] * rate[0] + metric["output_tokens"] * rate[1]
+        ) / 1_000_000
+    return {
+        "mode": "live_verifier_probe",
+        "model": model.model,
+        "stage": metric,
+        "passed": bool(checks) and all(checks.values()),
+        "checks": checks,
+        "budget": asdict(budget),
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", help="Use billable Vertex requests after owner approval.")
@@ -211,7 +270,10 @@ def main() -> int:
     parser.add_argument("--timeout-profile", choices=tuple(TIMEOUT_PROFILES), default="synchronous",
                         help="Use extended stage and provider limits for evaluation or pre-generation.")
     parser.add_argument("--deadline", type=float, help="Shorten the profile's overall generation deadline.")
-    parser.add_argument("--compare-writers", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--compare-writers", action="store_true")
+    modes.add_argument("--verifier-only", action="store_true",
+                       help="Send one synthetic, case-free request through the factual verifier.")
     parser.add_argument("--save-case", type=Path, help="New private path for one accepted generated case.")
     parser.add_argument("--save-arms", type=Path, help="Existing private directory for accepted comparison arms.")
     parser.add_argument("--rates", type=Path, help="JSON keyed by exact model ID, with [input, output] USD per million.")
@@ -225,6 +287,8 @@ def main() -> int:
             if not 0 < args.deadline <= timeouts.deadline:
                 parser.error(f"--deadline must be positive and at most {timeouts.deadline:g} seconds for this profile")
             timeouts = replace(timeouts, deadline=args.deadline)
+        if args.verifier_only and (args.samples != 1 or args.max_calls != 1 or args.save_case or args.save_arms):
+            parser.error("--verifier-only requires --samples 1 and --max-calls 1 and does not save cases")
         if (args.compare_writers or args.save_case) and args.samples != 1:
             parser.error("A saved case or writer comparison requires one sample")
         if (args.compare_writers and args.save_case) or (args.save_arms and not args.compare_writers):
@@ -245,7 +309,10 @@ def main() -> int:
         except (OSError, ValueError):
             parser.error("--rates must contain JSON model IDs mapped to two positive USD rates")
         budget = LiveBudget(args.max_calls, args.max_tokens)
-        if args.compare_writers:
+        if args.verifier_only:
+            report = asyncio.run(verifier_probe(budget, timeouts=timeouts, rates=rates))
+            passed = report["passed"]
+        elif args.compare_writers:
             report = asyncio.run(compare_writers(budget, timeouts=timeouts, output_dir=args.save_arms, rates=rates))
             passed = len(report["runs"]) == 2 and all(item["source"] == "generated" for item in report["runs"])
         else:
@@ -253,7 +320,7 @@ def main() -> int:
             passed = report["generated"] == args.samples
         passed = passed and not report["budget"]["accounting_failed"] and not report["budget"]["denied"]
     else:
-        if args.compare_writers or any(value is not None for value in (
+        if args.verifier_only or args.compare_writers or any(value is not None for value in (
             *bounds, args.deadline, args.save_case, args.save_arms, args.rates,
         )):
             parser.error("Live options require --live")
