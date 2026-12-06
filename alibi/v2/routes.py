@@ -1,13 +1,16 @@
 """Shared V2 router and injection points for downstream runtimes."""
 import asyncio
 import logging
+from time import monotonic
 
 from fastapi import APIRouter, HTTPException
+from pydantic import ValidationError
 
 from alibi.v2.contracts import (
     AccusationRequest, Casebook, DirectorDecision, DirectorRunner, EventResponseRequest, GameView,
-    GenerationOutcome, Generator, HintRequest, HintResponse, InspectRequest, InterrogateRequest,
-    InterrogateResponse, MoveRequest, SuspectDecision, SuspectRunner, TraceEvent, UnlockRequest,
+    GenerationOutcome, Generator, HintRequest, HintResponse, InspectRequest, InterviewFailure,
+    InterviewRuntimeError, InterrogateRequest, InterrogateResponse, MoveRequest, SuspectDecision,
+    SuspectRunner, TraceEvent, UnlockRequest, WordingVerdict, WordingVerifier,
 )
 from alibi.v2.demo import scripted_director, scripted_suspect, starter_fallback
 from alibi.v2.engine import GameError, GameSession, ReplyRejected, SessionStore
@@ -19,8 +22,22 @@ DIRECTOR_TIMEOUT = 10
 GENERATOR_TIMEOUT = 75
 
 
+async def run_interview_stage(runtime, context, output_type):
+    try:
+        return output_type.model_validate(await runtime(context))
+    except InterviewRuntimeError:
+        raise
+    except TimeoutError:
+        raise InterviewRuntimeError(InterviewFailure(code="timeout")) from None
+    except ValidationError:
+        raise InterviewRuntimeError(InterviewFailure(code="invalid_output")) from None
+    except Exception:
+        raise InterviewRuntimeError(InterviewFailure(code="unavailable")) from None
+
+
 def create_router(store: SessionStore, *, generator: Generator = starter_fallback,
-                  suspect: SuspectRunner = scripted_suspect, director: DirectorRunner = scripted_director) -> APIRouter:
+                  suspect: SuspectRunner = scripted_suspect, director: DirectorRunner = scripted_director,
+                  wording_verifier: WordingVerifier | None = None) -> APIRouter:
     router = APIRouter(prefix="/api/v2/sessions")
     modes = {
         "interview_mode": "scripted" if suspect is scripted_suspect else "agent",
@@ -91,24 +108,41 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
     async def interrogate(session_id: str, request: InterrogateRequest):
         session = store.get(session_id)
         revision, context = session.suspect_context(request)
-        try:
-            choice = SuspectDecision.model_validate(
-                await asyncio.wait_for(suspect(context), SUSPECT_TIMEOUT)
+        started = monotonic()
+        stage = "runner"
+
+        async def review_wording(review):
+            nonlocal stage
+            stage = "verifier"
+            return await run_interview_stage(wording_verifier, review, WordingVerdict)
+
+        async def interview():
+            nonlocal stage
+            decision = await run_interview_stage(suspect, context, SuspectDecision)
+            stage = "validation"
+            return await session.review_and_apply_decision(
+                request, decision, revision, review_wording if wording_verifier is not None else None,
             )
-        except TimeoutError:
-            logger.warning("V2 interview timed out")
-            raise HTTPException(504, "The interview timed out. Please try again.") from None
-        except Exception:
-            logger.warning("V2 interview failed or reply was invalid")
+
+        try:
+            turn, recorded = await asyncio.wait_for(interview(), SUSPECT_TIMEOUT)
+        except (InterviewRuntimeError, TimeoutError, ReplyRejected) as error:
+            usage = None
+            if isinstance(error, InterviewRuntimeError):
+                failure = error.failure
+                code, usage = failure.code, failure.usage
+            elif isinstance(error, ReplyRejected):
+                code = error.code
+            else:
+                code = "timeout"
+            logger.warning(
+                "V2 interview failure stage=%s code=%s elapsed_ms=%d usage=%s",
+                stage, code, round((monotonic() - started) * 1000),
+                usage.model_dump() if usage is not None else None,
+            )
+            if code == "timeout":
+                raise HTTPException(504, "The interview timed out. Please try again.") from None
             raise HTTPException(502, "The suspect’s reply could not be verified. Please try again.") from None
-        with session.lock:
-            before = len(session.recorded)
-            try:
-                turn = session.apply_decision(request, choice, revision)
-            except ReplyRejected as error:
-                logger.warning("V2 interview decision rejected")
-                raise HTTPException(502, str(error)) from None
-            recorded = len(session.recorded) > before
         if recorded:
             await direct(session)
         return InterrogateResponse(turn=turn, view=session.view())

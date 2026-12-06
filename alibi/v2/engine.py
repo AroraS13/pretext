@@ -3,13 +3,14 @@ from collections import deque
 from dataclasses import dataclass
 from threading import RLock
 from time import monotonic
+from typing import Literal
 from uuid import uuid4
 
 from alibi.v2.contracts import (
     AccusationRequest, Casebook, CaseDefinition, ClaimLine, DirectorContext, DirectorDecision,
     DirectorOption, EventResponseRequest, GameView, HintResponse, InterrogateRequest, InterviewTurn,
     Progress, PublicClaim, PublicEvent, PublicEvidence, PublicObject, PublicResult, SuspectContext,
-    SuspectDecision, Theory, UnlockRequest,
+    SuspectDecision, Theory, UnlockRequest, WordingRejection, WordingReview, WordingVerdict, WordingVerifier,
 )
 from alibi.v2.reference import reference_case
 from alibi.v2.validation import combination, indexed, validate_case
@@ -24,7 +25,11 @@ class GameError(ValueError):
 
 
 class ReplyRejected(GameError):
-    """A runner proposed an unauthorized combination of dialogue segments."""
+    """A proposed interview turn failed a deterministic check or wording review."""
+
+    def __init__(self, code: WordingRejection | Literal["selection", "verification_required", "claim_mismatch"]):
+        self.code = code
+        super().__init__("The suspect’s reply could not be verified. Please try again.")
 
 
 @dataclass(frozen=True)
@@ -181,6 +186,7 @@ class GameSession:
             history = self.history[request.suspect_id]
             return self.revision, SuspectContext(
                 character=self.characters[request.suspect_id], objective=profile.objective,
+                acquaintances=tuple(person for id, person in self.characters.items() if id in profile.relationships),
                 relationships=profile.relationships, question=request.question, phrases=profile.phrases,
                 presented_evidence=tuple(self.collected[id] for id in request.presented_evidence_ids),
                 presented_claims=tuple(self.recorded[id] for id in request.presented_claim_ids),
@@ -197,28 +203,74 @@ class GameSession:
         }
         selected = {(segment.kind, segment.id) for segment in decision.segments}
         if len(selected) != len(decision.segments) or any(id not in allowed[kind] for kind, id in selected):
-            raise ReplyRejected("The suspect’s reply could not be verified. Please try again.")
+            raise ReplyRejected("selection")
 
     def apply_decision(self, request: InterrogateRequest, decision: SuspectDecision,
                        revision: int) -> InterviewTurn:
+        """Apply an authored, segment-only reply, including the offline reference script."""
+        decision = SuspectDecision.model_validate(decision)
+        if decision.wording is not None:
+            raise ReplyRejected("verification_required")
+        turn, _ = self._commit_interview(request, decision, revision)
+        return turn
+
+    async def review_and_apply_decision(
+        self, request: InterrogateRequest, decision: SuspectDecision, revision: int,
+        verifier: WordingVerifier | None = None,
+    ) -> tuple[InterviewTurn, bool]:
+        """Review exact wording outside the lock, then commit only if the snapshot is still current."""
+        decision = SuspectDecision.model_validate(decision)
+        if decision.wording is not None:
+            if verifier is None:
+                raise ReplyRejected("verification_required")
+            with self.lock:
+                context, claim_ids, _ = self._check_interview(request, decision, revision)
+                review = WordingReview(
+                    wording=decision.wording, character=context.character, acquaintances=context.acquaintances,
+                    relationships=context.relationships, question=context.question,
+                    prior_questions=tuple(turn.question for turn in context.history),
+                    selected_claims=tuple(line for line in context.allowed_claims if line.id in claim_ids),
+                    own_claims=context.own_claims, presented_evidence=context.presented_evidence,
+                    presented_claims=context.presented_claims,
+                )
+            verdict = WordingVerdict.model_validate(await verifier(review))
+            if verdict.rejection is not None:
+                raise ReplyRejected(verdict.rejection)
+            if sorted(verdict.expressed_claim_ids) != sorted(claim_ids):
+                raise ReplyRejected("claim_mismatch")
+        return self._commit_interview(request, decision, revision, verified_wording=decision.wording)
+
+    def _check_interview(
+        self, request: InterrogateRequest, decision: SuspectDecision, revision: int,
+    ) -> tuple[SuspectContext, tuple[str, ...], set[str]]:
+        self._open()
+        if revision != self.revision:
+            raise GameError("The case changed during this interview. Please try again.")
+        _, context = self.suspect_context(request)
+        self.validate_decision(context, decision)
+        profile = self.profiles[request.suspect_id]
+        claim_ids = tuple(segment.id for segment in decision.segments if segment.kind == "claim")
+        superseded = {old for claim in profile.claims if claim.id in claim_ids for old in claim.supersedes}
+        if superseded.intersection(claim_ids):
+            raise ReplyRejected("contradiction")
+        return context, claim_ids, superseded
+
+    def _commit_interview(
+        self, request: InterrogateRequest, decision: SuspectDecision, revision: int, *,
+        verified_wording: str | None = None,
+    ) -> tuple[InterviewTurn, bool]:
         with self.lock:
-            self._open()
-            if revision != self.revision:
-                raise GameError("The case changed during this interview. Please try again.")
-            _, context = self.suspect_context(request)
-            self.validate_decision(context, decision)
+            _, claim_ids, superseded = self._check_interview(request, decision, revision)
             profile = self.profiles[request.suspect_id]
             claims = indexed(profile.claims)
-            phrases = indexed(profile.phrases)
-            claim_ids = tuple(s.id for s in decision.segments if s.kind == "claim")
-            superseded = {old for id in claim_ids for old in claims[id].supersedes}
-            if superseded.intersection(claim_ids):
-                raise ReplyRejected("The suspect’s reply could not be verified. Please try again.")
-            lines = {"claim": claims, "phrase": phrases}
+            reply = verified_wording
+            if reply is None:
+                lines = {"claim": claims, "phrase": indexed(profile.phrases)}
+                reply = " ".join(lines[s.kind][s.id].text for s in decision.segments)
+            new_claim = not set(claim_ids) <= self.recorded.keys()
             self.interviews += 1
             turn = InterviewTurn(sequence=self.interviews, suspect_id=request.suspect_id, question=request.question,
-                                 reply=" ".join(lines[s.kind][s.id].text for s in decision.segments),
-                                 attitude=decision.attitude, claim_ids=claim_ids)
+                                 reply=reply, attitude=decision.attitude, claim_ids=claim_ids)
             for id in claim_ids:
                 if id not in self.recorded:
                     self.recorded[id] = PublicClaim(id=id, suspect_id=request.suspect_id,
@@ -227,7 +279,7 @@ class GameSession:
                 self.recorded[old] = self.recorded[old].model_copy(update={"superseded": True})
             self.history[request.suspect_id].append(turn)
             self._changed()
-            return turn
+            return turn, new_claim
 
     def reserve_director(self) -> DirectorTicket | None:
         with self.lock:

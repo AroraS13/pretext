@@ -1,7 +1,7 @@
 """V2 wire types and server-side authoring and runtime interfaces."""
 from typing import Annotated, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 Version = Literal["2.0"]
 SuspectID = Literal["curator", "collector", "butler", "investor"]
@@ -10,6 +10,7 @@ Source = Literal["handcrafted", "generated", "fallback"]
 Attitude = Literal["neutral", "guarded", "defensive", "cooperative"]
 ID = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,47}$")]
 Question = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+DialogueText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 References = Annotated[list[ID], Field(max_length=8)]
 Citations = Annotated[list[ID], Field(max_length=48)]
 
@@ -310,6 +311,7 @@ class ClaimLine(Model):
 
 class SuspectContext(Model):
     character: Character
+    acquaintances: tuple[Character, ...] = ()
     objective: str
     relationships: dict[ParticipantID, str]
     question: Question
@@ -322,13 +324,80 @@ class SuspectContext(Model):
 
 
 class DialogueSegment(Model):
+    model_config = ConfigDict(revalidate_instances="always")
+
     kind: Literal["claim", "phrase"]
     id: ID
 
 
 class SuspectDecision(Model):
-    segments: Annotated[tuple[DialogueSegment, ...], Field(min_length=1, max_length=4)]
+    model_config = ConfigDict(revalidate_instances="always")
+
+    segments: Annotated[tuple[DialogueSegment, ...], Field(max_length=4)] = ()
     attitude: Attitude = "neutral"
+    wording: DialogueText | None = None
+
+    @model_validator(mode="after")
+    def require_reply(self):
+        if not self.segments and self.wording is None:
+            raise ValueError("A reply needs segments or wording.")
+        return self
+
+
+class WordingReview(Model):
+    """Scoped sources for reviewing the proposed wording. Questions are untrusted dialogue."""
+
+    wording: DialogueText
+    character: Character
+    acquaintances: tuple[Character, ...]
+    relationships: dict[ParticipantID, str]
+    question: Question
+    prior_questions: tuple[Question, ...]
+    selected_claims: tuple[ClaimLine, ...]
+    own_claims: tuple[PublicClaim, ...]
+    presented_evidence: tuple[PublicEvidence, ...]
+    presented_claims: tuple[PublicClaim, ...]
+
+
+WordingRejection = Literal[
+    "unsupported_assertion", "unauthorized_disclosure", "contradiction", "false_admission", "uncertain",
+]
+
+
+class WordingVerdict(Model):
+    model_config = ConfigDict(revalidate_instances="always")
+
+    rejection: WordingRejection | None
+    expressed_claim_ids: tuple[ID, ...] = Field(max_length=4)
+
+
+class WordingVerifier(Protocol):
+    async def __call__(self, review: WordingReview) -> WordingVerdict: ...
+
+
+class InterviewUsage(Model):
+    model_config = ConfigDict(revalidate_instances="always", strict=True)
+
+    requests: int = Field(ge=0)
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+
+
+class InterviewFailure(Model):
+    model_config = ConfigDict(revalidate_instances="always")
+
+    code: Literal[
+        "timeout", "unavailable", "invalid_output", "guardrail_rejected", "turn_limit", "budget_exhausted",
+    ]
+    usage: InterviewUsage | None = None
+
+
+class InterviewRuntimeError(RuntimeError):
+    """Carry only allowlisted diagnostic fields across the SDK integration boundary."""
+
+    def __init__(self, failure: InterviewFailure):
+        self.failure = InterviewFailure.model_validate(failure)
+        super().__init__("Interview runtime failed.")
 
 
 class DirectorOption(Model):

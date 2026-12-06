@@ -174,8 +174,8 @@ def reference_case() -> CaseDefinition:
             Knowledge(
                 suspect_id="curator", objective="Protect the museum’s reputation. Separate what you personally saw from speculation.",
                 concern="Crane left his security post to operate a recital hood he had failed to repair.",
-                relationships={"collector": "She knows you sometimes trade conservation work for recital help.",
-                               "investor": "Mercer paid for the exhibition. You resent his access to the loan records."},
+                relationships={"collector": "She values your advice about conservation.",
+                               "investor": "Mercer helped fund the exhibition. You keep the relationship professional."},
                 phrases=(Phrase(id="pause", text="Let me be precise."),
                          Phrase(id="deflect", text="I would prefer to speak to something I can verify.")),
                 claims=(
@@ -194,7 +194,7 @@ def reference_case() -> CaseDefinition:
                 ),
             ),
             Knowledge(
-                suspect_id="collector", objective="Keep the patron from hearing about the private stage performance unless evidence makes denial untenable.",
+                suspect_id="collector", objective="Keep private arrangements to yourself until faced with relevant evidence.",
                 concern="Ashford feared the patron would bar her from future loans for mocking the recital with a miniature performance.",
                 relationships={"curator": "Crane has caught you bending exhibition rules before. You still trust his eye for restoration.",
                                "investor": "Mercer treated your purchase offer as an insult."},
@@ -220,11 +220,11 @@ def reference_case() -> CaseDefinition:
                 ),
             ),
             Knowledge(
-                suspect_id="butler", objective="Protect the privacy of the wage petition while accounting for what you could see from your station.",
+                suspect_id="butler", objective="Protect staff privacy and be precise about what you could see from your station.",
                 concern="Wells asked the player to witness a wage petition after staff pay went missing.",
                 relationships={"curator": "Crane has defended the staff before. You would still contradict him if pressed.",
-                               "collector": "You left a clear path behind the screen when she asked for one.",
-                               "player": "You trusted this guest to witness the petition."},
+                               "collector": "You know her as a regular guest of the household.",
+                               "player": "You trust this guest to treat household business discreetly."},
                 phrases=(Phrase(id="pause", text="If you’re putting that on the record, please get it right."),
                          Phrase(id="deflect", text="I can only answer for what I saw.")),
                 claims=(
@@ -245,9 +245,9 @@ def reference_case() -> CaseDefinition:
             Knowledge(
                 suspect_id="investor", objective="Defend your account and steer the discussion toward the loan documents or other guests’ interests.",
                 concern="Mercer’s firm would have to repay a draw it could not cover if the collateral pledge failed.",
-                relationships={"curator": "He attended a signing as a favour, then refused to confirm title.",
-                               "collector": "You think her interest in replica dealers gives you cover.",
-                               "player": "You saw the guest take a sealed envelope before the recital."},
+                relationships={"curator": "You know him through your sponsorship of the exhibition.",
+                               "collector": "You and Ashford disagree about whether exhibitions need private backers.",
+                               "player": "You know the guest from this evening’s gathering."},
                 phrases=(Phrase(id="pause", text="You can understand how that might look."),
                          Phrase(id="deflect", text="I’m afraid I can’t oblige you on that point.")),
                 claims=(
