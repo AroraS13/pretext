@@ -364,6 +364,9 @@
 .ac-book-index { padding: 1rem; }
 .ac-book-index > p { color: var(--ac-muted); }
 .ac-book-index h4 { margin-bottom: .5rem; }
+.ac-book-search { display: flex; flex-wrap: wrap; gap: .4rem; align-items: end; margin-bottom: 1rem; }
+.ac-book-search label,
+.ac-book-search input { display: block; width: 100%; }
 .ac-book-page { background: var(--ac-wood); border-inline-start: 1px solid var(--ac-rule); padding: clamp(1rem, 3vw, 2rem); }
 .ac-book-page .ac-label:first-child { margin-top: 0; }
 
@@ -461,9 +464,9 @@
 .ac-theory label { color: var(--ac-brass); font: 1.2rem/1.45 Georgia, serif; }
 .ac-theory select { margin-top: .3rem; width: 100%; min-height: 44px; }
 
-.ac-proof { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: .8rem; }
-.ac-proof-list { border-color: var(--ac-rule); padding: .15rem .75rem .6rem; }
-.ac-proof-list legend { color: var(--ac-brass); padding-inline: .25rem; }
+.ac-proof { margin-bottom: .8rem; }
+.ac-proof-list { border: 1px solid var(--ac-rule); padding: .55rem .75rem; }
+.ac-proof-list > summary { color: var(--ac-brass); }
 .ac-proof-entry + .ac-proof-entry { border-top: 1px solid var(--ac-rule); }
 
 .ac-proof-entry label {
@@ -503,6 +506,9 @@
 .ac-theory-summary dt { color: var(--ac-brass); font: 1.04rem/1.4 Georgia, serif; }
 .ac-theory-summary dd { margin: .2rem 0 0; }
 .ac-finding { color: var(--ac-muted); }
+.ac-support-axis { border-top: 1px solid var(--ac-rule); padding-block: .55rem; }
+.ac-support-axis h5 { color: var(--ac-brass); font-size: 1rem; margin: 0; }
+.ac-support-axis p { margin: .35rem 0; }
 
 .alibi-case .ac-epilogue {
   padding: 0;

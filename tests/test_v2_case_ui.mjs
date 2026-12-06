@@ -111,12 +111,16 @@ async function screenshot(name, section = false) {
   await writeFile(join(screenshots, `${name}.jpg`), Buffer.from(data, "base64"));
 }
 
-async function chooseProof(ids, selector = "#panel") {
-  await ui((ids, selector) => {
-    for (const check of document.querySelectorAll(selector + " input[type=checkbox]")) {
-      if (check.checked !== ids.includes(check.value)) check.click();
+async function chooseProof(groups) {
+  await ui(groups => {
+    for (const [axis, ids] of Object.entries(groups)) {
+      const list = document.getElementById("ac-proof-" + axis);
+      list.open = true;
+      for (const check of list.querySelectorAll("input[type=checkbox]")) {
+        if (check.checked !== ids.includes(check.value)) check.click();
+      }
     }
-  }, ids, selector);
+  }, groups);
 }
 
 async function chooseReferences(ids, scope) {
@@ -182,6 +186,16 @@ async function bookRoundTrip() {
   });
   await press("Add connection");
   assert.match(await read(".ac-connection"), /Lantern cue sheet|Opening photograph/);
+  await click("#ac-linked");
+  assert.equal(await ui(() => document.querySelectorAll(".ac-record-list li").length), 2);
+  await click("#ac-unorganized");
+  assert.doesNotMatch(await read(".ac-book-index"), /Display cabinet/);
+  await click("#ac-all-records");
+  await ui(() => { document.querySelector("#ac-book-search").value = "Compare the clasp"; });
+  await press("Search", ".ac-book-search");
+  assert.equal(await ui(() => document.querySelectorAll(".ac-record-list li").length), 1);
+  assert.match(await read(".ac-record-list"), /Display cabinet/);
+  await press("Clear search", ".ac-book-search");
   await ui(() => document.querySelectorAll(".ac-record-list button")[1].click());
   await click("#ac-pin");
   await ui(() => document.querySelector(".ac-record-list:last-child button").click());
@@ -384,32 +398,41 @@ async function play({wrong = false, mobile = false} = {}) {
       }
     }, body, wrong);
     await click("#ac-review");
-    assert.match(await read(".ac-filing .ac-status"), /both physical evidence/);
-    await chooseProof([body.evidence_ids[0], body.claim_ids[0]]);
-    await click("#ac-review");
-    assert.match(await read("#notice"), /needs more support/);
-    assert.equal(await read(".ac-confirmation"), undefined);
+    await until(".ac-confirmation[open]");
+    assert.match(await read(".ac-support"), /Who · Insufficient support/);
+    assert.match(await read(".ac-confirmation"), /File with weak proof/);
     assert.equal(await read(".ac-reconstruction"), undefined);
-    await chooseProof([...body.evidence_ids, ...body.claim_ids]);
+    await press("Return to filing", ".ac-confirmation");
+
+    const proof = {
+      who: ["duet_cylinder", "passage_plan", "call_slip", "collector_call", "collector_crane"],
+      how: ["opening_plate", "display_case", "tray_log", "replica_invoice"],
+      why: wrong ? ["sale_notice"] : ["sale_notice", "safe_papers", "buyer_wire", "curator_voss"],
+    };
+    await chooseProof(proof);
 
     await click("#ac-review");
     await until(".ac-confirmation[open]");
+    assert.match(await read(".ac-support"), /Who · Supported/);
+    assert.match(await read(".ac-support"), wrong ? /Why · Partial support/ : /Why · Supported/);
     if (!mobile) await screenshot("06-confirm-accusation-spoilers");
     assert.equal(await ui(() => writes.filter(({name, body}) => name === "accuse" && body.confirmed).length), 0);
     await press("Return to filing", ".ac-confirmation");
     await click("#tab-explore");
     await click("#tab-accusation");
     assert.equal(await ui(() => document.querySelectorAll(".ac-proof input:checked").length),
-      body.evidence_ids.length + body.claim_ids.length);
+      Object.values(proof).flat().length);
     await click("#ac-review");
     await ui(() => { failFinal = true; });
-    await press("Confirm accusation", ".ac-confirmation");
-    assert.match(await read(".ac-confirmation .ac-status"), /didn’t go through/);
+    const confirm = wrong ? "File with weak proof" : "Confirm accusation";
+    await press(confirm, ".ac-confirmation");
+    assert.match(await read(".ac-confirmation .ac-status"), /Try confirming again/);
     assert.equal(await read(".ac-reconstruction"), undefined);
-    await press("Confirm accusation", ".ac-confirmation");
+    await press(confirm, ".ac-confirmation");
     await until("#ac-result");
     assert.equal(await read("#ac-result"), wrong ? "Case closed" : "Case solved");
     assert.match(await read(".ac-epilogue-account"), wrong ? /2 of 3/ : /3 of 3/);
+    assert.match(await read(".ac-epilogue .ac-support"), wrong ? /Why · Partial support/ : /Why · Supported/);
     assert.ok(await read(".ac-reconstruction"));
     if (!mobile && !wrong) await screenshot("07-reconstruction-spoilers", true);
     assert.equal(await read("#tab-explore"), undefined);
@@ -464,13 +487,14 @@ async function publicFixture() {
       select.dispatchEvent(new Event("change"));
     }
   });
-  await chooseProof(["new_observation", snapshot.claims[0].id]);
+  await chooseProof({who: [snapshot.claims[0].id], how: ["new_observation"]});
   await click("#ac-review");
   await until(".ac-confirmation[open]");
   assert.match(await read(".ac-confirmation"), /Conceal an inheritance/);
   const filing = await ui(() => writes.at(-1).body);
   assert.equal(filing.method_id, "estate_method");
-  assert.deepEqual(filing.evidence_ids, ["new_observation"]);
+  assert.deepEqual(filing.citations.how.evidence_ids, ["new_observation"]);
+  assert.match(await read(".ac-support"), /retracted statements are kept as context/);
 }
 
 try {
@@ -493,6 +517,11 @@ try {
         return json({detail: "Please try again."}, 502);
       }
       if (fixture) {
+        if (name === "accuse") return json({...fixture, filing_review: {
+          citations: body.citations,
+          support: {who: "insufficient", how: "partial", why: "insufficient"},
+          excluded_claim_ids: body.citations.who.claim_ids,
+        }});
         if (name === "inspect") {
           const object = fixture.objects.find(object => object.id === body.object_id);
           object.collected = true;
