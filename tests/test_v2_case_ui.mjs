@@ -10,6 +10,14 @@ const screenshots = process.env.ALIBI_SCREENSHOTS;
 const fixtureDir = "tests/fixtures/v2";
 const walkthrough = JSON.parse(await readFile(join(fixtureDir, "walkthrough.json"), "utf8"));
 const fixtures = JSON.parse(await readFile(join(fixtureDir, "public_views.json"), "utf8"));
+const documentFormats = new Map([
+  ["prop_display_case", "observation"],
+  ["prop_opening_plate", "photograph"],
+  ["prop_press_clipping", "clipping"],
+  ["prop_replica_invoice", "receipt"],
+  ["prop_buyer_wire", "letter"],
+  ["prop_cue_sheet", "record"],
+]);
 const target = await (await fetch(chrome + "/json/new?about:blank", {method: "PUT"})).json();
 const socket = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((resolve, reject) => {
@@ -154,6 +162,13 @@ async function play({wrong = false, mobile = false} = {}) {
   await click("#start");
   await until("#ac-room-title");
   await until("link#alibi-case-styles");
+  await ui(async () => {
+    const styles = document.querySelector("#alibi-case-styles");
+    if (styles.sheet) return;
+    await new Promise(resolve => styles.addEventListener("load", resolve, {once: true}));
+  });
+  assert.match(await read("#investigation > p"), /\n\n/);
+  assert.equal(await ui(() => getComputedStyle(document.querySelector("#investigation > p")).whiteSpace), "pre-line");
   assert.equal(await ui(() => document.querySelectorAll(".ac-rooms button").length), fixtures.opening.rooms.length);
   assert.equal(await read("#ac-inspection-title"), "Look closer");
   assert.equal(await ui(() => writes.filter(({name}) => name === "inspect").length), 0);
@@ -200,6 +215,13 @@ async function play({wrong = false, mobile = false} = {}) {
       await click("#ac-examine");
       examined.add(body.object_id);
       assert.match(await read(".ac-inspection .ac-label"), /Collected evidence/);
+      const format = documentFormats.get(body.object_id);
+      if (format) {
+        const copy = `#ac-inspection .ac-evidence-copy--${format}`;
+        await until(copy);
+        assert.match(await read(`${copy} > p`), /\S/);
+        if (!mobile && format === "clipping") await screenshot("09-newspaper-clipping", true);
+      }
       if (!mobile && body.object_id === walkthrough[0][1].object_id) {
         await screenshot("08-evidence-inspection", true);
       }
@@ -271,6 +293,11 @@ async function play({wrong = false, mobile = false} = {}) {
       assert.equal(await read("#ac-inspection-title"), prop.name);
     }
     await bookRoundTrip();
+    await click("#ac-all-records");
+    await ui(() => [...document.querySelectorAll(".ac-record-list button")]
+      .find(item => item.textContent.startsWith("Opening photograph")).click());
+    await until(".ac-book-page .ac-evidence-copy--photograph");
+    await click("#ac-timeline");
     if (!mobile) await screenshot("05-casebook-timeline");
     assert.match(await ui(() => writes.filter(({name}) => name === "casebook").at(-1).body.notes &&
       Object.values(writes.filter(({name}) => name === "casebook").at(-1).body.notes)[0]), /first bell/);
@@ -344,6 +371,7 @@ async function publicFixture() {
   await click("#generated_prop_6");
   await click("#ac-examine");
   assert.match(await read(".ac-evidence-copy"), /Generated estate observation/);
+  await until(".ac-evidence-copy--observation");
   assert.equal(await ui(() => writes.at(-1).body.object_id), "generated_prop_6");
   await click("#tab-casebook");
   assert.match(await read(".ac-book-index"), /Retracted statement/);
