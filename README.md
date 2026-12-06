@@ -11,23 +11,21 @@ uv sync --locked
 uv run uvicorn app:app --port 8000
 ```
 
-Open http://127.0.0.1:8000. The starter investigation runs without model credentials. The interrogation and generation routes use the configured Vertex AI models once their branches are integrated. See [the handoff](docs/HANDOFF.md) and [the API contracts](docs/CONTRACTS.md) for the development and testing setup.
+Open http://127.0.0.1:8000 for the V2 reference investigation. Open http://127.0.0.1:8000/v1 for the earlier game. Both handcrafted cases run without model credentials. The V2 foundation uses scripted interviews and director reactions. See [the handoff](docs/HANDOFF.md) and [the API contracts](docs/CONTRACTS.md) for the development and testing setup.
 
 **Grader URL** · Pending the verified Cloud Run deployment and authorized Columbia access. Follow [deployment issue #12](https://github.com/AroraS13/alibi/issues/12).
 
-The walkthroughs and offline results below refer to the local preview using [generation PR #17](https://github.com/AroraS13/alibi/pull/17), [suspects PR #16](https://github.com/AroraS13/alibi/pull/16), and [interrogation UI PR #15](https://github.com/AroraS13/alibi/pull/15). This preview uses the baseline exploration UI. Verify the final UI labels and grader access before submission.
+## Three provisional grader walkthroughs
 
-## Three grader tasks
+Use `/v1` for these walkthroughs. They exercise the verified V1 engine and UI. Each starts from a fresh page. Task 1 contains the starter solution.
 
-Each task starts from the home screen. The starter solution in task 1 is a grader spoiler.
+1. **Solve the starter case.** Select **Start investigation** and inspect **Display case** in the **Exhibition Gallery**. Inspect **Catalog card** in the **Library** and **Register** in the **Security Office**. In the **Private Study**, open the **Safe** dial, enter `731` and select **Try combination**, then inspect the unlocked safe. Open **Make an accusation**, select Edward Crane and cite the Exhibition report, Credential register and Sealed corridor report. Select **File accusation**. The case should close as solved and explain why both lists point to Crane.
+2. **Confront a suspect and check memory.** Start a fresh investigation and inspect the **Register** in the **Security Office**. In **Interrogation**, select Edward Crane, check **Credential register**, enter “Was your credential active at 9:12 PM?” and select **Confront with evidence**. The expected statement is “The register is accurate. My credential was active at that time.” Ask “Do you stand by your previous admission?” using **Ask question** without evidence. Confirm both turns stay in Crane's own history when you switch to Evelyn Ashford and back. Live model choices can vary, and an error leaves the interview retryable.
+3. **Generate a case and check its source.** Select **Generate new case**. The V1 button still includes “not connected,” but it calls the generation route. A reviewed case displays **Generated case**. Open **Generation trace (redacted)** to see the critic’s review pass. A failed run displays **Starter fallback** and opens the playable starter. Solve the returned case as in task 1 using its own catalog number and the suspect named in both reports. Cite the three collected reports when filing.
 
-1. **Solve the starter case.** Start an investigation and inspect the display case in the Exhibition Gallery. Read the catalog card in the Library, then read the credential register in the Security Office. In the Private Study, use the catalog number `731` to unlock and inspect the safe. Accuse Edward Crane using the Exhibition report, Credential register, and Sealed corridor report. The case should close as solved and explain why the two lists point to Crane.
-2. **Confront a suspect and check memory.** Start a fresh investigation. Read the register in the Security Office. In Interrogation, select Edward Crane, check **Credential register**, enter “Was your credential active at 9:12 PM?” and choose **Confront with evidence**. The expected recorded statement is “The register is accurate. My credential was active at that time.” Ask “As you just admitted, was your credential active?” using **Ask question**, with no evidence attached. Check that the follow-up appears in Crane's history. Switch to Evelyn Ashford to see her separate history, then switch back to confirm both turns are retained.
-3. **Generate a case and check its source.** From a fresh page, open the browser's Network panel and choose **Generate new case**. Inspect the response from `POST /api/sessions/generated`. A reviewed run returns `source: generated` and a `critic` trace event named `review_passed`. If generation cannot produce an accepted case within its limits, the response returns `source: fallback` and a `fallback` event. In either case, investigate and solve the returned case using the route in task 1. Use this case's own catalog number and select the person named in both its credential register and its corridor report. The supported accusation should close the case as solved. A fallback remains playable as the starter and counts as a fallback in the evaluation.
+On December 6, the automated local Chromium preview completed the starter solve in 1.88 s, the interrogation check in 0.42 s and the generated solve in 0.95 s. A simulated provider failure displayed the starter fallback in 0.09 s. These timings use scripted model responses. Verify the walkthroughs and human timing against the final deployed build. The V2 default page, flagship story and production launcher are still being integrated.
 
-In the local scripted Chromium preview, the starter solve took 1.15 s, the interrogation check took 0.43 s, and the generated solve took 0.51 s. The forced provider failure returned a labeled fallback in 0.06 s. These are automated timings against local routes with scripted models. The baseline UI still says “not connected” on the generation button and omits the source and trace, so the walkthrough uses the Network response for those details. Retime the three tasks as a human grader on the deployed build.
-
-## Course concepts
+## Course concepts in V1
 
 | Concept | Implementation |
 | --- | --- |
@@ -39,7 +37,7 @@ In the local scripted Chromium preview, the starter solve took 1.15 s, the inter
 
 ## Evaluation
 
-Run from a checkout containing the evaluation files from both agent branches:
+Run from the repository root after syncing the locked environment:
 
 ```sh
 uv run --offline --frozen pytest -q
@@ -49,11 +47,11 @@ uv run --offline --frozen pytest -q tests/test_suspect.py::test_gold_interrogati
 
 ### Offline results
 
-The combined branch preview passed **49 tests in 4.51 s** with the locked dependencies. The model responses were scripted, while the SDK runner, tools, validation, engine, and routes were exercised.
+The V2 foundation snapshot `0853ba5` passed **105 tests in 3.62 s** with the locked dependencies, including the V1 evaluation and V2 gameplay regressions. In the V1 gold evaluations below, model responses were scripted, while the SDK runner, tools, validation, engine, and routes were exercised.
 
 | Evaluation | Result | Local time |
 | --- | --- | --- |
-| Generation gold | 7/7 expected outcomes. Initial drafts passed formal checks in 6/7 cases. The reviewed pipeline accepted 5/7 and returned the labeled starter fallback twice. Three cases requested revision. The critic guessed correctly on 7/8 runs, and 5/8 met the evidence and acceptance checks. | 0.98 s for the CLI |
+| Generation gold | 7/7 expected outcomes. Initial drafts passed formal checks in 6/7 cases. The reviewed pipeline accepted 5/7 and returned the labeled starter fallback twice. Three cases requested revision. The critic guessed correctly on 7/8 runs, and 5/8 met the evidence and acceptance checks. | 0.73 s for the command |
 | Suspect gold | 6/6 scenarios passed, covering a register admission, recall, irrelevant evidence, cross-suspect isolation, a hostile prompt, and the letter admission. | 34 ms across six turns |
 
 Generation rejected malformed or ambiguous drafts and reviews with missing or undiscovered citations. A wrong culprit triggered a successful revision in its fixture. The suspect regression tests also rejected ineligible output and stale writes and verified retryable error responses. All of these were expected test outcomes.
@@ -66,7 +64,9 @@ Generation rejected malformed or ambiguous drafts and reviews with missing or un
 
 ### Live measurement
 
-Live Vertex latency, model usage, and cost are unmeasured. Offline token counts come from scripted responses and cannot be used to estimate billed usage. Record live results after the owner approves a bounded run. Use the actual model and location rates for the measured input and output usage, and record any failed calls that lack usage. See [the generation evaluation guide](evaluation/generation_README.md) for the live-run limits.
+The V1 integration owner recorded one successful live generation evaluation, a separate live generation timeout during playtesting, and 5 of 6 live suspect scenarios passing. The archive and PR do not include per-call tokens, measured latency or billing records. No live V2 run has been verified. Offline token counts come from scripted responses. [V1 integration PR #21](https://github.com/AroraS13/alibi/pull/21) · [Verified V1 archive](https://github.com/AroraS13/alibi/tree/archive/v1-verified)
+
+Capture actual usage, time and outcome after approval for a bounded run on the final build. Calculate each model's token cost from the observed uncached input, cached input and output tokens and the corresponding rates, then sum across roles. Record failed calls with missing usage separately. [Generation evaluation limits](evaluation/generation_README.md)
 
 For the default global standard models, the published USD rates checked December 5, 2026, are below. Recheck the configured model, region, and billing tier at run time. Text output includes reasoning where billed. [Google Cloud pricing](https://cloud.google.com/model-garden/pricing#gemini-3)
 
