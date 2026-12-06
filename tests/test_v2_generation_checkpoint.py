@@ -14,12 +14,19 @@ from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL
 from alibi_agents.v2_generation import V2Generator, load_pregenerated, outcome_digest
 from alibi_agents.v2_generation_creative import compile_creative
 from alibi_agents.v2_generation_draft import MysteryDraft
+from alibi_agents.v2_critic import CriticInvestigation
+from alibi_agents.v2_generation_writer import PresentationOverlay, apply_overlay, fact_packets
+from alibi.v2.engine import GameSession
 from evaluation.generation_fake import ScriptedModel
 from evaluation.live_budget import INPUT_TOKEN_RESERVATION, LiveBudget
 from evaluation.v2_generation_checkpoint import (
     ARTIFACT_FILE, CHECKPOINT_FILE, CheckpointError, advance, compare_architects, main,
 )
-from evaluation.v2_generation_creative_fixtures import DRAFTS, CreativeModels, MockDetective
+from evaluation.v2_generation_creative_fixtures import (
+    DRAFTS, CreativeModels, MockDetective, mock_fidelity, mock_writer_edits, walkthrough,
+)
+from evaluation.v2_generation_fixtures import investigation_steps
+from evaluation.v2_narrative_fixtures import mock_narrative_verdict
 from test_generation_vertex import vertex_http, vertex_reply
 from test_v2_generation_vertex import replies_for
 
@@ -264,3 +271,90 @@ def test_checkpoint_rejects_out_of_order_stages_before_any_requests(vertex_http,
     with pytest.raises(CheckpointError, match="every stage"):
         run_stage(directory, "architect", export=True)
     assert not requests and not (directory / CHECKPOINT_FILE).exists()
+
+
+
+@pytest.mark.parametrize(("previous_failure", "fidelity_passes"), [
+    ("overlay_missing_evidence", True), ("overlay_quotes_changed", True), ("overlay_quotes_changed", False),
+])
+def test_compiled_legacy_checkpoint_resumes_both_writer_failures(vertex_http, tmp_path, previous_failure, fidelity_passes):
+    directory = private_fixture(tmp_path)
+    requests, _, responses = vertex_http
+    premise = DRAFTS[0]
+    responses.append(vertex_reply(premise.model_dump_json()))
+    assert run_stage(directory, "architect", seed=36, architect_model=FLASH_MODEL)["passed"]
+    assert run_stage(directory, "compile", expected_live=False)["passed"]
+
+    path = directory / CHECKPOINT_FILE
+    payload = load_payload(directory)
+    old_writer = payload["runs"][0]["metric"].copy()
+    old_writer.pop("writer_edits", None)
+    old_writer.update(stage="writer", status="rejected", reason=previous_failure)
+    payload["runs"][0]["metric"].pop("writer_edits", None)
+    payload["runs"].append(payload["runs"][0] | {
+        "phase": "writer", "status": "rejected", "reason": previous_failure, "metric": old_writer,
+    })
+    path.write_text(json.dumps({"checkpoint": payload, "sha256": outcome_digest(payload)}))
+
+    case = compile_creative(premise, Random(36))
+    briefing = mock_writer_edits([packet.model_dump() for packet in fact_packets(case)])[0]
+    edits = [briefing]
+    photo = indexed(case.evidence)["mount_photo"]
+    if previous_failure == "overlay_quotes_changed":
+        edits.append({"key": "evidence:mount_photo", "text": photo.text.replace("First bell", "Second bell")})
+    candidate = case.model_copy(update={"briefing": briefing["text"]})
+    gold = walkthrough(premise)
+    survey = json.loads(CriticInvestigation(GameSession(candidate)).opening())
+    critic_steps = investigation_steps(gold, survey, mock_narrative_verdict(gold.verdict(), survey))
+    verdict = mock_fidelity([briefing], issue=None if fidelity_passes else "premature_disclosure")
+    responses.extend(map(vertex_reply, [
+        json.dumps({"edits": edits}), json.dumps(verdict), *(critic_steps if fidelity_passes else ()),
+    ]))
+
+    report = run_stage(directory, "resume", export=True)
+    assert report["passed"] is fidelity_passes and report["exported"] is fidelity_passes
+    expected_discards = {"quotes_changed": 1} if len(edits) == 2 else {}
+    assert report["results"][0]["metric"]["writer_edits"] == {
+        "accepted": 1, "discarded": len(edits) - 1, "reasons": expected_discards,
+    }
+    assert len(requests) == (6 if fidelity_passes else 3)
+    assert load_payload(directory)["overlay"]["edits"] == [briefing]
+    writer, verifier = [json.loads(request.content) for request in requests[1:3]]
+    writer_input, verifier_input = [json.loads(body["contents"][0]["parts"][-1]["text"])
+                                    for body in (writer, verifier)]
+    assert writer_input["revision_feedback"] is None
+    assert "evidence:mount_photo" not in {packet["key"] for packet in writer_input["packets"]}
+    assert [passage["key"] for passage in verifier_input["passages"]] == ["briefing"]
+    if not fidelity_passes:
+        assert report["results"][-1]["reason"] == "semantic_rejection"
+        assert not (directory / ARTIFACT_FILE).exists()
+        return
+    critic = json.loads(requests[3].content)
+    critic_input = json.loads(critic["contents"][0]["parts"][-1]["text"])
+    assert next(item["text"] for item in critic_input["evidence"] if item["id"] == photo.id) == photo.text
+    assert indexed(load_pregenerated(directory / ARTIFACT_FILE).case.evidence)[photo.id].text == photo.text
+
+
+def test_legacy_written_checkpoint_can_keep_a_reviewable_exact_quote(vertex_http, tmp_path):
+    directory = private_fixture(tmp_path)
+    premise = DRAFTS[0]
+    responses = vertex_http[2]
+    responses.append(vertex_reply(premise.model_dump_json()))
+    assert run_stage(directory, "architect", seed=36)["passed"]
+    case = compile_creative(premise, Random(36))
+    writing = replies_for(case, premise)[0]
+    responses.append(vertex_reply(writing))
+    assert run_stage(directory, "resume", budget=LiveBudget(1, 1_200_000))["completed"][-1] == "writer"
+    path = directory / CHECKPOINT_FILE
+    payload = load_payload(directory)
+    photo = indexed(case.evidence)["mount_photo"]
+    quoted_edit = {"key": "evidence:mount_photo", "text": photo.text.replace("You can make out", "You can see")}
+    existing = payload["overlay"]["edits"]
+    legacy = PresentationOverlay(edits=[*existing, quoted_edit])
+    compiled = case.model_copy(update={"id": payload["canonical"]["id"]})
+    payload["overlay"] = legacy.model_dump(mode="json")
+    payload["candidate"] = apply_overlay(compiled, legacy, legacy=True).case.model_dump(mode="json")
+    next(run for run in payload["runs"] if run["phase"] == "writer")["metric"].pop("writer_edits")
+    path.write_text(json.dumps({"checkpoint": payload, "sha256": outcome_digest(payload)}))
+    assert run_stage(directory, "writer")["results"] == []
+    assert not (directory / ARTIFACT_FILE).exists()

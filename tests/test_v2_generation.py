@@ -343,17 +343,16 @@ def test_writer_rejects_unknown_locked_and_duplicate_slots(invalid_key):
     edits = mock_writer_edits([packet.model_dump() for packet in packets])
     overlay = PresentationOverlay(edits=[*edits, {"key": invalid_key, "text": "An unauthorized edit."}])
     with pytest.raises(ValueError, match="authorized presentation ID"):
-        apply_overlay(case, packets, overlay)
+        apply_overlay(case, overlay)
 
 
 @pytest.mark.parametrize(("change", "reason"), [
     (lambda edits: edits.append(edits[0]), "overlay_duplicate_key"),
     (lambda edits: edits.append({"key": "evidence:private_sentinel", "text": "Private edit"}), "overlay_unknown_key"),
-    (lambda edits: edits[1].update(text="   "), "overlay_blank_text"),
-    (lambda edits: edits[1].update(text="“Private quotation”"), "overlay_quotes_changed"),
-    (lambda edits: edits[1].update(key="room:gallery"), "overlay_missing_evidence"),
+    (lambda edits: edits[0].update(text="   "), "overlay_briefing_invalid_text"),
+    (lambda edits: edits[0].update(text="“Private quotation”"), "overlay_briefing_quotes_changed"),
     (lambda edits: [edits[index].update(key=key) for index, key in enumerate(
-        ("room:gallery", "room:library", "room:music"))], "overlay_missing_briefing_evidence_statement"),
+        ("room:gallery", "room:library", "room:music"))], "overlay_missing_briefing"),
 ])
 def test_writer_overlay_diagnostic_is_specific_and_redacted(change, reason, caplog):
     premise = DRAFTS[0]
@@ -372,16 +371,41 @@ def test_writer_preserves_exact_quote_and_ignores_cross_slot_details():
     case = compile_creative(DRAFTS[0], Random(7))
     packets = fact_packets(case)
     edits = mock_writer_edits([packet.model_dump() for packet in packets])
-    photo = next(packet for packet in packets if packet.key == "evidence:mount_photo")
-    overlay = PresentationOverlay(edits=[*edits, {"key": photo.key, "text": photo.source.replace("First", "Second")}])
-    with pytest.raises(ValueError, match="quoted records"):
-        apply_overlay(case, packets, overlay)
+    photo = indexed(case.evidence)["mount_photo"]
+    assert photo.id not in {packet.key.removeprefix("evidence:") for packet in packets}
+    overlay = PresentationOverlay(edits=[
+        *edits, {"key": "evidence:mount_photo", "text": photo.text.replace("First", "Second")},
+    ])
+    applied = apply_overlay(case, overlay)
+    assert applied.report.accepted == 3 and applied.report.discarded == 1
+    assert applied.report.reasons == {"quotes_changed": 1}
+    assert indexed(applied.case.evidence)["mount_photo"] == photo
     serialized = json.dumps([packet.model_dump() for packet in packets], ensure_ascii=False)
     assert case.crime.reconstruction not in serialized
     assert "archive_letter" not in serialized and "objection_account" not in serialized
     assert "playback_drawer" not in serialized and "display_trace" not in serialized
     assert DRAFTS[0].exposure not in serialized
 
+
+
+def test_optional_invalid_edits_are_isolated_and_briefing_must_change_wording():
+    case = compile_creative(DRAFTS[0], Random(7))
+    briefing = mock_writer_edits([packet.model_dump() for packet in fact_packets(case)])[0]
+    code = combination(case.puzzles[0], indexed(case.evidence))
+    overlay = PresentationOverlay(edits=[
+        briefing, {"key": "room:gallery", "text": {"invalid": True}},
+        {"key": "room:study", "text": "   "},
+        {"key": "room:music", "text": "x" * 2001},
+        {"key": "evidence:empty_display", "text": f"The drawer code is {code}."},
+        {"key": "room:security", "text": 'A voice says "invented quote".'},
+    ])
+    applied = apply_overlay(case, overlay)
+    assert applied.overlay.edits == [overlay.edits[0]]
+    assert applied.case == case.model_copy(update={"briefing": briefing["text"]})
+    assert applied.report.accepted == 1 and applied.report.discarded == 5
+    assert applied.report.reasons == {"invalid_text": 3, "lock_code": 1, "quotes_changed": 1}
+    with pytest.raises(ValueError, match="Rewrite the briefing"):
+        apply_overlay(case, PresentationOverlay(edits=[{"key": "briefing", "text": case.briefing.upper() + "!"}]))
 
 def test_fidelity_rejection_revises_same_writer_input_and_never_reaches_critic():
     first, _ = DRAFTS

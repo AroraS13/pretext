@@ -34,7 +34,7 @@ from alibi_agents.v2_generation_draft import (
 from alibi_agents.v2_generation_templates import CHARACTERS
 from alibi_agents.v2_generation_writer import (
     DRAFT_AUDIT_INSTRUCTIONS, WRITER_INSTRUCTIONS, DraftIssue, GenerationFidelityVerdict, OverlayError,
-    PresentationOverlay, apply_overlay, fact_packets,
+    PresentationOverlay, WriterEdits, apply_overlay, fact_packets,
 )
 from alibi_agents.v2_generation_vertex import ReviewOutputSchema, provider_failure
 from alibi_agents.v2_narrative_fidelity import FIDELITY_INSTRUCTIONS, FidelityPassage, FidelityVerdict, assess_fidelity
@@ -138,6 +138,7 @@ class Stage:
     sdk_timeout_seconds: float | None = field(init=False, default=None)
     timeout_boundary: str | None = field(init=False, default=None)
     validation_issues: tuple[DraftProblem, ...] = field(init=False, default=())
+    writer_edits: WriterEdits | None = field(init=False, default=None)
 
     async def run(self, factory: ModelFactory, prompt: str, context, *, instructions, schema, timeout=None, tools=()):
         limits = self.limits or getattr(SYNCHRONOUS_TIMEOUTS, self.role)
@@ -232,6 +233,7 @@ class GenerationMetric:
     sdk_timeout_seconds: float | None
     timeout_boundary: str | None
     validation_issues: tuple[DraftProblem, ...]
+    writer_edits: WriterEdits | None = None
 
 
 @dataclass
@@ -255,17 +257,18 @@ class GenerationRun:
         self.metrics.append(GenerationMetric(stage.role, event, reason, duration, usage.requests,
                                              usage.input_tokens, usage.output_tokens, stage.timeout_seconds,
                                              stage.provider_timeout_seconds, stage.sdk_timeout_seconds,
-                                             stage.timeout_boundary, stage.validation_issues))
+                                             stage.timeout_boundary, stage.validation_issues, stage.writer_edits))
         self.trace.append(TraceEvent(role="critic" if stage.role == "critic" else "generator",
                                      event=event, duration_ms=duration, requests=usage.requests,
                                      input_tokens=usage.input_tokens, output_tokens=usage.output_tokens))
         logger.info(
             "V2 %s %s reason=%s duration_ms=%s requests=%s input_tokens=%s output_tokens=%s "
             "timeout_boundary=%s timeout_seconds=%s sdk_timeout_seconds=%s provider_timeout_seconds=%s "
-            "validation_issues=%s",
+            "validation_issues=%s writer_edits=%s",
             stage.role, event, reason, duration, usage.requests, usage.input_tokens, usage.output_tokens,
             stage.timeout_boundary, stage.timeout_seconds, stage.sdk_timeout_seconds, stage.provider_timeout_seconds,
             [asdict(issue) for issue in stage.validation_issues],
+            asdict(stage.writer_edits) if stage.writer_edits else None,
         )
 
 
@@ -405,7 +408,9 @@ class V2Generator:
                     None, instructions=WRITER_INSTRUCTIONS, schema=PresentationOverlay,
                 )
                 try:
-                    candidate = apply_overlay(canonical, packets, overlay)
+                    applied = apply_overlay(canonical, overlay)
+                    candidate = applied.case
+                    stage.writer_edits = applied.report
                 except OverlayError as error:
                     attempt.fidelity = "invalid_overlay"
                     raise Revision(error.code, feedback={"issue": str(error)}, rewrite=True) from None
