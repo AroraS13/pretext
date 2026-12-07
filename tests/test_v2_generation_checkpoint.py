@@ -7,13 +7,13 @@ from random import Random
 from time import monotonic
 
 import pytest
-from agents import ModelRefusalError
+from agents import ModelBehaviorError, ModelRefusalError
 
 from alibi.v2.validation import combination, indexed
 from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL
 from alibi_agents.v2_generation import V2Generator, load_pregenerated, outcome_digest
 from alibi_agents.v2_generation_creative import compile_creative, validate_creative_grounding
-from alibi_agents.v2_generation_draft import MysteryDraft
+from alibi_agents.v2_generation_draft import ArchitectOutputSchema, MysteryDraft
 from alibi_agents.v2_critic import CriticInvestigation
 from alibi_agents.v2_generation_writer import PresentationOverlay, apply_overlay, fact_packets
 from alibi.v2.engine import GameSession
@@ -48,6 +48,30 @@ def test_normalization_preserves_historical_details_and_compiler_authority():
         assert "1897" in clues["archive_letter"].text
         assert "897" in clues["mount_photo"].text
         assert not {"189", "897"} & {combination(puzzle, clues) for puzzle in case.puzzles}
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("title", "An Unrelated Promise"),
+    ("recorded_owner", DRAFTS[0].marked_owner),
+    ("exposure", "I am worried about the meeting"),
+])
+def test_architect_rejects_unrelated_or_contradictory_causal_drafts(field, value):
+    with pytest.raises(ValueError):
+        MysteryDraft.model_validate(DRAFTS[0].model_dump() | {field: value})
+
+
+def test_legacy_checkpoint_draft_reproduces_without_invented_causal_facts():
+    payload = DRAFTS[0].model_dump()
+    for field in ("marked_owner", "recorded_owner", "archive_record", "decision_consequence", "culprit_benefit"):
+        payload.pop(field)
+    legacy = MysteryDraft.model_validate(payload)
+    with pytest.raises(ModelBehaviorError):
+        ArchitectOutputSchema().validate_json(json.dumps(payload))
+
+    case = compile_creative(legacy, Random(12), legacy_checkpoint=True, legacy_grounding=True)
+    evidence = indexed(case.evidence)
+    assert "ownership mark reads" not in evidence["mount_photo"].text
+    assert f"Look for {legacy.disputed_entry}" in evidence["archive_letter"].text
 
 
 def test_creative_grounding_rejects_missing_background_and_open_disclosures():

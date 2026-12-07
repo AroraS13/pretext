@@ -74,10 +74,40 @@ def with_creative_grounding(case: CaseDefinition, draft: MysteryDraft) -> CaseDe
 
 def validate_creative_grounding(case: CaseDefinition, draft: MysteryDraft) -> None:
     """Require only grounded projections, and keep the mechanism's admissions gated."""
+    causal_fields = (draft.marked_owner, draft.recorded_owner, draft.archive_record,
+                     draft.decision_consequence, draft.culprit_benefit)
+    if any(value is None for value in causal_fields):
+        raise ValueError("Legacy drafts do not contain the new causal evidence contract")
+    assert draft.marked_owner is not None and draft.recorded_owner is not None
+    assert draft.archive_record is not None and draft.decision_consequence is not None
+    assert draft.culprit_benefit is not None
     expected = creative_background(draft)
     guests = {guest.id: guest for guest in draft.guests}
     names = {ident: name for ident, name, _ in CHARACTERS}
+    evidence = {item.id: item.text for item in case.evidence}
     observed_gates = {}
+    require({"mount_photo", "archive_letter", "decision_notice"} <= evidence.keys(),
+            "Required documentary evidence for the causal explanation is incomplete")
+    require(draft.marked_owner.casefold() != draft.recorded_owner.casefold(),
+            "The artifact mark and archive record must document a real ownership discrepancy")
+    require(draft.culprit_benefit.casefold() in draft.exposure.casefold(),
+            "The culprit's exposure must name the benefit threatened by discovery")
+    require(
+        draft.identifying_detail.casefold() in evidence["mount_photo"].casefold()
+        and draft.marked_owner.casefold() in evidence["mount_photo"].casefold()
+        and draft.identifying_detail.casefold() in evidence["archive_letter"].casefold()
+        and draft.archive_record.casefold() in evidence["archive_letter"].casefold()
+        and draft.recorded_owner.casefold() in evidence["archive_letter"].casefold(),
+        "The physical mark and documentary record must establish conflicting owners for the same identified artifact",
+    )
+    decision_notice = evidence["decision_notice"].casefold()
+    require(
+        draft.disputed_entry.casefold() in decision_notice
+        and draft.decision_consequence.casefold() in decision_notice
+        and draft.culprit_benefit.casefold() in decision_notice
+        and names[draft.culprit].casefold() in decision_notice,
+        "The transaction record must connect the ownership comparison to its consequence and the culprit's benefit",
+    )
     require(len(draft.gathering.split()) >= 2, "Generated gathering needs a concrete purpose")
     for profile in case.knowledge:
         guest = guests[profile.suspect_id]
@@ -93,7 +123,25 @@ def validate_creative_grounding(case: CaseDefinition, draft: MysteryDraft) -> No
             "Generated revelations must retain discovery prerequisites")
 
 
-def compile_creative(draft: MysteryDraft, rng: Random, *, legacy_grounding: bool = False):
+def compile_creative(
+    draft: MysteryDraft, rng: Random, *, legacy_grounding: bool = False, legacy_checkpoint: bool = False,
+):
+    draft = MysteryDraft.model_validate(draft.model_dump())
+    legacy_causality = all(value is None for value in (
+        draft.marked_owner, draft.recorded_owner, draft.archive_record,
+        draft.decision_consequence, draft.culprit_benefit,
+    ))
+    if legacy_causality and not legacy_checkpoint:
+        raise ValueError("Legacy drafts may only be reproduced from saved checkpoints")
+    if not legacy_causality and any(value is None for value in (
+        draft.marked_owner, draft.recorded_owner, draft.archive_record,
+        draft.decision_consequence, draft.culprit_benefit,
+    )):
+        raise ValueError("Causal draft fields must be complete")
+    if not legacy_causality:
+        assert draft.marked_owner is not None and draft.recorded_owner is not None
+        assert draft.archive_record is not None and draft.decision_consequence is not None
+        assert draft.culprit_benefit is not None
     printed_triplets = frozenset(re.findall(r"(?=([0-9]{3}))", draft.model_dump_json()))
     log = Ledger(rng.choice((1240, 1290)), rng, avoid_codes=printed_triplets)
     culprit, rival, observer, partner = cast(draft)
@@ -122,9 +170,11 @@ def compile_creative(draft: MysteryDraft, rng: Random, *, legacy_grounding: bool
     log.record("empty_display", "gallery", "Display cabinet",
                "The glass lid still has its paper seal. The shelf below it is empty. "
                "A narrow line in the dust runs toward the back of the cabinet.", theft)
-    log.record("mount_photo", "gallery", "Photograph of the cabinet",
-               f"The photograph shows {artifact} through glass. You can make out {draft.identifying_detail}. "
-               "On the back, someone has written “First bell — inventory photograph.”", exhibited)
+    photo_text = f"The photograph shows {artifact} through glass. You can make out {draft.identifying_detail}. "
+    if not legacy_causality:
+        photo_text += f"The ownership mark reads: {draft.marked_owner}. "
+    photo_text += "On the back, someone has written “First bell — inventory photograph.”"
+    log.record("mount_photo", "gallery", "Photograph of the cabinet", photo_text, exhibited)
     log.record("passage_plan", "security", "Passage plan",
                "The cabinet can be opened from its rear passage or through the sealed glass. The library "
                "delivery hatch is visible from the study desk. It takes more than a minute to reach the "
@@ -139,14 +189,33 @@ def compile_creative(draft: MysteryDraft, rng: Random, *, legacy_grounding: bool
     log.record("bell_register", "music", "Inventory register",
                f"SECOND BELL • {second}\n\nAt the music-room table: {partner_name} and you. "
                "Both entries are signed.", register)
-    log.record("decision_notice", "library", "Comparison notice",
-               f"Tonight's decision: {draft.decision}.\n\nBefore the decision can go ahead, the guests must "
-               f"compare {draft.disputed_entry} on {artifact} with the sealed archive record. "
-               "If the original is unavailable, postpone the decision. Insurance begins only after "
-               "the comparison is signed off. The signature line is blank.")
-    log.record("cash_receipt", "library", "Cash receipt",
-               f"BLACKWOOD • RECEIVED IN CASH\n\nPurpose: {commercial}\nItem covered: {draft.commercial_item}\n"
-               f"The clerk has struck out the original item line for {artifact} and initialled the correction.")
+    if legacy_causality:
+        decision_notice_text = (
+            f"Tonight's decision: {draft.decision}.\n\nBefore the decision can go ahead, the guests must "
+            f"compare {draft.disputed_entry} on {artifact} with the sealed archive record. "
+            "If the original is unavailable, postpone the decision. Insurance begins only after "
+            "the comparison is signed off. The signature line is blank."
+        )
+        cash_receipt_text = (
+            f"BLACKWOOD • RECEIVED IN CASH\n\nPurpose: {commercial}\nItem covered: {draft.commercial_item}\n"
+            f"The clerk has struck out the original item line for {artifact} and initialled the correction."
+        )
+    else:
+        decision_notice_text = (
+            f"Tonight's decision: {draft.decision}.\n\nBefore the decision can go ahead, the guests must "
+            f"compare {draft.disputed_entry} on {artifact} with the sealed archive record. "
+            f"If that comparison establishes an ownership discrepancy, {draft.decision_consequence}. "
+            f"The agreement grants {names[culprit]} {draft.culprit_benefit} only if the decision proceeds; "
+            f"the discrepancy would cost {names[culprit]} that benefit. "
+            "If the original is unavailable, postpone the decision. Insurance begins only after "
+            "the comparison is signed off. The signature line is blank."
+        )
+        cash_receipt_text = (
+            f"BLACKWOOD • RECEIVED IN CASH\n\nPurpose: {commercial}\nItem covered: {draft.commercial_item}\n"
+            "This receipt covers that item only; it does not list the exhibit."
+        )
+    log.record("decision_notice", "library", "Comparison notice", decision_notice_text)
+    log.record("cash_receipt", "library", "Cash receipt", cash_receipt_text)
     log.record("recorder_index", "gallery", "Recorder index",
                "To open the recorder drawer, use the office legend. Enter the numbers for BELL, SHELF, GLASS, in that order.")
     log.lock("playback_drawer", index_id="recorder_index", legend_id="office_legend", room="security",
@@ -165,10 +234,21 @@ def compile_creative(draft: MysteryDraft, rng: Random, *, legacy_grounding: bool
     if draft.historical_person:
         person = draft.historical_person
         history = f"{person.name} served as {person.role}. {history}"
-    log.record("archive_letter", "study", "Archive letter",
-               f"To the person chairing tonight's meeting,\n\n{history} Look for {draft.disputed_entry} "
-               f"on {artifact} before you {draft.decision}. Compare it with the record in this file before anyone signs. "
-               f"If you need to ask about objections, {partner_name} was taking notes.\n\nThe keeper of the archive", lock="study_safe")
+    if legacy_causality:
+        archive_letter_text = (
+            f"To the person chairing tonight's meeting,\n\n{history} Look for {draft.disputed_entry} "
+            f"on {artifact} before you {draft.decision}. Compare it with the record in this file before anyone signs. "
+            f"If you need to ask about objections, {partner_name} was taking notes.\n\nThe keeper of the archive"
+        )
+    else:
+        archive_letter_text = (
+            f"To the person chairing tonight's meeting,\n\n{history} The {draft.archive_record} entry indexed by "
+            f"{draft.identifying_detail} identifies {artifact} as belonging to {draft.recorded_owner}. "
+            f"The physical mark on the exhibit names {draft.marked_owner}. These records describe different owners. "
+            f"Compare {draft.disputed_entry} before you {draft.decision}; the original must be present before anyone signs. "
+            f"If you need to ask about objections, {partner_name} was taking notes.\n\nThe keeper of the archive"
+        )
+    log.record("archive_letter", "study", "Archive letter", archive_letter_text, lock="study_safe")
 
     claims = {
         rival: [Claim(id="parcel_account", topic="parcel", kind="admission", ledger_ids=(waiting,),
@@ -197,6 +277,29 @@ def compile_creative(draft: MysteryDraft, rng: Random, *, legacy_grounding: bool
         ident: f"{guests[ident].relationship} {names[guests[ident].relationship_to]}"
         for ident in names
     }
+    if legacy_causality:
+        reconstruction = (
+            f"{names[culprit]} took {artifact} at {second}, during the second bell. "
+            "The cabinet's paper trace records the shelf sliding into the passage while the lid stayed sealed. "
+            f"{observer_name} saw {rival_name} at the hatch. You and {partner_name} were in the music room.\n\n"
+            f"The guests needed to compare {draft.disputed_entry} before they could {draft.decision}. "
+            f"The archive records what happened. {sentence_start(draft.history)}. {names[culprit]} told "
+            f"{partner_name}, “Showing the entry would {draft.exposure}.” "
+            "Taking the original postponed the comparison. The other cash receipt concerned a different item."
+        )
+    else:
+        reconstruction = (
+            f"{names[culprit]} took {artifact} at {second}, during the second bell. "
+            "The cabinet's paper trace records the shelf sliding into the passage while the lid stayed sealed. "
+            f"{observer_name} saw {rival_name} at the hatch. You and {partner_name} were in the music room.\n\n"
+            f"The photograph identifies {artifact} by {draft.identifying_detail} and shows its mark naming "
+            f"{draft.marked_owner}. The {draft.archive_record} independently assigns that same item to "
+            f"{draft.recorded_owner}. The guests needed this comparison before they could {draft.decision}. "
+            f"The notice records that the discrepancy would mean {draft.decision_consequence} and cost "
+            f"{names[culprit]} {draft.culprit_benefit}. {sentence_start(draft.history)}. "
+            f"{names[culprit]} also told {partner_name}, “Showing the entry would {draft.exposure}.” "
+            "Taking the original postponed the comparison. The other cash receipt concerned a different item."
+        )
     story = Story(
         title=draft.title,
         opening=f"Someone stole {artifact} from its display at Blackwood Manor. "
@@ -213,15 +316,7 @@ def compile_creative(draft: MysteryDraft, rng: Random, *, legacy_grounding: bool
         motives=(("prevent_comparison", "Stop the guests comparing the exhibit to the archive"),
                  ("private_transaction", profit), ("insurance", "Collect an insurance payment")),
         crime=Crime(theory=Theory(suspect_id=culprit, method_id="rear_shelf", motive_id="prevent_comparison"),
-                    event_id=theft, reconstruction=(
-                        f"{names[culprit]} took {artifact} at {second}, during the second bell. "
-                        "The cabinet's paper trace records the shelf sliding into the passage while the lid stayed sealed. "
-                        f"{observer_name} saw {rival_name} at the hatch. You and {partner_name} were in the music room.\n\n"
-                        f"The guests needed to compare {draft.disputed_entry} before they could {draft.decision}. "
-                        f"The archive records what happened. {sentence_start(draft.history)}. {names[culprit]} told "
-                        f"{partner_name}, “Showing the entry would {draft.exposure}.” "
-                        "Taking the original postponed the comparison. The other cash receipt concerned a different item."
-                    )),
+                    event_id=theft, reconstruction=reconstruction),
         knowledge=tuple(profile(
             ident, f"During the interview, {guests[ident].private_concern}.", guests[ident].private_concern,
             *claims[ident], relationships={guests[ident].relationship_to: f"{names[ident]} {relationships[ident]}."},
@@ -242,6 +337,7 @@ def compile_creative(draft: MysteryDraft, rng: Random, *, legacy_grounding: bool
     case = log.compile(story, "artifact", rng)
     if not legacy_grounding:
         case = with_creative_grounding(case, draft)
-        validate_creative_grounding(case, draft)
+        if not legacy_causality:
+            validate_creative_grounding(case, draft)
     validate_case(case)
     return case

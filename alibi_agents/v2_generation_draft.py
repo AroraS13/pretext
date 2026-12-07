@@ -67,7 +67,12 @@ class ArchitectResponse(Model):
     history: str
     historical_person: HistoricalResponse | None
     disputed_entry: str
+    marked_owner: str
+    recorded_owner: str
+    archive_record: str
     decision: str
+    decision_consequence: str
+    culprit_benefit: str
     culprit: SuspectID
     exposure: str
     rival_parcel: str
@@ -99,7 +104,12 @@ class MysteryDraft(ArchitectResponse):
     history: Fragment
     historical_person: HistoricalPerson | None
     disputed_entry: Fragment
+    marked_owner: Label | None = None
+    recorded_owner: Label | None = None
+    archive_record: Label | None = None
     decision: Fragment
+    decision_consequence: Fragment | None = None
+    culprit_benefit: Label | None = None
     exposure: Fragment
     rival_parcel: Label
     rival_errand: Fragment
@@ -119,6 +129,26 @@ class MysteryDraft(ArchitectResponse):
         if len(items) != 3:
             raise PydanticCustomError("duplicate_item", "Use distinct objects for the exhibit, parcel and transaction",
                                       {"field": "object_name,rival_parcel,commercial_item"})
+        causal_fields = (self.marked_owner, self.recorded_owner, self.archive_record,
+                         self.decision_consequence, self.culprit_benefit)
+        if not all(value is None for value in causal_fields):
+            if any(value is None for value in causal_fields):
+                raise PydanticCustomError("missing_causal_fields", "Supply every field in the causal contract",
+                                          {"field": "marked_owner,recorded_owner,archive_record,decision_consequence,culprit_benefit"})
+            assert self.marked_owner is not None and self.recorded_owner is not None
+            assert self.culprit_benefit is not None
+            title_words = set(re.findall(r"[a-z0-9]+", self.title.casefold()))
+            artifact_words = set(re.findall(r"[a-z0-9]+", self.object_name.casefold())) - {"the", "a", "an"}
+            if not title_words & artifact_words:
+                raise PydanticCustomError("title_unrelated", "Name the exhibit in the title", {"field": "title"})
+            owners = {re.sub(r"^(?:the|a|an) ", "", owner.casefold())
+                      for owner in (self.marked_owner, self.recorded_owner)}
+            if len(owners) != 2:
+                raise PydanticCustomError("owner_conflict", "The physical mark and archive record must name different owners",
+                                          {"field": "marked_owner,recorded_owner"})
+            if self.culprit_benefit.casefold() not in self.exposure.casefold():
+                raise PydanticCustomError("benefit_not_exposed", "Explain how discovering the dispute costs the culprit the named benefit",
+                                          {"field": "culprit_benefit,exposure"})
         if self.title.casefold().replace("’", "'") == "the widow's ruby":
             raise PydanticCustomError("reference_title", "Choose an original title", {"field": "title"})
         return self
@@ -135,6 +165,10 @@ _CROSS_FIELD = {
     "duplicate_guest": "Use the four distinct guest IDs once each",
     "self_relationship": "Choose a different guest ID for the relationship",
     "duplicate_item": "Use three distinct objects for the exhibit, parcel and transaction",
+    "missing_causal_fields": "Supply the complete ownership, archive and consequence fields",
+    "title_unrelated": "Name the exhibit in the title",
+    "owner_conflict": "Give the artifact mark and archive record different owners",
+    "benefit_not_exposed": "Connect the culprit's named benefit to the exposure caused by the comparison",
     "reference_title": "Choose an original title",
 }
 _FIELD_CONSTRAINTS = {
@@ -190,7 +224,14 @@ class ArchitectOutputSchema(AgentOutputSchema):
 
     def validate_json(self, json_str: str) -> MysteryDraft:
         try:
-            return MysteryDraft.model_validate_json(json_str, strict=True)
+            draft = MysteryDraft.model_validate_json(json_str, strict=True)
+            if any(value is None for value in (draft.marked_owner, draft.recorded_owner, draft.archive_record,
+                                               draft.decision_consequence, draft.culprit_benefit)):
+                self.problems = (DraftProblem(
+                    "cross_field_validation", "causal_fields", _CROSS_FIELD["missing_causal_fields"],
+                ),)
+                raise ModelBehaviorError("Architect output omitted causal fields") from None
+            return draft
         except ValidationError as error:
             self.problems = draft_problems(error)
         raise ModelBehaviorError("Architect output failed local validation") from None
@@ -237,4 +278,11 @@ describe openly. Relationship starts with a verb in third person ('trained', 'ow
 and will be followed by the named guest. Give a relationship or opinion that the speaker can
 acknowledge. Private concern starts with a verb and is private authoring context. Public fields cannot hint at who actually took
 the exhibit, where it is, the result of the comparison, or what the unrelated parcel contains.
-A revision must address the feedback while retaining any parts that still work."""
+For this schema, the title must name the exhibit. identifying_detail is a unique visible inventory
+mark shared by the photograph and archive_record. marked_owner is the owner named by that physical
+mark; recorded_owner is the different owner named by archive_record. decision_consequence states
+what happens if that discrepancy is established. culprit_benefit is granted only if the decision
+proceeds, and exposure must explain in first person how comparison costs the culprit that benefit.
+The compiled photograph, archive record and transaction notice must independently support this chain;
+never make an incriminating witness statement its only evidence. A revision must address the feedback
+while retaining any parts that still work."""

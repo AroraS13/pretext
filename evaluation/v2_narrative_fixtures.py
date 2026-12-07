@@ -130,12 +130,14 @@ def mock_narrative_verdict(verdict: CriticVerdict, survey: dict, **overrides) ->
     """Satisfy the SDK shape in legacy proof replays without asserting prose quality."""
     person = survey["suspects"][0]
     evidence = survey["evidence"][0]
+    causal_evidence = next((item for item in survey["evidence"] if item["id"] == "mount_photo"), evidence)
     anchors = {
         "opening": ("briefing", survey["briefing"]),
         "characters": (person["id"], person["introduction"]),
         "prose": (evidence["id"], evidence["text"]),
         "investigation": (evidence["id"], evidence["text"]),
         "fairness": ("alibi", survey["alibi"]),
+        "causality": (causal_evidence["id"], causal_evidence["text"]),
     }
     notes = [
         NarrativeNote(criterion=criterion, impact="strength", reference=ref, excerpt=text[:70].strip(),
