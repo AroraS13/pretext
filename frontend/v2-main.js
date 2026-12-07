@@ -25,7 +25,7 @@ let busy = false;
 function showSessionActivity() {
   const mode = view.interview_mode === "scripted" && view.director_mode === "scripted" ?
     "Scripted gameplay. No live model requests during play." : "";
-  activity.target(`${sessions}/${encodeURIComponent(view.session_id)}/activity`, mode);
+  activity.target(`${sessions}/activity/session`, "X-Alibi-Activity-Session", view.session_id, mode);
 }
 
 async function request(path, body = {}, launch = null) {
@@ -47,7 +47,7 @@ async function request(path, body = {}, launch = null) {
       if (!scope.ok) throw new Error("Could not start mystery generation. Please try again.");
       const {launch_id: id} = await scope.json();
       headers["X-Alibi-Activity-Launch"] = id;
-      activity.target(`${sessions}/activity/launches/${encodeURIComponent(id)}`);
+      activity.target(`${sessions}/activity/launches`, "X-Alibi-Activity-Launch", id);
     } else if (!launch && view) {
       showSessionActivity();
     }

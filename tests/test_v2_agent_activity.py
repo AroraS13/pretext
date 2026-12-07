@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 
 from alibi.v2 import playtest
-from alibi.v2.activity_routes import LAUNCH_HEADER
+from alibi.v2.activity_routes import LAUNCH_HEADER, SESSION_HEADER
 from alibi.v2.agent_activity import ActivityStore, Stage, Status, mark
 from alibi.v2.engine import SessionStore
 from alibi.v2.routes import create_router
@@ -22,6 +22,7 @@ from evaluation.v2_suspect_offline import OfflineModel
 
 SESSIONS = "/api/v2/sessions"
 LAUNCHES = f"{SESSIONS}/activity/launches"
+SESSION_FEED = f"{SESSIONS}/activity/session"
 PRIVATE = "PRIVATE-QUESTION-413"
 REPLY = "Ask about what I saw."
 
@@ -57,13 +58,14 @@ def test_interview_visible_while_running_and_isolated_between_concurrent_cases()
             }))
             try:
                 await asyncio.wait_for(entered.wait(), 3)
-                packet = (await client.get(base + "/activity")).json()
+                packet = (await client.get(SESSION_FEED, headers={SESSION_HEADER: first})).json()
                 event, = packet["events"]
                 assert event["status"] == "running" and event["stage"] == "suspect" and event["kind"] == "mock"
                 assert event["started_at_ms"] and event["elapsed_ms"] is event["usage"] is None
                 assert not pending.done()
-                assert (await client.get(other + "/activity")).json()["events"] == []
-                assert (await client.get(f"{SESSIONS}/guessed/activity")).status_code == 404
+                assert (await client.get(SESSION_FEED, headers={SESSION_HEADER: second})).json()["events"] == []
+                assert (await client.get(SESSION_FEED, headers={SESSION_HEADER: "guessed"})).status_code == 404
+                assert (await client.get(SESSION_FEED)).status_code == 404
                 other_reply = await client.post(other + "/interrogate", json={
                     "suspect_id": "butler", "question": "Could you tell me what you saw?",
                 })
@@ -72,7 +74,8 @@ def test_interview_visible_while_running_and_isolated_between_concurrent_cases()
                 release.set()
                 result = await pending
             assert result.status_code == 200, result.text
-            response = await client.get(base + "/activity", params={"after": packet["cursor"], "stream": packet["stream"]})
+            response = await client.get(SESSION_FEED, headers={SESSION_HEADER: first},
+                                        params={"after": packet["cursor"], "stream": packet["stream"]})
             assert response.headers["cache-control"] == "no-store"
             assert PRIVATE not in response.text and REPLY not in response.text
             events = response.json()["events"]
@@ -85,7 +88,7 @@ def test_interview_visible_while_running_and_isolated_between_concurrent_cases()
             assert [(row["stage"], row["status"]) for row in events[-3:]] == [
                 ("wording_verifier", "running"), ("wording_verifier", "completed"), ("check_reply", "completed"),
             ]
-            other_feed = (await client.get(other + "/activity")).json()
+            other_feed = (await client.get(SESSION_FEED, headers={SESSION_HEADER: second})).json()
             assert other_feed["stream"] != packet["stream"]
             assert {row["request_id"] for row in other_feed["events"]}.isdisjoint({event["request_id"]})
             assert other_feed["events"][-1]["status"] == "rejected"
@@ -119,19 +122,20 @@ def test_generation_launch_sees_sdk_dispatch_and_fallback_before_session_exists(
             pending = asyncio.create_task(client.post(f"{SESSIONS}/generated", headers={LAUNCH_HEADER: launch}))
             try:
                 await asyncio.wait_for(entered.wait(), 3)
-                event, = (await client.get(f"{LAUNCHES}/{launch}")).json()["events"]
+                event, = (await client.get(LAUNCHES, headers={LAUNCH_HEADER: launch})).json()["events"]
                 assert (event["stage"], event["status"], event["kind"]) == ("architect", "running", "mock")
-                assert (await client.get(f"{LAUNCHES}/{other}")).json()["events"] == []
-                assert (await client.get(f"{LAUNCHES}/guessed")).status_code == 404
+                assert (await client.get(LAUNCHES, headers={LAUNCH_HEADER: other})).json()["events"] == []
+                assert (await client.get(LAUNCHES, headers={LAUNCH_HEADER: "guessed"})).status_code == 404
                 assert (await client.post(f"{SESSIONS}/generated", headers={LAUNCH_HEADER: launch})).status_code == 409
                 assert not pending.done()
             finally:
                 release.set()
                 result = await pending
             assert result.status_code == 200 and result.json()["source"] == "fallback"
-            game = f"{SESSIONS}/{result.json()['session_id']}"
-            in_game = (await client.get(f"{game}/activity")).json()["events"]
-            launch_events = (await client.get(f"{LAUNCHES}/{launch}")).json()["events"]
+            session = result.json()["session_id"]
+            game = f"{SESSIONS}/{session}"
+            in_game = (await client.get(SESSION_FEED, headers={SESSION_HEADER: session})).json()["events"]
+            launch_events = (await client.get(LAUNCHES, headers={LAUNCH_HEADER: launch})).json()["events"]
             assert in_game == launch_events and "private provider body" not in str(in_game)
             assert models.calls == ["generator", "writer", "verifier", "critic"]
             assert [(row["stage"], row["status"]) for row in in_game if row["kind"] == "mock"] == [
@@ -142,8 +146,8 @@ def test_generation_launch_sees_sdk_dispatch_and_fallback_before_session_exists(
             assert in_game[-1]["status"] == "recovered" and in_game[-1]["kind"] == "recovery"
             assert in_game[-4]["usage"] is None
             await client.post(f"{game}/interrogate", json={"suspect_id": "collector", "question": "What did you see?"})
-            assert (await client.get(f"{LAUNCHES}/{launch}")).json()["events"] == launch_events
-            game_events = (await client.get(f"{game}/activity")).json()["events"]
+            assert (await client.get(LAUNCHES, headers={LAUNCH_HEADER: launch})).json()["events"] == launch_events
+            game_events = (await client.get(SESSION_FEED, headers={SESSION_HEADER: session})).json()["events"]
             assert game_events[-3]["kind"] == "scripted"
 
     asyncio.run(exercise())
@@ -162,7 +166,7 @@ def test_accepted_replay_has_only_historical_provenance_and_scripted_gameplay(tm
     monkeypatch.setattr(playtest, "V2Generator", lambda: V2Generator(unexpected_call))
     client = TestClient(app_with(playtest.playtest_router(SessionStore(), live_generation=True)))
     view = client.post(f"{SESSIONS}/generated").json()
-    packet = client.get(f"{SESSIONS}/{view['session_id']}/activity").json()
+    packet = client.get(SESSION_FEED, headers={SESSION_HEADER: view["session_id"]}).json()
     stages = [row for row in packet["events"] if row["kind"] != "deterministic"]
     assert len(stages) == len(accepted.trace) and view["source"] == "generated"
     assert {(row["kind"], row["status"]) for row in stages} == {("replay", "replay")}
@@ -199,11 +203,10 @@ def test_activity_poll_does_not_extend_session_lease():
     client = TestClient(app_with(create_router(games)))
     session = client.post(SESSIONS).json()["session_id"]
     updated = games.sessions[session].updated
-    base = f"{SESSIONS}/{session}"
-    assert client.get(f"{base}/activity").status_code == 200
+    assert client.get(SESSION_FEED, headers={SESSION_HEADER: session}).status_code == 200
     assert games.sessions[session].updated == updated
     games.sessions[session].updated -= games.ttl + 1
-    assert client.get(f"{base}/activity").status_code == 404
+    assert client.get(SESSION_FEED, headers={SESSION_HEADER: session}).status_code == 404
 
 
 def test_discoveries_emit_game_rules_until_the_director_is_eligible():
@@ -213,12 +216,13 @@ def test_discoveries_emit_game_rules_until_the_director_is_eligible():
     base = f"{SESSIONS}/{view['session_id']}"
     for prop in ("prop_display_case", "prop_cue_sheet"):
         assert client.post(f"{base}/inspect", json={"object_id": prop}).status_code == 200
-    before = client.get(f"{base}/activity").json()
+    headers = {SESSION_HEADER: view["session_id"]}
+    before = client.get(SESSION_FEED, headers=headers).json()
     assert {(row["stage"], row["kind"]) for row in before["events"]} == {("inspect", "deterministic")}
     view = client.post(f"{base}/inspect", json={"object_id": "prop_opening_plate"}).json()
     assert len(view["events"]) == 1
     assert client.post(f"{base}/inspect", json={"object_id": "prop_opening_plate"}).status_code == 200
-    events = client.get(f"{base}/activity", params={"after": before["cursor"]}).json()["events"]
+    events = client.get(SESSION_FEED, headers=headers, params={"after": before["cursor"]}).json()["events"]
     assert [(row["status"], row["kind"]) for row in events if row["stage"] == "director"] == [
         ("running", "mock"), ("completed", "mock"),
     ]

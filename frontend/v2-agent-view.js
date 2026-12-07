@@ -76,6 +76,8 @@ export function mountAgentView(host) {
 
   const rows = new Map();
   let endpoint = null;
+  let scopeHeader;
+  let scopeId;
   let modeNote = "";
   let cursor = 0;
   let stream = null;
@@ -170,7 +172,9 @@ export function mountAgentView(host) {
     const params = new URLSearchParams({after: cursor});
     if (stream) params.set("stream", stream);
     try {
-      const response = await fetch(`${endpoint}?${params}`, {signal: controller.signal, cache: "no-store"});
+      const response = await fetch(`${endpoint}?${params}`, {
+        signal: controller.signal, cache: "no-store", headers: {[scopeHeader]: scopeId},
+      });
       if (response.status === 404 && requestedRevision === revision) {
         clearRows();
         issue = "This activity history has expired.";
@@ -204,11 +208,13 @@ export function mountAgentView(host) {
 
   renderStatus();
   return {
-    target(path, mode = "") {
-      if (endpoint === path && modeNote === mode) return;
+    target(path, header, id, mode = "") {
+      if (endpoint === path && scopeId === id && modeNote === mode) return;
       revision++;
       inFlight?.abort();
       endpoint = path;
+      scopeHeader = header;
+      scopeId = id;
       modeNote = mode;
       cursor = 0;
       stream = null;
