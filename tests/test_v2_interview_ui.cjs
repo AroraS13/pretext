@@ -51,7 +51,7 @@ async function play(browser, viewport) {
       eventActions.push(payload);
       if (payload.use_personal_alibi && rejectAlibi) {
         rejectAlibi = false;
-        return route.fulfill({status: 400, json: {detail: "That alibi does not answer this claim."}});
+        return route.fulfill({status: 400, json: {detail: "Your personal alibi does not answer this claim."}});
       }
       view = {...view, events: view.events.map(event => {
         if (event.id !== payload.event_id) return event;
@@ -129,7 +129,7 @@ async function play(browser, viewport) {
     await sendEvent(other.getByRole("button", {name: "Challenge with references"}), 200);
     assert.equal(eventActions.at(-1).action, "challenge");
     assert.deepEqual(eventActions.at(-1).cited_ids, [view.evidence[0].id]);
-    await page.getByText("Resolved accusations (2)", {exact: true}).click();
+    assert.ok(await page.getByText("Resolved accusations (2)", {exact: true}).isVisible());
     assert.ok(await page.getByText("Response on record", {exact: true}).first().isVisible());
 
     await page.getByText("Present evidence", {exact: true}).click();
