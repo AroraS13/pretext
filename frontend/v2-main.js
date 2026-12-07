@@ -26,6 +26,7 @@ function showSessionActivity() {
   const mode = view.interview_mode === "scripted" && view.director_mode === "scripted" ?
     "Scripted gameplay. No live model requests during play." : "";
   activity.target(`${sessions}/activity/session`, "X-Alibi-Activity-Session", view.session_id, mode);
+  activity.setView(view);
 }
 
 async function request(path, body = {}, launch = null, {onError} = {}) {
@@ -50,6 +51,11 @@ async function request(path, body = {}, launch = null, {onError} = {}) {
       activity.target(`${sessions}/activity/launches`, "X-Alibi-Activity-Launch", id);
     } else if (!launch && view) {
       showSessionActivity();
+      if (path.endsWith("/interrogate") && globalThis.crypto?.randomUUID) {
+        const correlation = crypto.randomUUID();
+        activity.rememberQuestion(correlation, body.question);
+        headers["X-Alibi-Activity-Correlation"] = correlation;
+      }
     }
     const response = await fetch(path, {
       method: "POST", headers, body: JSON.stringify(body),

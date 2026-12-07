@@ -19,6 +19,8 @@ from agents.usage import Usage
 from openai import APITimeoutError
 from pydantic import ValidationError
 
+from alibi.v2.activity_details import Details
+from alibi.v2.agent_activity import Stage as ActivityStage, begin_generation_attempt, step
 from alibi.v2.contracts import CaseDefinition, GenerationOutcome, TraceEvent
 from alibi.v2.engine import GameSession
 from alibi.v2.reference import reference_case
@@ -30,6 +32,7 @@ from alibi_agents.v2_critic import (
 )
 from alibi_agents.v2_critic_review import ReviewFailure, review_filing
 from alibi_agents.v2_generation_creative import compile_creative
+from alibi_agents.v2_generation_activity import compile_observed, record_check
 from alibi_agents.v2_generation_draft import (
     ARCHITECT_INSTRUCTIONS, ArchitectOutputSchema, DraftProblem, MysteryDraft, draft_problems,
 )
@@ -287,6 +290,7 @@ class GenerationRun:
     attempts: list[Attempt] = field(default_factory=list)
 
     def record(self, stage: Stage, event: str, reason: str | None = None):
+        record_check(stage.role, event, reason, stage.timeout_boundary, stage.writer_edits)
         usage = stage.usage
         duration = round((monotonic() - stage.started) * 1000)
         self.metrics.append(GenerationMetric(stage.role, event, reason, duration, usage.requests,
@@ -321,7 +325,9 @@ async def review_case(
 ) -> CaseReview:
     session = GameSession(case)
     investigation = CriticInvestigation(session)
-    opening = investigation.opening()
+    with step(ActivityStage.CRITIC_SURVEY) as survey:
+        opening = investigation.opening()
+        survey.finish(details=Details(evidence_supplied=len(session.collected)))
     if prior is None:
         model_settings = factory("critic")
 
@@ -446,6 +452,7 @@ class V2Generator:
         for _ in range(max_attempts):
             attempt = Attempt()
             run.attempts.append(attempt)
+            begin_generation_attempt(len(run.attempts))
             stage = self.start_stage("generator", timeouts, deadline)
 
             try:
@@ -455,7 +462,7 @@ class V2Generator:
                         prior=draft.model_dump() if draft else None,
                     )
                     try:
-                        canonical = compile_creative(draft, self.rng)
+                        canonical = compile_observed(compile_creative, draft, self.rng)
                     except ValueError:
                         attempt.compilation = "invalid"
                         raise Revision("invalid_case", feedback={"issue": "The draft cannot compile. "

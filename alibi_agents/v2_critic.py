@@ -13,6 +13,7 @@ from alibi.v2.contracts import (
     UnlockRequest,
 )
 from alibi.v2.engine import GameError, GameSession
+from alibi_agents.v2_generation_activity import investigate_observed
 from alibi_agents.v2_narrative_review import NarrativeReview
 
 MAX_BATCHES = 4
@@ -188,4 +189,4 @@ async def investigate(
     Questions should name the clue and ask about a specific incident. Use empty arrays
     where no lock or interview is needed.
     """
-    return ctx.context.batch(locks, interviews)
+    return investigate_observed(ctx.context, locks, interviews)
