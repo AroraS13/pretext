@@ -195,6 +195,7 @@ class InterviewTurn(Model):
     reply: str
     attitude: Attitude
     claim_ids: tuple[ID, ...]
+    provenance: Literal["scripted", "verified", "deterministic_recovery"] = "scripted"
 
 
 class PublicEvent(Model):
@@ -318,6 +319,18 @@ class ClaimLine(Model):
     available_from_casebook: bool = False
 
 
+class ConversationFact(Model):
+    id: ID
+    text: str
+
+
+class DialogueSegment(Model):
+    model_config = ConfigDict(revalidate_instances="always")
+
+    kind: Literal["claim", "fact", "phrase"]
+    id: ID
+
+
 class SuspectContext(Model):
     character: Character
     acquaintances: tuple[Character, ...] = ()
@@ -331,13 +344,8 @@ class SuspectContext(Model):
     own_claims: tuple[PublicClaim, ...]
     history: tuple[InterviewTurn, ...]
     background: tuple[DialogueText, ...] = ()
-
-
-class DialogueSegment(Model):
-    model_config = ConfigDict(revalidate_instances="always")
-
-    kind: Literal["claim", "phrase"]
-    id: ID
+    conversation_facts: tuple[ConversationFact, ...] = ()
+    suggested_source: DialogueSegment | None = None
 
 
 class SuspectDecision(Model):
@@ -368,6 +376,7 @@ class WordingReview(Model):
     presented_evidence: tuple[PublicEvidence, ...]
     presented_claims: tuple[PublicClaim, ...]
     background: tuple[DialogueText, ...] = ()
+    selected_facts: tuple[ConversationFact, ...] = ()
 
 
 WordingRejection = Literal[
@@ -401,6 +410,7 @@ class InterviewFailure(Model):
         "timeout", "unavailable", "invalid_output", "guardrail_rejected", "turn_limit", "budget_exhausted",
     ]
     usage: InterviewUsage | None = None
+    timeout_boundary: Literal["stage", "provider"] | None = None
 
 
 class InterviewRuntimeError(RuntimeError):

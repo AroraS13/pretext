@@ -153,11 +153,15 @@ async function play(browser, viewport) {
         await new Promise(resolve => setTimeout(resolve, 10));
       }
       assert.ok(release, "The scripted interview received a request");
+      if (expectedStatus === 502) {
+        await page.getByText(/Live replies are checked before they are recorded/).waitFor();
+      }
       release();
       assert.equal((await response).status(), expectedStatus);
       await page.locator("#panel:not([inert])").waitFor();
     }
     await sendTurn(null, 502);
+    assert.equal(await page.locator(".vi-status").textContent(), "The witness could not answer. Try again.");
     assert.equal(await textbox.inputValue(), untrusted);
     assert.equal(await page.locator(".vi-interview-form input:checked").count(), 2);
     await sendTurn({

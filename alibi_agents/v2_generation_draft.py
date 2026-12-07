@@ -231,9 +231,10 @@ the comparison would do to the culprit, starting with a verb ('expose ...', 'cos
 in the culprit's own first-person perspective without naming who they are. Rival errand is a
 first-person clause explaining the innocent parcel and why the rival kept it quiet.
 
-For each guest, role_at_gathering starts with a verb in third person ('represents ...').
-Relationship starts with a verb in third person ('trained', 'owes an apology to') and will be
-followed by the named guest. Private concern starts with a verb and should guide the actor's
-behavior without containing speakable evidence. Public fields cannot hint at who actually took
+For each guest, role_at_gathering starts with a verb in third person ('represents ...'). Give
+each guest a concrete responsibility that explains why they are attending and that they can
+describe openly. Relationship starts with a verb in third person ('trained', 'owes an apology to')
+and will be followed by the named guest. Give a relationship or opinion that the speaker can
+acknowledge. Private concern starts with a verb and is private authoring context. Public fields cannot hint at who actually took
 the exhibit, where it is, the result of the comparison, or what the unrelated parcel contains.
 A revision must address the feedback while retaining any parts that still work."""

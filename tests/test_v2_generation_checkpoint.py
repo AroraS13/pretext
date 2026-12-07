@@ -12,7 +12,7 @@ from agents import ModelRefusalError
 from alibi.v2.validation import combination, indexed
 from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL
 from alibi_agents.v2_generation import V2Generator, load_pregenerated, outcome_digest
-from alibi_agents.v2_generation_creative import compile_creative
+from alibi_agents.v2_generation_creative import compile_creative, validate_creative_grounding
 from alibi_agents.v2_generation_draft import MysteryDraft
 from alibi_agents.v2_critic import CriticInvestigation
 from alibi_agents.v2_generation_writer import PresentationOverlay, apply_overlay, fact_packets
@@ -48,6 +48,35 @@ def test_normalization_preserves_historical_details_and_compiler_authority():
         assert "1897" in clues["archive_letter"].text
         assert "897" in clues["mount_photo"].text
         assert not {"189", "897"} & {combination(puzzle, clues) for puzzle in case.puzzles}
+
+
+def test_creative_grounding_rejects_missing_background_and_open_disclosures():
+    from alibi.v2.contracts import Gate, InterrogateRequest
+    from alibi_agents.v2_generation_draft import cast
+
+    draft = DRAFTS[0]
+    case = compile_creative(draft, Random(36))
+    with pytest.raises(ValueError, match="Generated background"):
+        validate_creative_grounding(compile_creative(draft, Random(36), legacy_grounding=True), draft)
+    profiles = tuple(person.model_copy(update={"claims": tuple(
+        claim.model_copy(update={"gates": (Gate(),)}) if claim.id == "parcel_account" else claim
+        for claim in person.claims
+    )}) for person in case.knowledge)
+    with pytest.raises(ValueError, match="discovery prerequisites"):
+        validate_creative_grounding(case.model_copy(update={"knowledge": profiles}), draft)
+
+    session = GameSession(case)
+    _, rival, observer, _ = cast(draft)
+    inquiry = InterrogateRequest(suspect_id=observer, question="Were you at the desk for the call?")
+    _, before = session.suspect_context(inquiry, auto_confrontation=True)
+    assert not any("switchboard slip" in fact for fact in before.background)
+    session.move("study")
+    session.inspect("prop_desk_record")
+    _, observed = session.suspect_context(inquiry, auto_confrontation=True)
+    assert any("signed the switchboard slip" in fact for fact in observed.background)
+    assert observed.allowed_claims == ()
+    _, other = session.suspect_context(inquiry.model_copy(update={"suspect_id": rival}), auto_confrontation=True)
+    assert not any("switchboard slip" in fact for fact in other.background)
 
 
 @pytest.mark.parametrize(("change", "category", "field"), [
@@ -410,8 +439,7 @@ def test_legacy_written_checkpoint_can_keep_a_reviewable_exact_quote(vertex_http
     assert not (directory / ARTIFACT_FILE).exists()
 
 
-def verified_checkpoint(directory, responses):
-    premise = DRAFTS[0]
+def verified_checkpoint(directory, responses, premise=DRAFTS[0]):
     case = compile_creative(premise, Random(36))
     writing, verification, *critic = replies_for(case, premise)
     responses.extend(map(vertex_reply, [premise.model_dump_json(), writing, verification]))
@@ -511,3 +539,220 @@ def test_private_preview_uses_verified_candidate_without_export(vertex_http, tmp
         run_stage(directory, "export", expected_live=False)
     assert len(requests) == 3 and (directory / CHECKPOINT_FILE).read_bytes() == previous
     assert not (directory / ARTIFACT_FILE).exists()
+
+
+@pytest.mark.parametrize("legacy_grounding", [False, True])
+def test_private_preview_live_characters_use_production_vertex_adapters(vertex_http, tmp_path, caplog, legacy_grounding):
+    from fastapi.testclient import TestClient
+    from evaluation.v2_generation_playtest import preview_app
+
+    directory = private_fixture(tmp_path)
+    requests, _, responses = vertex_http
+    verified_checkpoint(directory, responses)
+    if legacy_grounding:
+        payload = load_payload(directory)
+        legacy = compile_creative(DRAFTS[0], Random(36), legacy_grounding=True)
+        objectives = {person.suspect_id: person.objective for person in legacy.knowledge}
+        for case in (payload["canonical"], payload["candidate"]):
+            for person in case["knowledge"]:
+                person["speakable_facts"] = []
+                person["objective"] = objectives[person["suspect_id"]]
+        (directory / CHECKPOINT_FILE).write_text(json.dumps({"checkpoint": payload, "sha256": outcome_digest(payload)}))
+    previous = {path.name: path.read_bytes() for path in directory.iterdir()}
+    candidate = load_payload(directory)["candidate"]
+    profile = next(item for item in candidate["knowledge"]
+                   if any(claim["id"] == "parcel_account" for claim in item["claims"]))
+    parcel = next(claim for claim in profile["claims"] if claim["id"] == "parcel_account")
+    caplog.set_level("INFO", logger="alibi_agents.v2_suspect_runtime")
+    caplog.set_level("INFO", logger="alibi.v2.routes")
+
+    app = asyncio.run(preview_app(directory, live_characters=True))
+    client = TestClient(app, base_url="http://127.0.0.1")
+    page = client.get("/")
+    assert "Unvalidated candidate · Live characters" in page.text
+    assert "AI-generated mystery" not in page.text
+    assert client.get("/", headers={"host": "other.example"}).status_code == 400
+    opening = client.post("/api/v2/sessions/offline/developer-preview").json()
+    assert opening["title"].startswith("UNVALIDATED") and opening["briefing"] == candidate["briefing"]
+    assert opening["interview_mode"] == opening["director_mode"] == "agent"
+    assert len(requests) == 3
+    base = f"/api/v2/sessions/{opening['session_id']}"
+
+    def post(action, body):
+        return client.post(f"{base}/{action}", json=body)
+
+    def packet(request):
+        return json.loads(json.loads(request.content)["contents"][-1]["parts"][-1]["text"])
+
+    quotes = {
+        "curator": "I keep the records for the committee.",
+        "collector": "I represent the proposed donors.",
+        "butler": "I arranged for the records to be brought out.",
+        "investor": "I speak for the committee that must sign the agreement.",
+    }
+    for person in opening["characters"]:
+        responses.extend(vertex_reply(json.dumps(value)) for value in (
+            {"wording": quotes[person["id"]], "segments": [{"kind": "fact", "id": "background_1"}],
+             "attitude": "neutral"},
+            {"expressed_claim_ids": [], "rejection": None},
+        ))
+        reply = post("interrogate", {"suspect_id": person["id"], "question": "What brings you to Blackwood Manor?"})
+        assert reply.status_code == 200 and reply.json()["turn"]["claim_ids"] == []
+        suspect_packet, review_packet = map(packet, requests[-2:])
+        assert 0 < requests[-2].extensions["timeout"]["read"] <= 11
+        assert 0 < requests[-1].extensions["timeout"]["read"] <= 7
+        assert len(suspect_packet["background"]) == 3
+        assert f"{person['name']} is the {person['role'].lower()}." in review_packet["background"]
+        assert suspect_packet["background"] == review_packet["background"]
+        assert "decide who will run the new weaving school" in " ".join(suspect_packet["background"])
+        assert profile["concern"] not in json.dumps(suspect_packet)
+        assert suspect_packet["history"] == [] and review_packet["selected_claims"] == []
+        assert [fact["id"] for fact in review_packet["selected_facts"]] == ["background_1"]
+        assert not {"crime", "ledger", "concern"}.intersection(suspect_packet)
+
+    question = {"suspect_id": profile["suspect_id"], "question": "What did you bring to the delivery hatch?"}
+    accepted = {"wording": parcel["text"], "segments": [{"kind": "claim", "id": parcel["id"]}],
+                "attitude": "neutral"}
+    responses.append(vertex_reply(json.dumps(accepted)))
+    baseline = client.get(base).json()
+    premature = post("interrogate", question)
+    assert premature.status_code == 502 and "authored_reply" not in premature.json()
+    assert client.get(base).json() == baseline
+    early = packet(requests[-1])
+    assert early["allowed_claims"] == [] and parcel["text"] not in json.dumps(early)
+
+    for prop in ("empty_display", "mount_photo", "recorder_index"):
+        assert post("inspect", {"object_id": f"prop_{prop}"}).status_code == 200
+    assert post("move", {"room_id": "library"}).status_code == 200
+    responses.append(vertex_reply('{"option_id":"inventory_challenge"}'))
+    inspected = post("inspect", {"object_id": "prop_parcel_receipt"})
+    assert inspected.status_code == 200 and inspected.json()["events"][0]["id"] == "inventory_challenge"
+    assert len(requests) == 13
+    assert "stage=director status=completed" in caplog.text
+
+    private_failure = "PRIVATE_INVALID_INTERVIEW_WORDING"
+    rejected = {"wording": private_failure, "segments": [], "attitude": "neutral"}
+    responses.extend(vertex_reply(json.dumps(value)) for value in (
+        rejected, {"expressed_claim_ids": [], "rejection": "unsupported_assertion"},
+        accepted, {"expressed_claim_ids": [parcel["id"]], "rejection": None},
+    ))
+    recovered = post("interrogate", question)
+    assert recovered.status_code == 200
+    turn = recovered.json()["turn"]
+    assert turn["provenance"] == "deterministic_recovery" and turn["reply"] == parcel["text"]
+    assert turn["claim_ids"] == [parcel["id"]]
+    assert private_failure not in recovered.text + caplog.text
+    assert "outcome=deterministic_recovery rejection=unsupported_assertion" in caplog.text
+    suspect_context = packet(requests[-2])
+    allowed, = suspect_context["allowed_claims"]
+    assert allowed["id"] == parcel["id"] and allowed["available_from_casebook"]
+    assert suspect_context["presented_evidence"] == []
+    retried = post("interrogate", question | {"presented_evidence_ids": ["parcel_receipt"]})
+    assert retried.status_code == 200 and retried.json()["turn"]["claim_ids"] == [parcel["id"]]
+    assert retried.json()["turn"]["provenance"] == "verified"
+    assert len(retried.json()["view"]["claims"]) == 1
+    assert "stage=suspect status=completed" in caplog.text and "stage=verifier status=completed" in caplog.text
+    assert "input_tokens=13 output_tokens=7" in caplog.text
+    assert len(requests) == 17 and not responses
+    assert {path.name: path.read_bytes() for path in directory.iterdir()} == previous
+
+
+def test_ledger_playtest_questions_use_facts_and_gated_canonical_testimony(vertex_http, tmp_path):
+    from fastapi.testclient import TestClient
+    from evaluation.v2_generation_playtest import preview_app
+
+    directory = private_fixture(tmp_path)
+    requests, _, responses = vertex_http
+    # The Ledger cast has Crane as the parcel witness and Wells as the photographer.
+    premise = DRAFTS[0].model_copy(update={"culprit": "investor"})
+    verified_checkpoint(directory, responses, premise)
+    saved = (directory / CHECKPOINT_FILE).read_bytes()
+    case = load_payload(directory)["candidate"]
+    profiles = {profile["suspect_id"]: profile for profile in case["knowledge"]}
+    claims = {claim["id"]: claim["text"] for profile in profiles.values() for claim in profile["claims"]}
+    client = TestClient(asyncio.run(preview_app(directory, live_characters=True)), base_url="http://127.0.0.1")
+    opening = client.post("/api/v2/sessions/offline/developer-preview").json()
+    base = f"/api/v2/sessions/{opening['session_id']}"
+
+    def ask(who, question, wording, *, segment=None, rejection=None, evidence=()):
+        segments = [{"kind": segment[0], "id": segment[1]}] if segment else []
+        expressed = [segment[1]] if segment and segment[0] == "claim" and not rejection else []
+        responses.extend(vertex_reply(json.dumps(value)) for value in (
+            {"wording": wording, "segments": segments, "attitude": "neutral"},
+            {"expressed_claim_ids": expressed, "rejection": rejection},
+        ))
+        count = len(requests)
+        response = client.post(base + "/interrogate", json={"suspect_id": who, "question": question,
+                                                            "presented_evidence_ids": evidence})
+        assert response.status_code == 200, response.text
+        assert len(requests) == count + 2 and not responses
+        return response.json()
+
+    def deflect(who):
+        return next(phrase["text"] for phrase in profiles[who]["phrases"] if phrase["id"] == "deflect")
+
+    role_question = "What brings you to Blackwood Manor tonight, and what are you responsible for?"
+    crane = ask("curator", role_question, "I keep the records for the committee.", segment=("fact", "background_1"))
+    assert crane["turn"]["provenance"] == "verified" and crane["view"]["claims"] == []
+    wells = ask("butler", role_question, "I arranged for the records to be brought out.",
+                segment=("fact", "background_1"))
+    assert wells["turn"]["provenance"] == "verified" and wells["view"]["claims"] == []
+
+    for _ in range(2):
+        wrong = ask("curator", "Were you with Mercer in the kitchen at the second bell?",
+                    "Yes, I was with Mercer in the kitchen.", rejection="unsupported_assertion")
+        assert wrong["turn"]["provenance"] == "deterministic_recovery" and wrong["turn"]["reply"] == deflect("curator")
+        assert wrong["view"]["claims"] == []
+
+    parcel_question = "What did you bring to the library hatch?"
+    photo_question = "Did you personally take the photograph?"
+    for who, question in (("curator", parcel_question), ("butler", photo_question)):
+        early = ask(who, question, deflect(who), segment=("phrase", "deflect"))
+        assert early["turn"]["reply"] == deflect(who) and early["view"]["claims"] == []
+
+    mercer = ask("butler", "What do you make of Mercer?", "I’d rather discuss something I can put on the record.")
+    assert mercer["turn"]["reply"] == "Julian Mercer is the investor."
+    assert mercer["turn"]["provenance"] == "deterministic_recovery" and mercer["view"]["claims"] == []
+    relationship = ask("butler", "What do you think of Evelyn Ashford?", deflect("butler"),
+                       segment=("phrase", "deflect"))
+    assert relationship["turn"]["reply"] == profiles["butler"]["relationships"]["collector"]
+    assert relationship["view"]["claims"] == []
+
+    # Let a rejected selection of an authorized personal fact recover to that exact fact.
+    fact = ask("butler", "And your duties?", "I manage the private auction.", segment=("fact", "background_1"),
+               rejection="unsupported_assertion")
+    assert fact["turn"]["reply"] == profiles["butler"]["speakable_facts"][1]["text"]
+    assert fact["turn"]["provenance"] == "deterministic_recovery" and fact["view"]["claims"] == []
+
+    assert client.post(base + "/inspect", json={"object_id": "prop_mount_photo"}).status_code == 200
+    assert client.post(base + "/move", json={"room_id": "library"}).status_code == 200
+    assert client.post(base + "/inspect", json={"object_id": "prop_parcel_receipt"}).status_code == 200
+    unrelated = ask("curator", "Did you bring a parcel to the hatch? Who is Mercer?", deflect("curator"),
+                    segment=("phrase", "deflect"))
+    assert unrelated["view"]["claims"] == []
+
+    automatic = ask("curator", parcel_question, deflect("curator"), segment=("phrase", "deflect"))
+    assert automatic["turn"]["reply"] == claims["parcel_account"]
+    assert automatic["turn"]["claim_ids"] == ["parcel_account"]
+    assert automatic["turn"]["provenance"] == "deterministic_recovery"
+    explicit = ask("curator", parcel_question, claims["parcel_account"], segment=("claim", "parcel_account"),
+                   evidence=["parcel_receipt"])
+    assert explicit["turn"]["provenance"] == "verified" and len(explicit["view"]["claims"]) == 1
+
+    photo = ask("butler", photo_question, deflect("butler"), segment=("phrase", "deflect"))
+    assert photo["turn"]["reply"] == claims["mount_account"] and photo["turn"]["claim_ids"] == ["mount_account"]
+    assert photo["turn"]["provenance"] == "deterministic_recovery"
+    assert [claim["id"] for claim in photo["view"]["claims"]] == ["parcel_account", "mount_account"]
+
+    assert client.post(base + "/inspect", json={"object_id": "prop_inventory_card"}).status_code == 200
+    assert client.post(base + "/move", json={"room_id": "study"}).status_code == 200
+    assert client.post(base + "/inspect", json={"object_id": "prop_safe_index"}).status_code == 200
+    stored = compile_creative(premise, Random(36))
+    safe = next(puzzle for puzzle in stored.puzzles if puzzle.id == "study_safe")
+    assert client.post(base + "/unlock", json={"puzzle_id": safe.id,
+                                              "code": combination(safe, indexed(stored.evidence))}).status_code == 200
+    assert client.post(base + "/inspect", json={"object_id": "prop_archive_letter"}).status_code == 200
+    still_unrelated = ask("butler", "What do you make of Mercer?", deflect("butler"), segment=("phrase", "deflect"))
+    assert still_unrelated["turn"]["reply"] == "Julian Mercer is the investor."
+    assert "objection_account" not in {claim["id"] for claim in still_unrelated["view"]["claims"]}
+    assert (directory / CHECKPOINT_FILE).read_bytes() == saved
