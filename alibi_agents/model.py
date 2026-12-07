@@ -51,4 +51,6 @@ def model_for(role: str, *, model: Model | None = None) -> tuple[Model, ModelSet
         extra_args["extra_body"] = {"generationConfig": {"thinkingConfig": {"thinkingLevel": thinking_level}}}
     else:
         extra_args["reasoning_effort"] = thinking_level.lower()
-    return model, ModelSettings(extra_args=extra_args)
+    from alibi_agents.v2_activity import observe_character_model
+
+    return observe_character_model(model), ModelSettings(extra_args=extra_args)

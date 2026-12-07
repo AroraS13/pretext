@@ -2,6 +2,7 @@
 import {button, node} from "./v2-dom.js";
 import {renderCaseView} from "./v2-case.js";
 import {renderInterviewView} from "./v2-interview.js";
+import {mountAgentView} from "./v2-agent-view.js";
 
 const notice = document.querySelector("#notice");
 const panel = document.querySelector("#panel");
@@ -11,6 +12,7 @@ const launcher = document.querySelector("#case-launcher");
 const choice = document.querySelector("#case-choice");
 const start = document.querySelector("#start");
 const sessions = "/api/v2/sessions";
+const activity = mountAgentView(document.querySelector("#agent-view"));
 const views = new Map([
   ["explore", "Explore"], ["interview", "Interview"],
   ["casebook", "Casebook"], ["accusation", "Accusation"],
@@ -19,6 +21,12 @@ let view = null;
 let tab = "explore";
 let offlineSample = false;
 let busy = false;
+
+function showSessionActivity() {
+  const mode = view.interview_mode === "scripted" && view.director_mode === "scripted" ?
+    "Scripted gameplay. No live model requests during play." : "";
+  activity.target(`${sessions}/${encodeURIComponent(view.session_id)}/activity`, mode);
+}
 
 async function request(path, body = {}, launch = null) {
   if (busy) return null;
@@ -31,9 +39,20 @@ async function request(path, body = {}, launch = null) {
   if (launch) launcher.setAttribute("aria-busy", "true");
   if (generating) start.textContent = "Generating…";
   notice.textContent = generating ? "Generating and checking a mystery…" : launch ? "Opening the case…" : "Working…";
+  activity.working(true);
   try {
+    const headers = {"Content-Type": "application/json"};
+    if (generating) {
+      const scope = await fetch(`${sessions}/activity/launches`, {method: "POST"});
+      if (!scope.ok) throw new Error("Could not start mystery generation. Please try again.");
+      const {launch_id: id} = await scope.json();
+      headers["X-Alibi-Activity-Launch"] = id;
+      activity.target(`${sessions}/activity/launches/${encodeURIComponent(id)}`);
+    } else if (!launch && view) {
+      showSessionActivity();
+    }
     const response = await fetch(path, {
-      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body),
+      method: "POST", headers, body: JSON.stringify(body),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || "Request failed. Please try again.");
@@ -45,6 +64,7 @@ async function request(path, body = {}, launch = null) {
       offlineSample = launch?.startsWith("offline/") ?? false;
     }
     view = next;
+    showSessionActivity();
     const newEvent = view.events.some(event => !previousEvents.has(event.id));
     if (newSession && view.source === "fallback") {
       notice.textContent = "Generation was unavailable. The reference case is ready to play.";
@@ -59,12 +79,15 @@ async function request(path, body = {}, launch = null) {
     return null;
   } finally {
     busy = false;
+    activity.working(false);
     panel.inert = false;
     nav.inert = false;
     start.disabled = choice.disabled = false;
     launcher.removeAttribute("aria-busy");
     start.textContent = view?.result ? "Start another investigation" : "Start investigation";
-    if (focusId) document.getElementById(focusId)?.focus();
+    if (focusId && !document.querySelector("#agent-view").contains(document.activeElement)) {
+      document.getElementById(focusId)?.focus();
+    }
   }
 }
 
