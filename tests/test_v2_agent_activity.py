@@ -2,6 +2,7 @@
 
 import asyncio
 from functools import partial
+from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -53,13 +54,20 @@ def test_interview_visible_while_running_and_isolated_between_concurrent_cases()
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             first, second = [(await client.post(SESSIONS)).json()["session_id"] for _ in range(2)]
             base, other = f"{SESSIONS}/{first}", f"{SESSIONS}/{second}"
-            pending = asyncio.create_task(client.post(base + "/interrogate", json={
+            correlation = str(uuid4())
+            pending = asyncio.create_task(client.post(base + "/interrogate",
+                                                       headers={"X-Alibi-Activity-Correlation": correlation}, json={
                 "suspect_id": "collector", "question": PRIVATE,
             }))
             try:
                 await asyncio.wait_for(entered.wait(), 3)
                 packet = (await client.get(SESSION_FEED, headers={SESSION_HEADER: first})).json()
-                event, = packet["events"]
+                prepared, context, event = packet["events"]
+                assert prepared["stage"] == "prepare_interview" and context["status"] == "completed"
+                assert context["details"]["casebook_evidence"] == 0
+                assert event["request_id"] == correlation
+                assert event["details"] == {"character": "collector", "evidence_supplied": 0,
+                                            "history_turns": 0, "statements_supplied": 0}
                 assert event["status"] == "running" and event["stage"] == "suspect" and event["kind"] == "mock"
                 assert event["started_at_ms"] and event["elapsed_ms"] is event["usage"] is None
                 assert not pending.done()
@@ -79,17 +87,19 @@ def test_interview_visible_while_running_and_isolated_between_concurrent_cases()
             assert response.headers["cache-control"] == "no-store"
             assert PRIVATE not in response.text and REPLY not in response.text
             events = response.json()["events"]
-            assert [row["seq"] for row in events] == list(range(2, 8))
+            assert [row["seq"] for row in events] == list(range(packet["cursor"] + 1, response.json()["cursor"] + 1))
             assert {row["request_id"] for row in events} == {event["request_id"]}
             assert events[0]["id"] == event["id"] and events[0]["status"] == "completed"
             assert events[0]["usage"] == {"requests": 1, "input_tokens": 30, "output_tokens": 10}
             assert set(events[0]) == {"seq", "id", "request_id", "stage", "kind", "status", "model",
-                                      "started_at_ms", "ended_at_ms", "elapsed_ms", "historical_status", "usage"}
-            assert [(row["stage"], row["status"]) for row in events[-4:]] == [
-                ("wording_verifier", "running"), ("wording_verifier", "completed"), ("check_reply", "rejected"),
+                                      "started_at_ms", "ended_at_ms", "elapsed_ms", "historical_status", "usage", "details"}
+            assert [(row["stage"], row["status"]) for row in events[-5:]] == [
+                ("wording_verifier", "running"), ("wording_verifier", "completed"),
+                ("verify_wording_result", "rejected"), ("check_reply", "rejected"),
                 ("recover_reply", "recovered"),
             ]
             assert events[-1]["kind"] == "recovery" and events[-1]["usage"] is None
+            assert events[-1]["details"]["reason"] == "false_admission"
             other_feed = (await client.get(SESSION_FEED, headers={SESSION_HEADER: second})).json()
             assert other_feed["stream"] != packet["stream"]
             assert {row["request_id"] for row in other_feed["events"]}.isdisjoint({event["request_id"]})
@@ -125,7 +135,8 @@ def test_generation_launch_sees_sdk_dispatch_and_fallback_before_session_exists(
             pending = asyncio.create_task(client.post(f"{SESSIONS}/generated", headers={LAUNCH_HEADER: launch}))
             try:
                 await asyncio.wait_for(entered.wait(), 3)
-                event, = (await client.get(LAUNCHES, headers={LAUNCH_HEADER: launch})).json()["events"]
+                attempt, event = (await client.get(LAUNCHES, headers={LAUNCH_HEADER: launch})).json()["events"]
+                assert attempt["stage"] == "generation_attempt" and event["details"] == {"attempt": 1}
                 assert (event["stage"], event["status"], event["kind"]) == ("architect", "running", "mock")
                 assert (await client.get(LAUNCHES, headers={LAUNCH_HEADER: other})).json()["events"] == []
                 assert (await client.get(LAUNCHES, headers={LAUNCH_HEADER: "guessed"})).status_code == 404
@@ -147,11 +158,13 @@ def test_generation_launch_sees_sdk_dispatch_and_fallback_before_session_exists(
                 ("critic", "running"), ("critic", "timeout"),
             ]
             assert in_game[-1]["status"] == "recovered" and in_game[-1]["kind"] == "recovery"
-            assert in_game[-4]["usage"] is None
+            critic_timeout, = [row for row in in_game if row["stage"] == "critic" and row["status"] == "timeout"]
+            assert critic_timeout["usage"] is None
+            assert not any(row["stage"] == "critic_tool" for row in in_game)
             await client.post(f"{game}/interrogate", json={"suspect_id": "collector", "question": "What did you see?"})
             assert (await client.get(LAUNCHES, headers={LAUNCH_HEADER: launch})).json()["events"] == launch_events
             game_events = (await client.get(SESSION_FEED, headers={SESSION_HEADER: session})).json()["events"]
-            assert game_events[-3]["kind"] == "scripted"
+            assert any(row["stage"] == "suspect" and row["kind"] == "scripted" for row in game_events)
 
     asyncio.run(exercise())
 
@@ -253,7 +266,86 @@ def test_activity_labels_timeout_and_real_canonical_recovery():
         reply = client.get(SESSION_FEED, headers={SESSION_HEADER: session_id})
         assert provider_body not in reply.text and PRIVATE not in reply.text and turn["reply"] not in reply.text
         events = reply.json()["events"]
-        assert [(row["stage"], row["status"]) for row in events] == [
-            ("suspect", "running"), ("suspect", "timeout"), ("recover_reply", "recovered"),
+        assert [(row["stage"], row["status"]) for row in events[-4:]] == [
+            ("suspect", "running"), ("suspect", "timeout"), ("interview_failure", "timeout"),
+            ("recover_reply", "recovered"),
         ]
         assert events[-1]["kind"] == "recovery" and events[-1]["usage"] is None
+        assert events[-1]["details"] == {
+            "character": "curator", "turn": turn["sequence"], "new_testimony": [], "retractions": 0,
+            "reason": "timeout", "timeout_at": "provider",
+        }
+
+
+def test_recording_joins_only_to_public_testimony_and_counts_actual_inputs():
+    opening = "I stayed by the aisle in the gallery for all three slides."
+    follow_up = (
+        "Ada Reed is Elinor, and she’s still alive. I rang her from the study during the slides. "
+        "She asked me seventeen years ago to let people think she was gone, and I kept that promise."
+    )
+    answers = [
+        {"wording": wording, "segments": [{"kind": "claim", "id": claim}], "attitude": "neutral"}
+        for wording, claim in ((opening, "collector_alibi"), (follow_up, "collector_call"))
+    ]
+    suspect = OfflineModel(*answers)
+    verifier = OfflineModel(
+        {"rejection": None, "expressed_claim_ids": ["collector_alibi"]},
+        {"rejection": None, "expressed_claim_ids": ["collector_call"]},
+    )
+    client = TestClient(app_with(create_router(
+        SessionStore(), suspect=partial(run_suspect, model=suspect),
+        wording_verifier=partial(verify_wording, model=verifier),
+    )))
+    session_id = client.post(SESSIONS).json()["session_id"]
+    base = f"{SESSIONS}/{session_id}"
+    assert client.post(f"{base}/interrogate", json={"suspect_id": "collector", "question": "Where were you?"}).status_code == 200
+    assert client.post(f"{base}/move", json={"room_id": "study"}).status_code == 200
+    assert client.post(f"{base}/inspect", json={"object_id": "prop_call_slip"}).status_code == 200
+    response = client.post(f"{base}/interrogate", json={
+        "suspect_id": "collector", "question": "Who did you speak to on this call?", "presented_evidence_ids": ["call_slip"],
+    })
+    assert response.status_code == 200, response.text
+    view = response.json()["view"]
+    feed = client.get(SESSION_FEED, headers={SESSION_HEADER: session_id})
+    assert all(text not in feed.text for text in (opening, follow_up, "call_slip", "collector_call", "speak to"))
+    events = feed.json()["events"]
+    commit = [row for row in events if row["stage"] == "record_interview"][-1]
+    assert commit["details"] == {"character": "collector", "turn": 2, "new_testimony": [2], "retractions": 1}
+    position, = commit["details"]["new_testimony"]
+    assert view["claims"][position - 1]["id"] == "collector_call" and view["claims"][0]["superseded"]
+    invocation, wording, verdict = [
+        row for row in events if row["request_id"] == commit["request_id"] and row["status"] == "completed"
+        and row["stage"] in {"suspect", "wording_verifier", "verify_wording_result"}
+    ]
+    assert invocation["details"]["evidence_supplied"] == len(suspect.calls[1][0]["presented_evidence"]) == 1
+    assert invocation["details"]["history_turns"] == len(suspect.calls[1][0]["history"]) == 1
+    assert wording["details"]["prior_questions"] == len(verifier.calls[1][0]["prior_questions"]) == 1
+    assert verdict["stage"] == "verify_wording_result"
+
+
+def test_revision_and_real_critic_tool_results_are_safe(monkeypatch):
+    premise = DRAFTS[0]
+    models = CreativeModels(drafts=[premise, premise], critics=[
+        MockDetective(premise, investigate=False), MockDetective(premise),
+    ])
+    monkeypatch.delenv("ALIBI_V2_PREGENERATED_PATH", raising=False)
+    monkeypatch.setattr(playtest, "V2Generator", lambda: V2Generator(models))
+    client = TestClient(app_with(playtest.playtest_router(SessionStore(), live_generation=True)))
+    view = client.post(f"{SESSIONS}/generated").json()
+    assert view["source"] == "generated"
+    response = client.get(SESSION_FEED, headers={SESSION_HEADER: view["session_id"]})
+    assert all(secret not in response.text for secret in (
+        premise.title, premise.exposure, "parcel_account", "playback_drawer", "How did you", "rear_shelf",
+    ))
+    events = response.json()["events"]
+    assert [row["details"]["attempt"] for row in events if row["stage"] == "generation_attempt"] == [1, 2]
+    assert [row["status"] for row in events if row["stage"] == "critic_validation"] == ["rejected", "completed"]
+    completed = {(row["stage"], row.get("details", {}).get("attempt")) for row in events if row["status"] == "completed"}
+    assert {(stage, attempt) for stage in ("compile_case", "overlay_validation", "fidelity_validation")
+            for attempt in (1, 2)} <= completed
+    calls = [row for row in events if row["stage"] == "critic_tool" and row["status"] == "completed"]
+    assert calls and all(row["details"]["attempt"] == 2 for row in calls)
+    assert [row["details"]["batch"] for row in calls] == list(range(1, len(calls) + 1))
+    assert sum(row["details"]["locks_requested"] for row in calls) == 2
+    assert sum(row["details"]["evidence_returned"] for row in calls) == 2
+    assert sum(row["details"]["statements_updated"] for row in calls) >= 4

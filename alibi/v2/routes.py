@@ -3,20 +3,21 @@ import asyncio
 import logging
 from collections.abc import Callable, Mapping
 from time import monotonic
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import ValidationError
 
+from alibi.v2.activity_details import Details, Reason, safe_reason
 from alibi.v2.activity_routes import LAUNCH_HEADER, install_activity_routes
 from alibi.v2.agent_activity import ActivityStore, Kind, Stage, Status, mark, step
 from alibi.v2.interview_budget import meter_characters
 from alibi.v2.interview_limits import InterviewAttempt, InterviewDeadlines, active_interview
 from alibi.v2.contracts import (
-    Casebook, CaseDefinition, DirectorDecision, DirectorRunner, EventResponseRequest,
+    Casebook, CaseDefinition, DirectorContext, DirectorDecision, DirectorRunner, EventResponseRequest,
     GameView, GenerationOutcome, Generator, HintRequest, HintResponse, InspectRequest, InterviewFailure,
     InterviewRuntimeError, InterrogateRequest, InterrogateResponse, MoveRequest, SuspectDecision,
-    SuspectRunner, TraceEvent, UnlockRequest, WordingVerdict, WordingVerifier,
+    SuspectContext, SuspectRunner, TraceEvent, UnlockRequest, WordingReview, WordingVerdict, WordingVerifier,
 )
 from alibi.v2.demo import scripted_director, scripted_suspect, starter_fallback
 from alibi.v2.engine import GameError, GameSession, ReplyRejected, SessionStore
@@ -46,15 +47,26 @@ async def run_interview_stage(runtime, context, output_type):
 
 
 async def observed_character(stage, runtime, context, output_type, *, scripted=False):
+    if isinstance(context, DirectorContext):
+        details = Details(evidence_supplied=len(context.evidence), statements_supplied=len(context.claims))
+    else:
+        details = Details(
+            character=context.character.id, evidence_supplied=len(context.presented_evidence),
+            statements_supplied=len(context.presented_claims),
+            history_turns=len(context.history) if isinstance(context, SuspectContext) else None,
+            prior_questions=len(context.prior_questions) if isinstance(context, WordingReview) else None,
+        )
     if scripted:
-        with step(stage, Kind.SCRIPTED):
+        with step(stage, Kind.SCRIPTED, details=details):
             return await run_interview_stage(runtime, context, output_type)
-    with character_stage(stage):
+    with character_stage(stage, details):
         try:
             return await run_interview_stage(runtime, context, output_type)
         except InterviewRuntimeError as error:
             if error.failure.code in {"guardrail_rejected", "invalid_output", "turn_limit"}:
-                mark(Stage.CHECK_CHARACTER_OUTPUT, Status.REJECTED)
+                mark(Stage.CHECK_CHARACTER_OUTPUT, Status.REJECTED,
+                     details=Details(character=details.character,
+                                     reason=safe_reason(error.failure.code, Reason.INVALID_OUTPUT)))
             raise
 
 
@@ -82,6 +94,7 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
         if ticket is None:
             return
         decision = DirectorDecision()
+        failure = None
         try:
             with meter_characters(session.character_budget):
                 decision = await asyncio.wait_for(
@@ -89,15 +102,28 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
                                        DirectorDecision, scripted=director is scripted_director),
                     timeout,
                 )
+        except asyncio.CancelledError:
+            failure = Details(reason=Reason.INTERRUPTED)
+            raise
+        except (TimeoutError, asyncio.TimeoutError):
+            failure = Details(reason=Reason.TIMEOUT, timeout_at="route")
+            logger.warning("V2 director unavailable; checkpoint skipped")
+        except InterviewRuntimeError as error:
+            failure = Details(reason=safe_reason(error.failure.code, Reason.UNAVAILABLE),
+                              timeout_at=error.failure.timeout_boundary)
+            logger.warning("V2 director unavailable; checkpoint skipped")
         except Exception:
+            failure = Details(reason=Reason.UNAVAILABLE)
             logger.warning("V2 director unavailable; checkpoint skipped")
         finally:
             with step(Stage.APPLY_DIRECTOR) as entry:
                 if not session.finish_director(ticket, decision):
-                    entry.finish(Status.REJECTED)
+                    entry.finish(Status.REJECTED, details=Details(reason=Reason.DIRECTOR_OPTION_REJECTED))
                     logger.warning("V2 director option rejected")
                 elif decision.option_id is None:
-                    entry.finish(Status.SKIPPED)
+                    entry.finish(Status.SKIPPED, details=failure or Details(reason=Reason.NO_DIRECTOR_OPTION))
+                else:
+                    entry.finish(details=Details(added_challenges=1))
 
     @router.post("", response_model=GameView)
     def new_game():
@@ -132,16 +158,21 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
             except GameError:
                 raise
             except Exception as error:
-                mark(Stage.GENERATION_CHECK, Status.TIMEOUT if isinstance(error, TimeoutError) else Status.REJECTED)
+                timed_out = isinstance(error, (TimeoutError, asyncio.TimeoutError))
+                mark(Stage.GENERATION_CHECK, Status.TIMEOUT if timed_out else Status.REJECTED,
+                     details=Details(reason=Reason.TIMEOUT if timed_out else Reason.INVALID_CASE,
+                                     timeout_at="route" if timed_out else None))
                 logger.warning("V2 generation unavailable or invalid; handcrafted case loaded")
                 outcome = GenerationOutcome(case=reference_case(), source="fallback",
                                             trace=(TraceEvent(role="generator", event="rejected"),))
                 view = publish(outcome)
             if outcome.source == "fallback":
                 if generator is starter_fallback:
-                    mark(Stage.GENERATION_FALLBACK, Status.SKIPPED, Kind.SCRIPTED)
+                    mark(Stage.GENERATION_FALLBACK, Status.SKIPPED, Kind.SCRIPTED,
+                         details=Details(reason=Reason.GENERATION_DISABLED))
                 else:
-                    mark(Stage.GENERATION_FALLBACK, Status.RECOVERED, Kind.RECOVERY)
+                    mark(Stage.GENERATION_FALLBACK, Status.RECOVERED, Kind.RECOVERY,
+                         details=Details(reason=Reason.GENERATION_FALLBACK))
             activity.session_feed(view.session_id, launch)
             return view
 
@@ -160,10 +191,11 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
         session = store.get(session_id)
         with activity.for_session(session_id):
             # Inspect and compare atomically so a concurrent request can't credit a repeat click.
-            with step(Stage.INSPECT), session.lock:
+            with step(Stage.INSPECT) as entry, session.lock:
                 before = len(session.collected)
                 view = session.inspect(request.object_id)
                 discovered = view.progress.discoveries > before
+                entry.finish(details=Details(added_evidence=view.progress.discoveries - before))
             if discovered:
                 await direct(session)
             return session.view()
@@ -181,11 +213,20 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
             return session.unlock(request)
 
     @router.post("/{session_id}/interrogate", response_model=InterrogateResponse)
-    async def interrogate(session_id: str, request: InterrogateRequest):
+    async def interrogate(session_id: str, request: InterrogateRequest,
+                          activity_correlation: str = Header("", alias="X-Alibi-Activity-Correlation")):
         session = store.get(session_id)
+        try:
+            correlation = UUID(activity_correlation) if activity_correlation else None
+        except ValueError:
+            correlation = None
         attempt = InterviewAttempt(uuid4().hex, limits)
         admission = session.character_budget.begin_interview(metered=suspect is not scripted_suspect)
         if admission != "admitted":
+            with activity.for_session(session_id, correlation=correlation):
+                mark(Stage.INTERVIEW_FAILURE, Status.REJECTED,
+                     details=Details(character=request.suspect_id,
+                                     reason=Reason.BUSY if admission == "busy" else Reason.BUDGET_EXHAUSTED))
             logger.info("V2 interview failure stage=admission code=%s elapsed_ms=0 usage=None attempt=%s",
                         admission, attempt.id)
             if admission == "busy":
@@ -193,7 +234,7 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
             raise HTTPException(429, CHARACTER_LIMIT_DETAIL)
         token = active_interview.set(attempt)
         try:
-            with activity.for_session(session_id), meter_characters(session.character_budget):
+            with activity.for_session(session_id, correlation=correlation), meter_characters(session.character_budget):
                 return await complete_interview(session, request, attempt)
         finally:
             active_interview.reset(token)
@@ -201,15 +242,25 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
 
     async def complete_interview(session: GameSession, request: InterrogateRequest, attempt: InterviewAttempt):
         started = monotonic()
-        revision, context = session.suspect_context(request, auto_confrontation=auto_confrontation)
+        with step(Stage.PREPARE_INTERVIEW, details=Details(character=request.suspect_id)) as entry, session.lock:
+            revision, context = session.suspect_context(request, auto_confrontation=auto_confrontation)
+            recorded_before = {key: item.superseded for key, item in session.recorded.items()}
+            entry.finish(details=Details(casebook_evidence=len(session.collected),
+                                         evidence_supplied=len(context.presented_evidence),
+                                         statements_supplied=len(context.presented_claims),
+                                         history_turns=len(context.history)))
         stage = "runner"
         rejection = None
+        timeout_boundary = None
 
         async def review_wording(review):
             nonlocal stage, rejection
             stage = "verifier"
             verdict = await observed_character(Stage.WORDING_VERIFIER, wording_verifier, review, WordingVerdict)
             rejection = verdict.rejection
+            mark(Stage.VERIFY_WORDING_RESULT, Status.REJECTED if rejection else Status.COMPLETED,
+                 details=Details(character=request.suspect_id,
+                                 reason=safe_reason(rejection, Reason.INVALID_OUTPUT) if rejection else None))
             return verdict
 
         async def interview():
@@ -217,14 +268,14 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
             decision = await observed_character(Stage.SUSPECT, suspect, context, SuspectDecision,
                                                 scripted=suspect is scripted_suspect)
             stage = "validation"
-            with step(Stage.CHECK_REPLY) as entry:
+            with step(Stage.CHECK_REPLY, details=Details(character=request.suspect_id)) as entry:
                 try:
                     result = await session.review_and_apply_decision(
                         request, decision, revision, review_wording if wording_verifier is not None else None,
                         auto_confrontation=auto_confrontation,
                     )
                     if rejection is not None:
-                        entry.finish(Status.REJECTED)
+                        entry.finish(Status.REJECTED, details=Details(reason=safe_reason(rejection, Reason.INVALID_OUTPUT)))
                     return result
                 except InterviewRuntimeError:
                     entry.finish(Status.SKIPPED)
@@ -244,6 +295,11 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
             else:
                 code = "timeout"
                 boundary = "route"
+            timeout_boundary = boundary
+            failure_status = {"timeout": Status.TIMEOUT, "unavailable": Status.UNAVAILABLE}.get(code, Status.REJECTED)
+            mark(Stage.INTERVIEW_FAILURE, failure_status,
+                 details=Details(character=request.suspect_id, reason=safe_reason(code, Reason.INVALID_OUTPUT),
+                                 timeout_at=boundary))
             logger.warning(
                 "V2 interview failure stage=%s code=%s elapsed_ms=%d usage=%s attempt=%s timeout_boundary=%s",
                 stage, code, round((monotonic() - started) * 1000),
@@ -265,6 +321,8 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
             turn, recorded = recovered
             rejection = code
         except GameError:
+            mark(Stage.INTERVIEW_FAILURE, Status.REJECTED,
+                 details=Details(character=request.suspect_id, reason=Reason.STALE))
             logger.info(
                 "V2 interview failure stage=%s code=stale elapsed_ms=%d usage=None attempt=%s",
                 stage, round((monotonic() - started) * 1000), attempt.id,
@@ -272,8 +330,20 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
             raise
         logger.info("V2 interview complete elapsed_ms=%d attempt=%s outcome=%s rejection=%s",
                     round((monotonic() - started) * 1000), attempt.id, turn.provenance, rejection)
+        with session.lock:
+            new_testimony = tuple(index for index, key in enumerate(session.recorded, 1)
+                                  if key in turn.claim_ids and key not in recorded_before)
+            retractions = sum(item.superseded and recorded_before.get(key) is False
+                              for key, item in session.recorded.items())
         if turn.provenance == "deterministic_recovery":
-            mark(Stage.RECOVER_REPLY, Status.RECOVERED, Kind.RECOVERY)
+            mark(Stage.RECOVER_REPLY, Status.RECOVERED, Kind.RECOVERY,
+                 details=Details(character=request.suspect_id, turn=turn.sequence,
+                                 new_testimony=new_testimony, retractions=retractions,
+                                 reason=safe_reason(rejection, Reason.CANONICAL_ANSWER), timeout_at=timeout_boundary))
+        else:
+            mark(Stage.RECORD_INTERVIEW, Status.COMPLETED,
+                 details=Details(character=request.suspect_id, turn=turn.sequence,
+                                 new_testimony=new_testimony, retractions=retractions))
         if recorded:
             await direct(session, min(DIRECTOR_TIMEOUT, limits.overall - (monotonic() - started)))
         return InterrogateResponse(turn=turn, view=session.view())

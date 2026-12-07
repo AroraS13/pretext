@@ -11,6 +11,9 @@ from secrets import token_urlsafe
 from threading import RLock
 from time import monotonic, time
 from typing import NamedTuple
+from uuid import UUID
+
+from alibi.v2.activity_details import Details
 
 
 class Stage(str, Enum):
@@ -21,6 +24,12 @@ class Stage(str, Enum):
     WRITER = "writer"
     FACTUAL_VERIFIER = "factual_verifier"
     CRITIC = "critic"
+    CRITIC_SURVEY = "critic_survey"
+    CRITIC_TOOL = "critic_tool"
+    CRITIC_VALIDATION = "critic_validation"
+    OVERLAY_VALIDATION = "overlay_validation"
+    FIDELITY_VALIDATION = "fidelity_validation"
+    GENERATION_ATTEMPT = "generation_attempt"
     COMPILE_CASE = "compile_case"
     PUBLISH_CASE = "publish_case"
     GENERATION_REPLAY = "generation_replay"
@@ -28,6 +37,10 @@ class Stage(str, Enum):
     GENERATION_CHECK = "generation_check"
     GENERATION_FALLBACK = "generation_fallback"
     CHECK_REPLY = "check_reply"
+    PREPARE_INTERVIEW = "prepare_interview"
+    VERIFY_WORDING_RESULT = "verify_wording_result"
+    RECORD_INTERVIEW = "record_interview"
+    INTERVIEW_FAILURE = "interview_failure"
     CHECK_CHARACTER_OUTPUT = "check_character_output"
     RECOVER_REPLY = "recover_reply"
     APPLY_DIRECTOR = "apply_director"
@@ -163,11 +176,14 @@ class ActivityStore:
             }
 
     @contextmanager
-    def bind(self, feed):
-        token = _scope.set((self, feed, token_urlsafe(12)) if feed is not None else None)
+    def bind(self, feed, *, correlation: UUID | None = None):
+        request_id = str(correlation) if isinstance(correlation, UUID) and correlation.version == 4 else token_urlsafe(12)
+        token = _scope.set((self, feed, request_id) if feed is not None else None)
+        attempt_token = _attempt.set(None)
         try:
             yield
         finally:
+            _attempt.reset(attempt_token)
             _scope.reset(token)
             if feed is not None:
                 with self.lock:
@@ -175,21 +191,30 @@ class ActivityStore:
                     feed.updated = monotonic()
 
     @contextmanager
-    def for_session(self, key):
-        with self.bind(self.session_feed(key, activate=True)):
+    def for_session(self, key, *, correlation: UUID | None = None):
+        with self.bind(self.session_feed(key, activate=True), correlation=correlation):
             yield
 
 
 _scope = ContextVar("v2_activity_scope", default=None)
+_attempt = ContextVar("v2_activity_attempt", default=None)
+
+
+def begin_generation_attempt(number: int):
+    if is_bound() and number in (1, 2):
+        _attempt.set(number)
+        mark(Stage.GENERATION_ATTEMPT, Status.COMPLETED)
 
 
 class _Entry:
-    def __init__(self, stage, kind, model=None):
+    def __init__(self, stage, kind, model=None, details=None):
         self.scope = _scope.get()
         self.started = monotonic()
         self.started_at = round(time() * 1000)
         self.finished = False
         self.fields = None
+        self.details = details
+        self.attempt = _attempt.get()
         if self.scope is not None and isinstance(stage, Stage) and isinstance(kind, Kind):
             self.fields = {
                 "id": token_urlsafe(12), "request_id": self.scope[2],
@@ -197,11 +222,17 @@ class _Entry:
                 "model": model if type(model) is str and len(model) <= 100 and MODEL_ID.fullmatch(model) else None,
             }
 
-    def write(self, status, *, usage=None, timed=False, historical_ms=None, historical_status=None):
+    def write(self, status, *, usage=None, details=None, timed=False, historical_ms=None, historical_status=None):
         if self.fields is None or self.finished or not isinstance(status, Status):
             return
         self.finished = status is not Status.RUNNING
         ended = self.finished and timed
+        public_details = {}
+        for detail in (self.details, details):
+            if isinstance(detail, Details):
+                public_details.update(detail.model_dump(mode="json", exclude_none=True))
+        if self.attempt is not None:
+            public_details["attempt"] = self.attempt
         self.scope[0].emit(self.scope[1], {
             **self.fields, "status": status.value,
             "started_at_ms": self.started_at if timed else None,
@@ -209,16 +240,17 @@ class _Entry:
             "elapsed_ms": round((monotonic() - self.started) * 1000) if ended else historical_ms,
             "historical_status": historical_status,
             "usage": _usage(usage),
+            **({"details": public_details} if public_details else {}),
         })
 
-    def finish(self, status=Status.COMPLETED, *, usage=None):
-        self.write(status, usage=usage, timed=True)
+    def finish(self, status=Status.COMPLETED, *, usage=None, details: Details | None = None):
+        self.write(status, usage=usage, details=details, timed=True)
 
 
 @contextmanager
-def step(stage: Stage, kind: Kind = Kind.DETERMINISTIC, *, model: str | None = None):
+def step(stage: Stage, kind: Kind = Kind.DETERMINISTIC, *, model: str | None = None, details: Details | None = None):
     """Record a measured operation, or explicitly finish with a fixed outcome and usage."""
-    entry = _Entry(stage, kind, model)
+    entry = _Entry(stage, kind, model, details)
     entry.write(Status.RUNNING, timed=True)
     try:
         yield entry
@@ -236,13 +268,14 @@ def step(stage: Stage, kind: Kind = Kind.DETERMINISTIC, *, model: str | None = N
 
 
 def mark(stage: Stage, status: Status, kind: Kind = Kind.DETERMINISTIC, *,
-         historical_ms: int | None = None, historical_status: Status | None = None, usage: Usage | None = None):
+         historical_ms: int | None = None, historical_status: Status | None = None, usage: Usage | None = None,
+         details: Details | None = None):
     """Record a real point-in-time outcome or already recorded replay provenance."""
     if status is Status.RUNNING:
         return
     elapsed = historical_ms if kind is Kind.REPLAY and type(historical_ms) is int and 0 <= historical_ms <= 2**31 - 1 else None
     previous = historical_status.value if kind is Kind.REPLAY and isinstance(historical_status, Status) else None
-    _Entry(stage, kind).write(status, historical_ms=elapsed, historical_status=previous, usage=usage)
+    _Entry(stage, kind, details=details).write(status, historical_ms=elapsed, historical_status=previous, usage=usage)
 
 
 def is_bound():

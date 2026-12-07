@@ -8,9 +8,10 @@ from agents import Model
 from agents.exceptions import ModelTimeoutError
 from openai import APITimeoutError
 
+from alibi.v2.activity_details import Details, Reason
 from alibi.v2.agent_activity import Kind, Stage, Status, Usage, is_bound, step
 
-_character_stage = ContextVar("v2_activity_character_stage", default=None)
+_character_stage = ContextVar("v2_activity_character_stage", default=(None, None))
 GENERATION_STAGES = {
     "generator": Stage.ARCHITECT,
     "writer": Stage.WRITER,
@@ -20,9 +21,10 @@ GENERATION_STAGES = {
 
 
 class _ObservedModel(Model):
-    def __init__(self, model, stage):
+    def __init__(self, model, stage, details):
         self.inner = model
         self.stage = stage
+        self.details = details
         # LiteLLM may initialize a remote catalog on import. In scripted mode
         # leave it unloaded. A configured LiteLLM model already loaded the module.
         litellm = sys.modules.get("agents.extensions.models.litellm_model")
@@ -30,14 +32,14 @@ class _ObservedModel(Model):
         self.model = model.model if self.kind is Kind.LIVE else None
 
     async def get_response(self, *args, **kwargs):
-        with step(self.stage, self.kind, model=self.model) as call:
+        with step(self.stage, self.kind, model=self.model, details=self.details) as call:
             try:
                 response = await self.inner.get_response(*args, **kwargs)
             except (ModelTimeoutError, APITimeoutError, TimeoutError):
-                call.finish(Status.TIMEOUT)
+                call.finish(Status.TIMEOUT, details=Details(reason=Reason.TIMEOUT, timeout_at="provider"))
                 raise
             except Exception:
-                call.finish(Status.UNAVAILABLE)
+                call.finish(Status.UNAVAILABLE, details=Details(reason=Reason.UNAVAILABLE))
                 raise
             measured = response.usage
             usage = (Usage(measured.requests or None, measured.input_tokens or None, measured.output_tokens or None)
@@ -58,19 +60,19 @@ class _ObservedModel(Model):
         await self.inner.close()
 
 
-def observe_model(model, stage):
+def observe_model(model, stage, details=None):
     if not is_bound() or stage is None or isinstance(model, _ObservedModel):
         return model
-    return _ObservedModel(model, stage)
+    return _ObservedModel(model, stage, details)
 
 
 def observe_character_model(model):
-    return observe_model(model, _character_stage.get())
+    return observe_model(model, *_character_stage.get())
 
 
 @contextmanager
-def character_stage(stage):
-    token = _character_stage.set(stage)
+def character_stage(stage, details=None):
+    token = _character_stage.set((stage, details))
     try:
         yield
     finally:
