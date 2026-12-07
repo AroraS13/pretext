@@ -620,17 +620,18 @@ def test_live_failure_uses_question_and_gates_for_recovery(failure_stage, caplog
     assert "outcome=deterministic_recovery rejection=timeout" in caplog.text
 
 
-def test_rejected_model_fact_cannot_choose_a_recovery_subject():
+@pytest.mark.parametrize("question", ["Who stole the ruby?", "Who is Evelyn Ashford's accomplice?"])
+def test_rejected_model_fact_cannot_choose_a_recovery_subject(question):
     suspect = OfflineModel({"wording": "Wells took the ruby.", "attitude": "neutral",
                             "segments": [{"kind": "fact", "id": "role_butler"}]})
     verifier = OfflineModel(verdict(rejection="unsupported_assertion"))
     client = api(suspect, verifier, recover=True, auto_confrontation=True)
     base = start(client)
-    response = interview(client, base, "Who stole the ruby?", suspect_id="curator")
+    response = interview(client, base, question, suspect_id="curator")
     assert response.status_code == 200, response.text
     turn = response.json()["turn"]
     assert turn["provenance"] == "deterministic_recovery"
-    assert "Wells" not in turn["reply"]
+    assert "Wells" not in turn["reply"] and "borrowed" not in turn["reply"]
     assert turn["claim_ids"] == []
 
 

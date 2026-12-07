@@ -36,8 +36,10 @@ _CLAIM_QUESTIONS = {
     ),
 }
 _ABOUT_PERSON = re.compile(
-    r"^(?:what (?:do you (?:(?:think|make) of|know about)|can you tell me about|concerns you about)|"
-    r"(?:can you |could you )?tell me about|how do you know|who is|what is your relationship (?:with|to))\b"
+    r"(?:and )?(?:what (?:do you (?:(?:think|make) of|know about)|"
+    r"can you tell me about|concerns you about)|"
+    r"(?:can you |could you )?tell me about|how do you know|who is|what is your relationship (?:with|to)) "
+    r"(?:(?:mr|mrs|ms|miss|dr)\.? )?(?P<subject>[^?]+)\??"
 )
 _ABOUT_SELF = re.compile(
     r"^(?:who are you|introduce yourself|what brings you|why are you here|what (?:do you do|"
@@ -82,10 +84,11 @@ def suggested_source(context: SuspectContext, people: Mapping[str, Character]) -
                        and _CLAIM_QUESTIONS[line.id].fullmatch(question)]
     if len(matching_claims) == 1:
         return DialogueSegment(kind="claim", id=matching_claims[0])
-    if _ABOUT_PERSON.search(question):
+    relationship = _ABOUT_PERSON.fullmatch(question)
+    if relationship:
+        name = relationship["subject"]
         subjects = [person.id for person in people.values() if person.id != context.character.id
-                    and any(re.search(rf"\b{re.escape(part)}\b", question)
-                            for part in person.name.casefold().split())]
+                    and name in {person.name.casefold(), *person.name.casefold().split()}]
         if len(subjects) == 1:
             subject = subjects[0]
             return DialogueSegment(kind="fact", id=(f"relationship_{subject}" if subject in context.relationships

@@ -5,9 +5,11 @@ from collections.abc import Callable, Mapping
 from time import monotonic
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import ValidationError
 
+from alibi.v2.activity_routes import LAUNCH_HEADER, install_activity_routes
+from alibi.v2.agent_activity import ActivityStore, Kind, Stage, Status, mark, step
 from alibi.v2.interview_budget import meter_characters
 from alibi.v2.interview_limits import InterviewAttempt, InterviewDeadlines, active_interview
 from alibi.v2.contracts import (
@@ -20,6 +22,7 @@ from alibi.v2.demo import scripted_director, scripted_suspect, starter_fallback
 from alibi.v2.engine import GameError, GameSession, ReplyRejected, SessionStore
 from alibi.v2.filing import FilingRequest, FilingView
 from alibi.v2.reference import reference_case
+from alibi_agents.v2_activity import character_stage
 
 logger = logging.getLogger(__name__)
 DIRECTOR_TIMEOUT = 10
@@ -42,6 +45,19 @@ async def run_interview_stage(runtime, context, output_type):
         raise InterviewRuntimeError(InterviewFailure(code="unavailable")) from None
 
 
+async def observed_character(stage, runtime, context, output_type, *, scripted=False):
+    if scripted:
+        with step(stage, Kind.SCRIPTED):
+            return await run_interview_stage(runtime, context, output_type)
+    with character_stage(stage):
+        try:
+            return await run_interview_stage(runtime, context, output_type)
+        except InterviewRuntimeError as error:
+            if error.failure.code in {"guardrail_rejected", "invalid_output", "turn_limit"}:
+                mark(Stage.CHECK_CHARACTER_OUTPUT, Status.REJECTED)
+            raise
+
+
 def create_router(store: SessionStore, *, generator: Generator = starter_fallback,
                   suspect: SuspectRunner = scripted_suspect, director: DirectorRunner = scripted_director,
                   wording_verifier: WordingVerifier | None = None,
@@ -50,6 +66,8 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
                   interview_deadlines: InterviewDeadlines | None = None,
                   offline_cases: Mapping[str, Callable[[], CaseDefinition]] | None = None) -> APIRouter:
     router = APIRouter(prefix="/api/v2/sessions")
+    activity = ActivityStore(session_limit=store.max_sessions, session_ttl=store.ttl)
+    install_activity_routes(router, activity, store)
     limits = interview_deadlines or InterviewDeadlines.from_env()
     modes = {
         "interview_mode": "scripted" if suspect is scripted_suspect else "agent",
@@ -66,14 +84,20 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
         decision = DirectorDecision()
         try:
             with meter_characters(session.character_budget):
-                decision = DirectorDecision.model_validate(
-                    await asyncio.wait_for(director(ticket.context.model_copy(deep=True)), timeout)
+                decision = await asyncio.wait_for(
+                    observed_character(Stage.DIRECTOR, director, ticket.context.model_copy(deep=True),
+                                       DirectorDecision, scripted=director is scripted_director),
+                    timeout,
                 )
         except Exception:
             logger.warning("V2 director unavailable; checkpoint skipped")
         finally:
-            if not session.finish_director(ticket, decision):
-                logger.warning("V2 director option rejected")
+            with step(Stage.APPLY_DIRECTOR) as entry:
+                if not session.finish_director(ticket, decision):
+                    entry.finish(Status.REJECTED)
+                    logger.warning("V2 director option rejected")
+                elif decision.option_id is None:
+                    entry.finish(Status.SKIPPED)
 
     @router.post("", response_model=GameView)
     def new_game():
@@ -86,17 +110,40 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
         return store.create(offline_cases[scenario](), **modes).view()
 
     @router.post("/generated", response_model=GameView)
-    async def generate():
-        try:
-            outcome = GenerationOutcome.model_validate(await asyncio.wait_for(generator(), GENERATOR_TIMEOUT))
-            case = outcome.case if outcome.source == "generated" else reference_case()
-            return store.create(case, source=outcome.source, trace=outcome.trace, **modes).view()
-        except GameError:
-            raise
-        except Exception:
-            logger.warning("V2 generation unavailable or invalid; handcrafted case loaded")
-            return store.create(reference_case(), source="fallback", **modes,
-                                trace=(TraceEvent(role="generator", event="rejected"),)).view()
+    async def generate(launch_id: str | None = Header(None, alias=LAUNCH_HEADER)):
+        if launch_id is None:
+            launch_id = activity.create_launch()
+            if launch_id is None:
+                raise HTTPException(503, "Too many mystery launches. Please try again shortly.")
+        launch = activity.claim_launch(launch_id)
+        if launch is None:
+            raise HTTPException(409, "This mystery launch has expired or was already used.")
+
+        def publish(outcome):
+            with step(Stage.PUBLISH_CASE):
+                case = outcome.case if outcome.source == "generated" else reference_case()
+                session = store.create(case, source=outcome.source, trace=outcome.trace, **modes)
+                return session.view()
+
+        with activity.bind(launch):
+            try:
+                outcome = GenerationOutcome.model_validate(await asyncio.wait_for(generator(), GENERATOR_TIMEOUT))
+                view = publish(outcome)
+            except GameError:
+                raise
+            except Exception as error:
+                mark(Stage.GENERATION_CHECK, Status.TIMEOUT if isinstance(error, TimeoutError) else Status.REJECTED)
+                logger.warning("V2 generation unavailable or invalid; handcrafted case loaded")
+                outcome = GenerationOutcome(case=reference_case(), source="fallback",
+                                            trace=(TraceEvent(role="generator", event="rejected"),))
+                view = publish(outcome)
+            if outcome.source == "fallback":
+                if generator is starter_fallback:
+                    mark(Stage.GENERATION_FALLBACK, Status.SKIPPED, Kind.SCRIPTED)
+                else:
+                    mark(Stage.GENERATION_FALLBACK, Status.RECOVERED, Kind.RECOVERY)
+            activity.session_feed(view.session_id, launch)
+            return view
 
     @router.get("/{session_id}", response_model=FilingView | GameView)
     def read(session_id: str):
@@ -104,27 +151,34 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
 
     @router.post("/{session_id}/move", response_model=GameView)
     def move(session_id: str, request: MoveRequest):
-        return store.get(session_id).move(request.room_id)
+        session = store.get(session_id)
+        with activity.for_session(session_id), step(Stage.MOVE):
+            return session.move(request.room_id)
 
     @router.post("/{session_id}/inspect", response_model=GameView)
     async def inspect(session_id: str, request: InspectRequest):
         session = store.get(session_id)
-        # Inspect and compare atomically so a concurrent request can't credit a repeat click.
-        with session.lock:
-            before = len(session.collected)
-            view = session.inspect(request.object_id)
-            discovered = view.progress.discoveries > before
-        if discovered:
-            await direct(session)
-        return session.view()
+        with activity.for_session(session_id):
+            # Inspect and compare atomically so a concurrent request can't credit a repeat click.
+            with step(Stage.INSPECT), session.lock:
+                before = len(session.collected)
+                view = session.inspect(request.object_id)
+                discovered = view.progress.discoveries > before
+            if discovered:
+                await direct(session)
+            return session.view()
 
     @router.post("/{session_id}/hint", response_model=HintResponse)
     def hint(session_id: str, request: HintRequest):
-        return store.get(session_id).hint(request.puzzle_id)
+        session = store.get(session_id)
+        with activity.for_session(session_id), step(Stage.HINT):
+            return session.hint(request.puzzle_id)
 
     @router.post("/{session_id}/unlock", response_model=GameView)
     def unlock(session_id: str, request: UnlockRequest):
-        return store.get(session_id).unlock(request)
+        session = store.get(session_id)
+        with activity.for_session(session_id), step(Stage.UNLOCK):
+            return session.unlock(request)
 
     @router.post("/{session_id}/interrogate", response_model=InterrogateResponse)
     async def interrogate(session_id: str, request: InterrogateRequest):
@@ -139,7 +193,7 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
             raise HTTPException(429, CHARACTER_LIMIT_DETAIL)
         token = active_interview.set(attempt)
         try:
-            with meter_characters(session.character_budget):
+            with activity.for_session(session_id), meter_characters(session.character_budget):
                 return await complete_interview(session, request, attempt)
         finally:
             active_interview.reset(token)
@@ -154,18 +208,27 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
         async def review_wording(review):
             nonlocal stage, rejection
             stage = "verifier"
-            verdict = await run_interview_stage(wording_verifier, review, WordingVerdict)
+            verdict = await observed_character(Stage.WORDING_VERIFIER, wording_verifier, review, WordingVerdict)
             rejection = verdict.rejection
             return verdict
 
         async def interview():
             nonlocal stage
-            decision = await run_interview_stage(suspect, context, SuspectDecision)
+            decision = await observed_character(Stage.SUSPECT, suspect, context, SuspectDecision,
+                                                scripted=suspect is scripted_suspect)
             stage = "validation"
-            return await session.review_and_apply_decision(
-                request, decision, revision, review_wording if wording_verifier is not None else None,
-                auto_confrontation=auto_confrontation,
-            )
+            with step(Stage.CHECK_REPLY) as entry:
+                try:
+                    result = await session.review_and_apply_decision(
+                        request, decision, revision, review_wording if wording_verifier is not None else None,
+                        auto_confrontation=auto_confrontation,
+                    )
+                    if rejection is not None:
+                        entry.finish(Status.REJECTED)
+                    return result
+                except InterviewRuntimeError:
+                    entry.finish(Status.SKIPPED)
+                    raise
 
         try:
             turn, recorded = await asyncio.wait_for(interview(), max(0, limits.overall - (monotonic() - started)))
@@ -209,20 +272,28 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
             raise
         logger.info("V2 interview complete elapsed_ms=%d attempt=%s outcome=%s rejection=%s",
                     round((monotonic() - started) * 1000), attempt.id, turn.provenance, rejection)
+        if turn.provenance == "deterministic_recovery":
+            mark(Stage.RECOVER_REPLY, Status.RECOVERED, Kind.RECOVERY)
         if recorded:
             await direct(session, min(DIRECTOR_TIMEOUT, limits.overall - (monotonic() - started)))
         return InterrogateResponse(turn=turn, view=session.view())
 
     @router.post("/{session_id}/events/respond", response_model=GameView)
     def respond(session_id: str, request: EventResponseRequest):
-        return store.get(session_id).respond(request)
+        session = store.get(session_id)
+        with activity.for_session(session_id), step(Stage.RESPOND):
+            return session.respond(request)
 
     @router.post("/{session_id}/casebook", response_model=GameView)
     def save_casebook(session_id: str, request: Casebook):
-        return store.get(session_id).save_casebook(request)
+        session = store.get(session_id)
+        with activity.for_session(session_id), step(Stage.CASEBOOK):
+            return session.save_casebook(request)
 
     @router.post("/{session_id}/accuse", response_model=FilingView)
     def accuse(session_id: str, request: FilingRequest):
-        return store.get(session_id).file_accusation(request)
+        session = store.get(session_id)
+        with activity.for_session(session_id), step(Stage.FILE_CASE):
+            return session.file_accusation(request)
 
     return router
