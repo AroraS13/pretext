@@ -55,6 +55,8 @@ uv run --offline --frozen python -m evaluation.v2_suspect_offline
 
 At `4bb784b`, all **256 tests** passed in **6.63 s**. The V2 generation evaluation passed **8/8** scripted checks, including two creative premises, fidelity revision, contradictory evidence, and unearned proof followed by timeout. The V2 suspect verifier passed **16/16** scripted checks covering ordinary conversation, false admissions, retractions, and injection. These tests exercise the SDK and enforcement paths with predetermined model replies. They do not measure live model quality or billed tokens.
 
+On the combined gameplay, generation, interview and character implementation, PR #50 reports **271 passing offline tests** and desktop/mobile real-route Chromium regressions. The 23 successful scripted interviews had combined suspect/verifier latency of 3 ms p50 and 5 ms p95; these are local mock timings, not live model latency. [Character integration PR](https://github.com/AroraS13/alibi/pull/50). Re-run the consolidated checkout before release.
+
 ### Live observations
 
 - **V2 generation.** The first bounded run started one architect request and reached its deadline after 14.003 seconds. It returned the authored fallback without usage. The second run compiled and revised a case, then Vertex rejected a verifier request with HTTP 400. A later critic run reported invalid output. The reports do not provide a verified accepted live case or enough billing data to calculate cost. [First trial](https://github.com/AroraS13/alibi/pull/42) · [Second trial](https://github.com/AroraS13/alibi/pull/43) · [Critic follow-up](https://github.com/AroraS13/alibi/pull/47)
