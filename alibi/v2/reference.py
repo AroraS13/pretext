@@ -227,16 +227,25 @@ def _reference_facts() -> CaseDefinition:
         ),
         knowledge=(
             Knowledge(
-                suspect_id="curator", objective="Defend the work you can stand behind. Be frank about anything the guest can substantiate.",
+                suspect_id="curator", objective="Speak precisely. Correct a mistaken description before offering an "
+                                               "interpretation. Defend the work you can stand behind and be frank "
+                                               "about anything the guest can substantiate.",
                 concern="Crane signed off on a false history for the ruby to keep his post and nearly exposed Elinor.",
                 relationships={"collector": "You have borrowed from her family’s collection for years.",
                                "investor": "His recommendation opened doors for you. Lately he has expected more in return.",
-                               "butler": "Wells knows the manor’s old records better than anyone."},
+                               "butler": "In my view, Wells knows Blackwood’s old records better than anyone."},
                 speakable_facts=(
+                    BackgroundFact(text="I authenticated the ruby and wrote the catalogue for tonight’s sale."),
+                    BackgroundFact(text="Mercer recommended me for my first museum post and paid for it."),
+                    BackgroundFact(text="I have borrowed pieces from the Ashford family’s collection for years."),
+                    BackgroundFact(text="In my view, Wells knows Blackwood’s old records better than anyone."),
+                    BackgroundFact(text="I examined the necklace in the cabinet and found that the stone was glass."),
                     BackgroundFact(text="I took the 9:06 p.m. photograph of the original ruby under the glass. "
                                         "The original's clasp had one silver repair link.", requires=("opening_plate",)),
                     BackgroundFact(text="After the slides I found a glass copy under the glass. Its clasp links "
                                         "were all gold-coloured and the wax was intact.", requires=("display_case",)),
+                    BackgroundFact(text="After taking the opening photograph, I sealed the edges of the glass lid with wax.",
+                                   requires=("opening_plate", "display_case")),
                 ),
                 phrases=(Phrase(id="pause", text="You’re entitled to an answer."),
                          Phrase(id="deflect", text="Show me what you’re working from.")),
@@ -261,11 +270,24 @@ def _reference_facts() -> CaseDefinition:
                 ),
             ),
             Knowledge(
-                suspect_id="collector", objective="Speak carefully when questions turn to family. Answer for what you saw yourself.",
+                suspect_id="collector", objective="Use quiet directness and dry reserve. Choose your words carefully "
+                                                 "when questions turn to family. Answer for what you saw yourself.",
                 concern="Evelyn has helped Elinor stay hidden for seventeen years and fears breaking her promise.",
                 relationships={"curator": "You remember how eager he was to work at Blackwood. He has more to lose now.",
                                "butler": "Your family has trusted Wells with things it would never put in writing.",
-                               "investor": "Julian wants family business concluded. You’ve seen what can go missing when he hurries."},
+                               "investor": "I think Julian is in a hurry to settle family business."},
+                speakable_facts=(
+                    BackgroundFact(text="I’m Elinor Ashford’s younger sister."),
+                    BackgroundFact(text="I went to court to settle the estate after the search for my sister was called off."),
+                    BackgroundFact(text="Crane has borrowed pieces from my family’s collection for years."),
+                    BackgroundFact(text="I remember how eager Crane was to work at Blackwood."),
+                    BackgroundFact(text="My family has trusted Wells with private matters."),
+                    BackgroundFact(text="I think Julian is in a hurry to settle family business."),
+                    BackgroundFact(text="I saw Wells hand you an envelope in the library before the slides."),
+                    BackgroundFact(text="The newspaper reported that the shipping office said Elinor sailed at midnight. "
+                                        "It also said neither railway station had any record of her.",
+                                   requires=("press_clipping",)),
+                ),
                 phrases=(Phrase(id="pause", text="I’d rather you heard it from me."),
                          Phrase(id="deflect", text="Which part do you want me to account for?")),
                 claims=(
@@ -288,12 +310,24 @@ def _reference_facts() -> CaseDefinition:
                 ),
             ),
             Knowledge(
-                suspect_id="butler", objective="Let the guest finish each question. Be exact about what you handled and what you saw.",
+                suspect_id="butler", objective="Let the guest finish. Give plain, practical answers and be exact about "
+                                              "what you handled and what you saw.",
                 concern="Wells means to keep Elinor’s address out of Voss’s hands and has promised to protect her.",
                 relationships={"collector": "You drove both Ashford girls when they lived here.",
-                               "curator": "You know how hard it is for him to refuse Mr Mercer.",
+                               "curator": "In my view, it’s hard for Crane to refuse Mr Mercer.",
                                "player": "You were glad to see someone from the family working with the papers again."},
-                speakable_facts=(BackgroundFact(text="I handed you an envelope in the library before the slides."),),
+                speakable_facts=(
+                    BackgroundFact(text="I handed you an envelope in the library before the slides."),
+                    BackgroundFact(text="I’m the butler at Blackwood."),
+                    BackgroundFact(text="I used to drive guests to the landing when Blackwood sheltered exiles."),
+                    BackgroundFact(text="I used to work with your father."),
+                    BackgroundFact(text="I drove both Ashford girls when they lived here."),
+                    BackgroundFact(text="I’m glad to see someone from your family working with the papers again."),
+                    BackgroundFact(text="In my view, it’s hard for Crane to refuse Mr Mercer."),
+                    BackgroundFact(text="Mr Mercer arranged tonight’s private sale."),
+                    BackgroundFact(text="I saw where Crane left the copy, on the shelf behind the gallery screen.",
+                                   requires=("curator_copy",)),
+                ),
                 phrases=(Phrase(id="pause", text="I remember that night very well."),
                          Phrase(id="deflect", text="I’ll answer for what was in my hands.")),
                 claims=(
@@ -316,13 +350,26 @@ def _reference_facts() -> CaseDefinition:
                 ),
             ),
             Knowledge(
-                suspect_id="investor", objective="Keep the sale orderly. Distinguish what you know from what you’ve heard about your family.",
+                suspect_id="investor", objective="Keep the sale orderly. Speak with courteous briskness. Distinguish "
+                                                "what you know from what you’ve heard about your family.",
                 concern="Mercer knows some of his father’s profits came from selling refugee names and fears the old accounts becoming public.",
                 relationships={"curator": "You put him forward for his post. You still count on him to give you an honest opinion.",
                                "collector": "Your parents used to settle disputes without telling either of you what was agreed.",
                                "player": "You needed someone to record the sale prices with you. You knew this guest had a reason to be careful."},
-                speakable_facts=(BackgroundFact(text="We were both at the recorder in the music room from the first "
-                                                    "bell to the second. Your chair faced the list; mine faced the study door."),),
+                speakable_facts=(
+                    BackgroundFact(text="We were both at the recorder in the music room from the first "
+                                        "bell to the second. Your chair faced the list; mine faced the study door."),
+                    BackgroundFact(text="My family ran the boats that carried Blackwood’s guests."),
+                    BackgroundFact(text="I arranged tonight’s private sale."),
+                    BackgroundFact(text="I recommended Crane for his first museum post and paid for it."),
+                    BackgroundFact(text="I still count on Crane to give me an honest opinion."),
+                    BackgroundFact(text="Our parents used to settle disputes without telling Evelyn or me what was agreed."),
+                    BackgroundFact(text="I needed you to help me record the sale prices."),
+                    BackgroundFact(text="The sale notice sets collection for ten. The buyer is to be given both the "
+                                        "necklace and the sealed ownership file.", requires=("sale_notice",)),
+                    BackgroundFact(text="The written terms say transit insurance starts when collection is signed for.",
+                                   requires=("sale_notice",)),
+                ),
                 phrases=(Phrase(id="pause", text="I thought we’d leave that in the family."),
                          Phrase(id="deflect", text="I’d like to be sure we’re discussing the same thing.")),
                 claims=(

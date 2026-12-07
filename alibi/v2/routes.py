@@ -3,6 +3,7 @@ import asyncio
 import logging
 from collections.abc import Callable, Mapping
 from time import monotonic
+from uuid import uuid4
 
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import ValidationError
@@ -10,6 +11,7 @@ from pydantic import ValidationError
 from alibi.v2.activity_routes import LAUNCH_HEADER, install_activity_routes
 from alibi.v2.agent_activity import ActivityStore, Kind, Stage, Status, mark, step
 from alibi.v2.interview_budget import meter_characters
+from alibi.v2.interview_limits import InterviewAttempt, InterviewDeadlines, active_interview
 from alibi.v2.contracts import (
     Casebook, CaseDefinition, DirectorDecision, DirectorRunner, EventResponseRequest,
     GameView, GenerationOutcome, Generator, HintRequest, HintResponse, InspectRequest, InterviewFailure,
@@ -23,9 +25,10 @@ from alibi.v2.reference import reference_case
 from alibi_agents.v2_activity import character_stage
 
 logger = logging.getLogger(__name__)
-SUSPECT_TIMEOUT = 15
 DIRECTOR_TIMEOUT = 10
 GENERATOR_TIMEOUT = 75
+RECOVERABLE_INTERVIEW_FAILURES = {"timeout", "unavailable", "invalid_output", "guardrail_rejected", "turn_limit",
+                                  "selection", "contradiction", "claim_mismatch"}
 CHARACTER_LIMIT_DETAIL = "This case has reached its live character limit. Keep investigating or start a new case."
 
 
@@ -34,8 +37,8 @@ async def run_interview_stage(runtime, context, output_type):
         return output_type.model_validate(await runtime(context))
     except InterviewRuntimeError:
         raise
-    except TimeoutError:
-        raise InterviewRuntimeError(InterviewFailure(code="timeout")) from None
+    except (TimeoutError, asyncio.TimeoutError):
+        raise InterviewRuntimeError(InterviewFailure(code="timeout", timeout_boundary="provider")) from None
     except ValidationError:
         raise InterviewRuntimeError(InterviewFailure(code="invalid_output")) from None
     except Exception:
@@ -59,16 +62,22 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
                   suspect: SuspectRunner = scripted_suspect, director: DirectorRunner = scripted_director,
                   wording_verifier: WordingVerifier | None = None,
                   auto_confrontation: bool = False,
+                  recover_failed_interviews: bool = False,
+                  interview_deadlines: InterviewDeadlines | None = None,
                   offline_cases: Mapping[str, Callable[[], CaseDefinition]] | None = None) -> APIRouter:
     router = APIRouter(prefix="/api/v2/sessions")
     activity = ActivityStore(session_limit=store.max_sessions, session_ttl=store.ttl)
     install_activity_routes(router, activity, store)
+    limits = interview_deadlines or InterviewDeadlines.from_env()
     modes = {
         "interview_mode": "scripted" if suspect is scripted_suspect else "agent",
         "director_mode": "scripted" if director is scripted_director else "agent",
     }
 
-    async def direct(session: GameSession) -> None:
+    async def direct(session: GameSession, timeout: float | None = None) -> None:
+        timeout = DIRECTOR_TIMEOUT if timeout is None else timeout
+        if timeout <= 0:
+            return
         ticket = session.reserve_director()
         if ticket is None:
             return
@@ -78,7 +87,7 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
                 decision = await asyncio.wait_for(
                     observed_character(Stage.DIRECTOR, director, ticket.context.model_copy(deep=True),
                                        DirectorDecision, scripted=director is scripted_director),
-                    DIRECTOR_TIMEOUT,
+                    timeout,
                 )
         except Exception:
             logger.warning("V2 director unavailable; checkpoint skipped")
@@ -174,27 +183,34 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
     @router.post("/{session_id}/interrogate", response_model=InterrogateResponse)
     async def interrogate(session_id: str, request: InterrogateRequest):
         session = store.get(session_id)
+        attempt = InterviewAttempt(uuid4().hex, limits)
         admission = session.character_budget.begin_interview(metered=suspect is not scripted_suspect)
         if admission != "admitted":
-            logger.info("V2 interview failure stage=admission code=%s elapsed_ms=0 usage=None", admission)
+            logger.info("V2 interview failure stage=admission code=%s elapsed_ms=0 usage=None attempt=%s",
+                        admission, attempt.id)
             if admission == "busy":
                 raise HTTPException(409, "An interview is already in progress. Wait for it to finish before trying again.")
             raise HTTPException(429, CHARACTER_LIMIT_DETAIL)
+        token = active_interview.set(attempt)
         try:
             with activity.for_session(session_id), meter_characters(session.character_budget):
-                return await complete_interview(session, request)
+                return await complete_interview(session, request, attempt)
         finally:
+            active_interview.reset(token)
             session.character_budget.end_interview()
 
-    async def complete_interview(session: GameSession, request: InterrogateRequest) -> InterrogateResponse:
-        revision, context = session.suspect_context(request, auto_confrontation=auto_confrontation)
+    async def complete_interview(session: GameSession, request: InterrogateRequest, attempt: InterviewAttempt):
         started = monotonic()
+        revision, context = session.suspect_context(request, auto_confrontation=auto_confrontation)
         stage = "runner"
+        rejection = None
 
         async def review_wording(review):
-            nonlocal stage
+            nonlocal stage, rejection
             stage = "verifier"
-            return await observed_character(Stage.WORDING_VERIFIER, wording_verifier, review, WordingVerdict)
+            verdict = await observed_character(Stage.WORDING_VERIFIER, wording_verifier, review, WordingVerdict)
+            rejection = verdict.rejection
+            return verdict
 
         async def interview():
             nonlocal stage
@@ -203,48 +219,63 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
             stage = "validation"
             with step(Stage.CHECK_REPLY) as entry:
                 try:
-                    return await session.review_and_apply_decision(
+                    result = await session.review_and_apply_decision(
                         request, decision, revision, review_wording if wording_verifier is not None else None,
                         auto_confrontation=auto_confrontation,
                     )
+                    if rejection is not None:
+                        entry.finish(Status.REJECTED)
+                    return result
                 except InterviewRuntimeError:
                     entry.finish(Status.SKIPPED)
                     raise
 
         try:
-            turn, recorded = await asyncio.wait_for(interview(), SUSPECT_TIMEOUT)
-        except (InterviewRuntimeError, TimeoutError, ReplyRejected) as error:
+            turn, recorded = await asyncio.wait_for(interview(), max(0, limits.overall - (monotonic() - started)))
+        except (InterviewRuntimeError, TimeoutError, asyncio.TimeoutError, ReplyRejected) as error:
             usage = None
+            boundary = None
             if isinstance(error, InterviewRuntimeError):
                 failure = error.failure
                 code, usage = failure.code, failure.usage
+                boundary = failure.timeout_boundary
             elif isinstance(error, ReplyRejected):
                 code = error.code
             else:
                 code = "timeout"
+                boundary = "route"
             logger.warning(
-                "V2 interview failure stage=%s code=%s elapsed_ms=%d usage=%s",
+                "V2 interview failure stage=%s code=%s elapsed_ms=%d usage=%s attempt=%s timeout_boundary=%s",
                 stage, code, round((monotonic() - started) * 1000),
-                usage.model_dump() if usage is not None else None,
+                usage.model_dump() if usage is not None else None, attempt.id, boundary,
             )
-            if code == "timeout":
-                message = "The reply check timed out." if stage == "verifier" else "The suspect took too long to answer."
-                raise HTTPException(504, message + " Please try again.") from None
-            if code == "budget_exhausted":
-                raise HTTPException(429, CHARACTER_LIMIT_DETAIL) from None
-            if code == "unavailable":
-                message = "The reply check is unavailable." if stage == "verifier" else "The suspect service is unavailable."
-                raise HTTPException(503, message + " Please try again.") from None
-            raise HTTPException(502, "The suspect’s reply could not be verified. Please try again.") from None
+            recovered = None
+            if recover_failed_interviews and code in RECOVERABLE_INTERVIEW_FAILURES:
+                recovered = session.recover_interview(request, revision, auto_confrontation=auto_confrontation)
+            if recovered is None:
+                if code == "timeout":
+                    message = "The reply check timed out." if stage == "verifier" else "The suspect took too long to answer."
+                    raise HTTPException(504, message + " Please try again.") from None
+                if code == "budget_exhausted":
+                    raise HTTPException(429, CHARACTER_LIMIT_DETAIL) from None
+                if code == "unavailable":
+                    message = "The reply check is unavailable." if stage == "verifier" else "The suspect service is unavailable."
+                    raise HTTPException(503, message + " Please try again.") from None
+                raise HTTPException(502, "The suspect’s reply could not be verified. Please try again.") from None
+            turn, recorded = recovered
+            rejection = code
         except GameError:
             logger.info(
-                "V2 interview failure stage=%s code=stale elapsed_ms=%d usage=None",
-                stage, round((monotonic() - started) * 1000),
+                "V2 interview failure stage=%s code=stale elapsed_ms=%d usage=None attempt=%s",
+                stage, round((monotonic() - started) * 1000), attempt.id,
             )
             raise
-        logger.info("V2 interview complete elapsed_ms=%d", round((monotonic() - started) * 1000))
+        logger.info("V2 interview complete elapsed_ms=%d attempt=%s outcome=%s rejection=%s",
+                    round((monotonic() - started) * 1000), attempt.id, turn.provenance, rejection)
+        if turn.provenance == "deterministic_recovery":
+            mark(Stage.RECOVER_REPLY, Status.RECOVERED, Kind.RECOVERY)
         if recorded:
-            await direct(session)
+            await direct(session, min(DIRECTOR_TIMEOUT, limits.overall - (monotonic() - started)))
         return InterrogateResponse(turn=turn, view=session.view())
 
     @router.post("/{session_id}/events/respond", response_model=GameView)

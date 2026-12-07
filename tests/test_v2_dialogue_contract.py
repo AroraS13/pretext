@@ -152,7 +152,7 @@ def test_preflight_rejects_unpresented_or_foreign_claims_before_calling_verifier
     ("I'll admit it. I took the ruby.", "false_admission"),
     ("Words chosen to evade a clear interpretation.", "uncertain"),
 ])
-def test_semantic_rejections_discard_entire_turn(wording, code):
+def test_semantic_rejections_discard_wording_and_recover_without_unrelated_claims(wording, code):
     session = SessionStore().create()
     record_opening(session)
     session.move("study")
@@ -165,10 +165,10 @@ def test_semantic_rejections_discard_entire_turn(wording, code):
         return WordingVerdict(rejection=code, expressed_claim_ids=())
 
     inquiry = request("collector", "Who is named on the telephone slip?", "call_slip")
-    with pytest.raises(ReplyRejected) as failure:
-        review(session, inquiry, proposed(wording, "collector_call"), reject)
-    assert failure.value.code == code
-    assert session.view() == before and session.revision == revision
+    turn, recorded = review(session, inquiry, proposed(wording, "collector_call"), reject)
+    assert turn.provenance == "deterministic_recovery" and turn.reply != wording
+    assert not recorded and turn.claim_ids == () and session.view().claims == before.claims
+    assert session.revision == revision + 1
 
 
 @pytest.mark.parametrize("expressed", [(), ("collector_alibi",), ("collector_call", "collector_call")])
@@ -205,7 +205,8 @@ def test_inconsistent_canonical_selections_fail_before_wording_review():
     assert [claim.id for claim in session.view().claims] == ["collector_alibi"]
 
 
-def test_verified_turn_cannot_commit_after_state_changes_during_review():
+@pytest.mark.parametrize("rejection", [None, "unsupported_assertion"])
+def test_turn_cannot_commit_after_state_changes_during_review(rejection):
     session = SessionStore().create()
     inquiry = request("collector", "Where were you?")
     captured = None
@@ -214,7 +215,7 @@ def test_verified_turn_cannot_commit_after_state_changes_during_review():
         nonlocal captured
         await asyncio.wait_for(asyncio.to_thread(session.inspect, "prop_display_case"), timeout=1)
         captured = session.view()
-        return WordingVerdict(rejection=None, expressed_claim_ids=("collector_alibi",))
+        return WordingVerdict(rejection=rejection, expressed_claim_ids=("collector_alibi",))
 
     with pytest.raises(GameError, match="changed"):
         review(session, inquiry, proposed("I was in the gallery, in the seat by the aisle.", "collector_alibi"), verify)
@@ -276,7 +277,7 @@ def test_http_verifier_uses_retry_after_failure_and_logs_only_safe_metadata(capl
     assert success.json()["view"]["claims"] == []
 
 
-def test_http_combined_timeout_in_verifier_discards_wording(monkeypatch, caplog):
+def test_http_combined_timeout_in_verifier_discards_wording(caplog):
     async def suspect(_):
         return proposed("I prepared this room.")
 
@@ -284,12 +285,13 @@ def test_http_combined_timeout_in_verifier_discards_wording(monkeypatch, caplog)
         await asyncio.sleep(1)
         pytest.fail("Verifier must be cancelled at the shared deadline")
 
-    monkeypatch.setattr(routes, "SUSPECT_TIMEOUT", 0.01)
-    client = client_for(suspect=suspect, wording_verifier=verify)
+    client = client_for(suspect=suspect, wording_verifier=verify,
+                        interview_deadlines=routes.InterviewDeadlines(overall=0.01))
     base = create_session(client)
     response = client.post(base + "/interrogate", json={"suspect_id": "butler", "question": "Did you set up?"})
     assert response.status_code == 504
     assert "stage=verifier code=timeout" in caplog.text
+    assert "timeout_boundary=route" in caplog.text
     assert client.get(base).json()["history"] == []
 
 

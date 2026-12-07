@@ -52,6 +52,7 @@ def playtest_router(store: SessionStore, *, live_generation: bool, live_characte
         generator=generator,
         offline_cases={scenario: partial(offline_sample, scenario) for scenario in SAMPLE_NAMES},
         auto_confrontation=live_characters,
+        recover_failed_interviews=live_characters,
         **characters,
     )
 

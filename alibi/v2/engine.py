@@ -8,11 +8,12 @@ from uuid import uuid4
 
 from alibi.v2.interview_budget import CharacterBudget
 from alibi.v2.contracts import (
-    AccusationRequest, Casebook, CaseDefinition, ClaimLine, DirectorContext, DirectorDecision,
+    AccusationRequest, Casebook, CaseDefinition, ClaimLine, DialogueSegment, DirectorContext, DirectorDecision,
     DirectorOption, EventResponseRequest, GameView, HintResponse, InterrogateRequest, InterviewTurn,
     Progress, PublicClaim, PublicEvent, PublicEvidence, PublicObject, PublicResult, SuspectContext,
     SuspectDecision, Theory, UnlockRequest, WordingRejection, WordingReview, WordingVerdict, WordingVerifier,
 )
+from alibi.v2.dialogue import conversational_facts, is_deflection, suggested_source
 from alibi.v2.filing import (
     FilingCitations, FilingReferences, FilingRequest, FilingResult, FilingReview, FilingSupport, FilingView,
 )
@@ -180,6 +181,7 @@ class GameSession:
             profile = self.profiles[request.suspect_id]
             current_claims = {id for id, claim in self.recorded.items() if not claim.superseded}
             known = self.collected.keys() | current_claims
+            current_presented = presented & known
             allowed = []
             for claim in profile.claims:
                 old = self.recorded.get(claim.id)
@@ -188,8 +190,8 @@ class GameSession:
                 # Do not reintroduce a cover story already retracted before it was recorded.
                 if any(claim.id in other.supersedes and other.id in self.recorded for other in profile.claims):
                     continue
-                matching = [gate for gate in claim.gates if set(gate.present) <= presented
-                            and set(gate.recorded) <= self.recorded.keys()]
+                matching = [gate for gate in claim.gates if set(gate.present) <= current_presented
+                            and set(gate.recorded) <= current_claims]
                 available_from_casebook = auto_confrontation and not (old or matching) and any(
                     set(gate.present) <= known and set(gate.recorded) <= current_claims for gate in claim.gates
                 )
@@ -198,8 +200,10 @@ class GameSession:
                                              confronted=any(gate.present for gate in matching),
                                              available_from_casebook=available_from_casebook))
             history = self.history[request.suspect_id]
-            return self.revision, SuspectContext(
-                character=self.characters[request.suspect_id], objective=profile.objective,
+            character = self.characters[request.suspect_id]
+            background = tuple(fact.text for fact in profile.speakable_facts if set(fact.requires) <= known)
+            context = SuspectContext(
+                character=character, objective=profile.objective,
                 acquaintances=tuple(person for id, person in self.characters.items() if id in profile.relationships),
                 relationships=profile.relationships, question=request.question, phrases=profile.phrases,
                 presented_evidence=tuple(self.collected[id] for id in request.presented_evidence_ids),
@@ -207,13 +211,16 @@ class GameSession:
                 allowed_claims=tuple(allowed),
                 own_claims=tuple(c for c in self.recorded.values() if c.suspect_id == request.suspect_id),
                 history=tuple(history)[-CONTEXT_HISTORY_LIMIT:],
-                background=tuple(fact.text for fact in profile.speakable_facts if set(fact.requires) <= known),
+                background=background,
+                conversation_facts=conversational_facts(character, self.characters, profile.relationships, background),
             )
+            return self.revision, context.model_copy(update={"suggested_source": suggested_source(context, self.characters)})
 
     @staticmethod
     def validate_decision(context: SuspectContext, decision: SuspectDecision) -> None:
         allowed = {
             "claim": {line.id for line in context.allowed_claims},
+            "fact": {fact.id for fact in context.conversation_facts},
             "phrase": {phrase.id for phrase in context.phrases},
         }
         selected = {(segment.kind, segment.id) for segment in decision.segments}
@@ -242,6 +249,7 @@ class GameSession:
                 context, claim_ids, _ = self._check_interview(
                     request, decision, revision, auto_confrontation=auto_confrontation,
                 )
+                fact_ids = {segment.id for segment in decision.segments if segment.kind == "fact"}
                 review = WordingReview(
                     wording=decision.wording, character=context.character, acquaintances=context.acquaintances,
                     relationships=context.relationships, question=context.question,
@@ -250,16 +258,45 @@ class GameSession:
                     own_claims=context.own_claims, presented_evidence=context.presented_evidence,
                     presented_claims=context.presented_claims,
                     background=context.background,
+                    selected_facts=tuple(fact for fact in context.conversation_facts if fact.id in fact_ids),
                 )
             verdict = WordingVerdict.model_validate(await verifier(review))
             if verdict.rejection is not None:
-                raise ReplyRejected(verdict.rejection)
+                recovered = self.recover_interview(request, revision, auto_confrontation=auto_confrontation)
+                if recovered is None:
+                    raise ReplyRejected(verdict.rejection)
+                return recovered
             if sorted(verdict.expressed_claim_ids) != sorted(claim_ids):
                 raise ReplyRejected("claim_mismatch")
+            if context.suggested_source and is_deflection(context, decision):
+                return self._recover_interview(
+                    request, revision, context.suggested_source, auto_confrontation=auto_confrontation,
+                )
         return self._commit_interview(
             request, decision, revision, verified_wording=decision.wording,
             auto_confrontation=auto_confrontation and decision.wording is not None,
         )
+
+    def recover_interview(
+        self, request: InterrogateRequest, revision: int, *, auto_confrontation: bool = False,
+    ) -> tuple[InterviewTurn, bool] | None:
+        """Recover from the player's question and current gates alone."""
+        with self.lock:
+            self._open()
+            if revision != self.revision:
+                raise GameError("The case changed during this interview. Please try again.")
+            _, context = self.suspect_context(request, auto_confrontation=auto_confrontation)
+            source = context.suggested_source
+            if source is None and any(phrase.id == "deflect" for phrase in context.phrases):
+                source = DialogueSegment(kind="phrase", id="deflect")
+            if source is None:
+                return None
+            return self._recover_interview(request, revision, source, auto_confrontation=auto_confrontation)
+
+    def _recover_interview(self, request: InterrogateRequest, revision: int, source: DialogueSegment, *,
+                           auto_confrontation: bool) -> tuple[InterviewTurn, bool]:
+        decision = SuspectDecision(segments=(source,), attitude="guarded" if source.kind == "phrase" else "neutral")
+        return self._commit_interview(request, decision, revision, recovery=True, auto_confrontation=auto_confrontation)
 
     def _check_interview(
         self, request: InterrogateRequest, decision: SuspectDecision, revision: int, *,
@@ -279,22 +316,24 @@ class GameSession:
 
     def _commit_interview(
         self, request: InterrogateRequest, decision: SuspectDecision, revision: int, *,
-        verified_wording: str | None = None, auto_confrontation: bool = False,
+        verified_wording: str | None = None, auto_confrontation: bool = False, recovery: bool = False,
     ) -> tuple[InterviewTurn, bool]:
         with self.lock:
-            _, claim_ids, superseded = self._check_interview(
+            context, claim_ids, superseded = self._check_interview(
                 request, decision, revision, auto_confrontation=auto_confrontation,
             )
             profile = self.profiles[request.suspect_id]
             claims = indexed(profile.claims)
             reply = verified_wording
             if reply is None:
-                lines = {"claim": claims, "phrase": indexed(profile.phrases)}
+                lines = {"claim": claims, "phrase": indexed(profile.phrases), "fact": indexed(context.conversation_facts)}
                 reply = " ".join(lines[s.kind][s.id].text for s in decision.segments)
             new_claim = not set(claim_ids) <= self.recorded.keys()
             self.interviews += 1
             turn = InterviewTurn(sequence=self.interviews, suspect_id=request.suspect_id, question=request.question,
-                                 reply=reply, attitude=decision.attitude, claim_ids=claim_ids)
+                                 reply=reply, attitude=decision.attitude, claim_ids=claim_ids,
+                                 provenance="deterministic_recovery" if recovery else
+                                 ("verified" if verified_wording is not None else "scripted"))
             for id in claim_ids:
                 if id not in self.recorded:
                     self.recorded[id] = PublicClaim(id=id, suspect_id=request.suspect_id,

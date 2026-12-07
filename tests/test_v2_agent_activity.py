@@ -46,8 +46,8 @@ def test_interview_visible_while_running_and_isolated_between_concurrent_cases()
         app = app_with(create_router(
             SessionStore(), suspect=partial(run_suspect, model=OfflineModel(slow_response, reply)),
             wording_verifier=partial(verify_wording, model=OfflineModel(
+                {"invalid": True},
                 {"expressed_claim_ids": [], "rejection": "false_admission"},
-                {"expressed_claim_ids": [], "rejection": None},
             )),
         ))
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -79,19 +79,22 @@ def test_interview_visible_while_running_and_isolated_between_concurrent_cases()
             assert response.headers["cache-control"] == "no-store"
             assert PRIVATE not in response.text and REPLY not in response.text
             events = response.json()["events"]
-            assert [row["seq"] for row in events] == list(range(2, 7))
+            assert [row["seq"] for row in events] == list(range(2, 8))
             assert {row["request_id"] for row in events} == {event["request_id"]}
             assert events[0]["id"] == event["id"] and events[0]["status"] == "completed"
             assert events[0]["usage"] == {"requests": 1, "input_tokens": 30, "output_tokens": 10}
             assert set(events[0]) == {"seq", "id", "request_id", "stage", "kind", "status", "model",
                                       "started_at_ms", "ended_at_ms", "elapsed_ms", "historical_status", "usage"}
-            assert [(row["stage"], row["status"]) for row in events[-3:]] == [
-                ("wording_verifier", "running"), ("wording_verifier", "completed"), ("check_reply", "completed"),
+            assert [(row["stage"], row["status"]) for row in events[-4:]] == [
+                ("wording_verifier", "running"), ("wording_verifier", "completed"), ("check_reply", "rejected"),
+                ("recover_reply", "recovered"),
             ]
+            assert events[-1]["kind"] == "recovery" and events[-1]["usage"] is None
             other_feed = (await client.get(SESSION_FEED, headers={SESSION_HEADER: second})).json()
             assert other_feed["stream"] != packet["stream"]
             assert {row["request_id"] for row in other_feed["events"]}.isdisjoint({event["request_id"]})
-            assert other_feed["events"][-1]["status"] == "rejected"
+            assert any(row["status"] == "rejected" for row in other_feed["events"])
+            assert all(row["stage"] != "recover_reply" for row in other_feed["events"])
 
     asyncio.run(exercise())
 
@@ -228,3 +231,29 @@ def test_discoveries_emit_game_rules_until_the_director_is_eligible():
     ]
     assert any(row["stage"] == "apply_director" and row["status"] == "completed" for row in events)
     assert "envelope_doubt" not in str(events)
+
+
+
+def test_activity_labels_timeout_and_real_canonical_recovery():
+    provider_body = "private Vertex timeout response"
+    app = app_with(create_router(
+        SessionStore(),
+        suspect=partial(run_suspect, model=OfflineModel(TimeoutError(provider_body))),
+        wording_verifier=partial(verify_wording, model=OfflineModel()),
+        recover_failed_interviews=True,
+    ))
+    with TestClient(app) as client:
+        session_id = client.post(SESSIONS).json()["session_id"]
+        response = client.post(f"{SESSIONS}/{session_id}/interrogate", json={
+            "suspect_id": "curator", "question": PRIVATE,
+        })
+        assert response.status_code == 200, response.text
+        turn = response.json()["turn"]
+        assert turn["provenance"] == "deterministic_recovery" and turn["claim_ids"] == []
+        reply = client.get(SESSION_FEED, headers={SESSION_HEADER: session_id})
+        assert provider_body not in reply.text and PRIVATE not in reply.text and turn["reply"] not in reply.text
+        events = reply.json()["events"]
+        assert [(row["stage"], row["status"]) for row in events] == [
+            ("suspect", "running"), ("suspect", "timeout"), ("recover_reply", "recovered"),
+        ]
+        assert events[-1]["kind"] == "recovery" and events[-1]["usage"] is None

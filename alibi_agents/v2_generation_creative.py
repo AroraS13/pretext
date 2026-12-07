@@ -3,8 +3,8 @@
 import re
 from random import Random
 
-from alibi.v2.contracts import Checkpoint, Claim, Crime, EventOption, Gate, Rule, Theory
-from alibi.v2.validation import validate_case
+from alibi.v2.contracts import BackgroundFact, CaseDefinition, Checkpoint, Claim, Crime, EventOption, Gate, Rule, Theory
+from alibi.v2.validation import require, validate_case
 from alibi_agents.v2_generation_draft import MysteryDraft, cast
 from alibi_agents.v2_generation_templates import CHARACTERS, Ledger, Story, profile, proof
 
@@ -19,13 +19,81 @@ WHO = ("desk_record", "bell_register", "passage_plan", "parcel_receipt", "parcel
 HOW = ("empty_display", "mount_photo", "display_trace", "mount_account")
 WHY = ("decision_notice", "cash_receipt", "archive_letter", "objection_account")
 ESSENTIAL = ("parcel_account", "hatch_account", "mount_account", "objection_account")
+DISCLOSURE_GATES = {
+    "parcel_account": Gate(present=("parcel_receipt",)),
+    "hatch_account": Gate(present=("desk_record",), recorded=("parcel_account",)),
+    "mount_account": Gate(present=("mount_photo",)),
+    "objection_account": Gate(present=("archive_letter",)),
+}
+CHARACTER_OBJECTIVE = "Explain your role and speak from your authorized knowledge. Protect undisclosed details."
 
 
 def sentence_start(fragment: str) -> str:
     return fragment[0].upper() + fragment[1:]
 
 
-def compile_creative(draft: MysteryDraft, rng: Random):
+def creative_background(draft: MysteryDraft):
+    """Project public architect fields and individually scoped compiler facts."""
+    culprit, rival, observer, partner = cast(draft)
+    names = {ident: name for ident, name, _ in CHARACTERS}
+    followups = {
+        rival: BackgroundFact(text=f"{names[rival]} waited at the library hatch with the parcel.",
+                             requires=("parcel_account",)),
+        observer: BackgroundFact(
+            text=f"{names[observer]} signed the switchboard slip at the study desk at the second bell.",
+            requires=("desk_record",),
+        ),
+        partner: BackgroundFact(
+            text=f"{names[partner]} and the investigator were taking inventory in the music room at the second bell.",
+            requires=("bell_register",),
+        ),
+        culprit: BackgroundFact(
+            text="The comparison notice requires the guests to postpone the decision if the original is unavailable.",
+            requires=("decision_notice",),
+        ),
+    }
+    professions = {ident: role.lower() for ident, _, role in CHARACTERS}
+    return {guest.id: (
+        BackgroundFact(text=f"{names[guest.id]} is the {professions[guest.id]}."),
+        BackgroundFact(text=f"{names[guest.id]} {guest.role_at_gathering}."),
+        BackgroundFact(text=f"The guests gathered to {draft.gathering}."),
+        followups[guest.id],
+    ) for guest in draft.guests}
+
+
+def with_creative_grounding(case: CaseDefinition, draft: MysteryDraft) -> CaseDefinition:
+    background = creative_background(draft)
+    return case.model_copy(update={"knowledge": tuple(
+        profile.model_copy(update={
+            "speakable_facts": background[profile.suspect_id],
+            "objective": CHARACTER_OBJECTIVE,
+        })
+        for profile in case.knowledge
+    )})
+
+
+def validate_creative_grounding(case: CaseDefinition, draft: MysteryDraft) -> None:
+    """Require only grounded projections, and keep the mechanism's admissions gated."""
+    expected = creative_background(draft)
+    guests = {guest.id: guest for guest in draft.guests}
+    names = {ident: name for ident, name, _ in CHARACTERS}
+    observed_gates = {}
+    require(len(draft.gathering.split()) >= 2, "Generated gathering needs a concrete purpose")
+    for profile in case.knowledge:
+        guest = guests[profile.suspect_id]
+        relationship = f"{names[guest.id]} {guest.relationship} {names[guest.relationship_to]}."
+        require(len(guest.role_at_gathering.split()) >= 2 and profile.relationships == {guest.relationship_to: relationship},
+                "Each generated suspect needs duties and an authorized relationship")
+        require(profile.speakable_facts == expected[profile.suspect_id] and profile.objective == CHARACTER_OBJECTIVE,
+                "Generated background must match authorized facts and prerequisites")
+        for claim in profile.claims:
+            if claim.id in DISCLOSURE_GATES:
+                observed_gates[claim.id] = claim.gates
+    require(observed_gates == {claim: (gate,) for claim, gate in DISCLOSURE_GATES.items()},
+            "Generated revelations must retain discovery prerequisites")
+
+
+def compile_creative(draft: MysteryDraft, rng: Random, *, legacy_grounding: bool = False):
     printed_triplets = frozenset(re.findall(r"(?=([0-9]{3}))", draft.model_dump_json()))
     log = Ledger(rng.choice((1240, 1290)), rng, avoid_codes=printed_triplets)
     culprit, rival, observer, partner = cast(draft)
@@ -104,20 +172,20 @@ def compile_creative(draft: MysteryDraft, rng: Random):
 
     claims = {
         rival: [Claim(id="parcel_account", topic="parcel", kind="admission", ledger_ids=(waiting,),
-                      gates=(Gate(present=("parcel_receipt",)),),
+                      gates=(DISCLOSURE_GATES["parcel_account"],),
                       text=f"The {draft.rival_parcel} was mine. {sentence_start(draft.rival_errand)}. "
                            "I waited at the library hatch, but I couldn't see the clock from there.")],
         observer: [Claim(id="hatch_account", topic="hatch", kind="observation", ledger_ids=(desk, waiting),
-                         gates=(Gate(present=("desk_record",), recorded=("parcel_account",)),),
+                         gates=(DISCLOSURE_GATES["hatch_account"],),
                          text="From the study desk I could see the person carrying that parcel. I signed the "
                               "switchboard slip at the second bell. They were still at the hatch a minute later.")],
         partner: [
             Claim(id="mount_account", topic="photograph", kind="observation", ledger_ids=(exhibited,),
-                  gates=(Gate(present=("mount_photo",)),),
+                  gates=(DISCLOSURE_GATES["mount_account"],),
                   text=f"I checked {draft.identifying_detail} myself before I took that photograph at the first bell. "
                        "That's how I knew the exhibit was the original."),
             Claim(id="objection_account", topic="comparison", kind="observation", ledger_ids=(objection,),
-                  gates=(Gate(present=("archive_letter",)),),
+                  gates=(DISCLOSURE_GATES["objection_account"],),
                   text=f"{names[culprit]} asked me to call off the comparison. The words I remember were "
                        f"“Showing the entry would {draft.exposure}.”"),
         ],
@@ -172,5 +240,8 @@ def compile_creative(draft: MysteryDraft, rng: Random):
         ),)),),
     )
     case = log.compile(story, "artifact", rng)
+    if not legacy_grounding:
+        case = with_creative_grounding(case, draft)
+        validate_creative_grounding(case, draft)
     validate_case(case)
     return case

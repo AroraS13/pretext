@@ -28,7 +28,7 @@ function showSessionActivity() {
   activity.target(`${sessions}/activity/session`, "X-Alibi-Activity-Session", view.session_id, mode);
 }
 
-async function request(path, body = {}, launch = null) {
+async function request(path, body = {}, launch = null, {onError} = {}) {
   if (busy) return null;
   const focusId = document.activeElement?.id;
   const generating = launch === "generated";
@@ -55,7 +55,12 @@ async function request(path, body = {}, launch = null) {
       method: "POST", headers, body: JSON.stringify(body),
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || "Request failed. Please try again.");
+    if (!response.ok) {
+      const detail = typeof data.detail === "string" ? data.detail : "Request failed. Please try again.";
+      notice.textContent = detail;
+      onError?.({status: response.status, detail});
+      return null;
+    }
     const next = data.view || data;
     const newSession = view?.session_id !== next.session_id;
     const previousEvents = new Set(newSession ? [] : view.events.map(event => event.id));
@@ -70,12 +75,15 @@ async function request(path, body = {}, launch = null) {
       notice.textContent = "Generation was unavailable. The reference case is ready to play.";
     } else {
       notice.textContent = data.hint || (newEvent ? "A guest has raised a challenge. Open Interview to respond." :
+        data.turn?.provenance === "deterministic_recovery" ? "Canonical response recorded." :
         data.turn ? "Interview recorded." : "");
     }
     render();
     return data;
-  } catch (error) {
-    notice.textContent = error.message;
+  } catch {
+    const detail = "Request failed. Please try again.";
+    notice.textContent = detail;
+    onError?.({detail});
     return null;
   } finally {
     busy = false;
@@ -91,8 +99,8 @@ async function request(path, body = {}, launch = null) {
   }
 }
 
-function action(name, body) {
-  return request(`${sessions}/${encodeURIComponent(view.session_id)}/${name}`, body);
+function action(name, body, options) {
+  return request(`${sessions}/${encodeURIComponent(view.session_id)}/${name}`, body, null, options);
 }
 
 function render() {

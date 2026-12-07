@@ -270,8 +270,10 @@ function renderEvents(view, state, name, items, run, updates) {
 
 function renderTurn(turn, marks) {
   const row = styled("li", "vi-turn");
+  const label = turn.provenance === "deterministic_recovery" ? "Canonical response" :
+    attitudes[turn.attitude] ?? attitudes.neutral;
   row.append(styled("p", "vi-label", "You"), styled("p", "vi-questioned", turn.question),
-    styled("p", "vi-label", attitudes[turn.attitude] ?? attitudes.neutral), styled("p", "vi-spoken", turn.reply));
+    styled("p", "vi-label", label), styled("p", "vi-spoken", turn.reply));
   if (turn.claim_ids.length) {
     const claims = styled("ul", "vi-claims");
     for (const id of turn.claim_ids) {
@@ -297,6 +299,9 @@ function renderEncounter(person, history, claims, mode) {
   if (latest) {
     dialogue.append(styled("span", "vi-attitude", attitudes[mood]), styled("p", "vi-questioned", latest.question),
       styled("blockquote", "vi-reply", latest.reply));
+    if (latest.provenance === "deterministic_recovery") {
+      dialogue.append(styled("small", "vi-mode", "Canonical response"));
+    }
     if (latest.claim_ids.some(id => claims.get(id)?.superseded)) {
       dialogue.append(styled("p", "vi-muted", "This exchange includes a statement later retracted."));
     }
@@ -343,22 +348,29 @@ export function renderInterviewView(el, view, action) {
     state.update();
     let response;
     let detail;
+    const waiting = endpoint === "interrogate" ? setTimeout(() => {
+      state.pending = `${progress} Live replies are checked before they are recorded.`;
+      state.update();
+    }, 4000) : null;
     try {
       response = await action(endpoint, payload, {onError: error => { detail = error.detail; }});
       // The current shell returns null on failure and puts safe detail in its notice.
       if (finish && !response) detail ??= document.getElementById("notice")?.textContent;
     } catch {
       // The shared adapter normally presents its own error and returns null.
+    } finally {
+      clearTimeout(waiting);
     }
     state.pending = "";
     if (finish) {
       finish(response, detail);
     } else if (response) {
       success();
-      state.message = "Reply recorded.";
+      state.message = response.turn?.provenance === "deterministic_recovery" ?
+        "Canonical response recorded." : "Reply recorded.";
     } else {
       state.failed = true;
-      state.message = "That action did not complete. You can try again.";
+      state.message = detail || "That action did not complete. You can try again.";
     }
     if (sessions.get(el) === state) {
       state.update();
