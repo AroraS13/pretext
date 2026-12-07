@@ -24,6 +24,8 @@ from alibi.v2.reference import reference_case
 logger = logging.getLogger(__name__)
 DIRECTOR_TIMEOUT = 10
 GENERATOR_TIMEOUT = 75
+RECOVERABLE_INTERVIEW_FAILURES = {"timeout", "unavailable", "invalid_output", "guardrail_rejected", "turn_limit",
+                                  "selection", "contradiction", "claim_mismatch"}
 CHARACTER_LIMIT_DETAIL = "This case has reached its live character limit. Keep investigating or start a new case."
 
 
@@ -44,6 +46,7 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
                   suspect: SuspectRunner = scripted_suspect, director: DirectorRunner = scripted_director,
                   wording_verifier: WordingVerifier | None = None,
                   auto_confrontation: bool = False,
+                  recover_failed_interviews: bool = False,
                   interview_deadlines: InterviewDeadlines | None = None,
                   offline_cases: Mapping[str, Callable[[], CaseDefinition]] | None = None) -> APIRouter:
     router = APIRouter(prefix="/api/v2/sessions")
@@ -183,15 +186,21 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
                 stage, code, round((monotonic() - started) * 1000),
                 usage.model_dump() if usage is not None else None, attempt.id, boundary,
             )
-            if code == "timeout":
-                message = "The reply check timed out." if stage == "verifier" else "The suspect took too long to answer."
-                raise HTTPException(504, message + " Please try again.") from None
-            if code == "budget_exhausted":
-                raise HTTPException(429, CHARACTER_LIMIT_DETAIL) from None
-            if code == "unavailable":
-                message = "The reply check is unavailable." if stage == "verifier" else "The suspect service is unavailable."
-                raise HTTPException(503, message + " Please try again.") from None
-            raise HTTPException(502, "The suspect’s reply could not be verified. Please try again.") from None
+            recovered = None
+            if recover_failed_interviews and code in RECOVERABLE_INTERVIEW_FAILURES:
+                recovered = session.recover_interview(request, revision, auto_confrontation=auto_confrontation)
+            if recovered is None:
+                if code == "timeout":
+                    message = "The reply check timed out." if stage == "verifier" else "The suspect took too long to answer."
+                    raise HTTPException(504, message + " Please try again.") from None
+                if code == "budget_exhausted":
+                    raise HTTPException(429, CHARACTER_LIMIT_DETAIL) from None
+                if code == "unavailable":
+                    message = "The reply check is unavailable." if stage == "verifier" else "The suspect service is unavailable."
+                    raise HTTPException(503, message + " Please try again.") from None
+                raise HTTPException(502, "The suspect’s reply could not be verified. Please try again.") from None
+            turn, recorded = recovered
+            rejection = code
         except GameError:
             logger.info(
                 "V2 interview failure stage=%s code=stale elapsed_ms=%d usage=None attempt=%s",

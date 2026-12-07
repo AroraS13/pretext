@@ -21,6 +21,10 @@ def model_for(role: str, *, model: Model | None = None) -> tuple[Model, ModelSet
         name = os.getenv("ALIBI_CRITIC_MODEL", FLASH_MODEL)
     else:
         name = os.getenv("ALIBI_MODEL", FLASH_LITE_MODEL)
+    if role in {"v2_suspect", "v2_verifier"}:
+        env = "ALIBI_V2_SUSPECT_MODEL" if role == "v2_suspect" else "ALIBI_V2_VERIFIER_MODEL"
+        injected_name = getattr(model, "model", None)
+        name = injected_name if isinstance(injected_name, str) and injected_name else os.getenv(env) or name
     if model is None:
         os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
         import litellm
@@ -32,7 +36,7 @@ def model_for(role: str, *, model: Model | None = None) -> tuple[Model, ModelSet
 
     extra_args: dict[str, Any] = {
         "vertex_location": os.getenv("ALIBI_VERTEX_LOCATION") or os.getenv("VERTEXAI_LOCATION") or "global",
-        "timeout": 12 if role == "suspect" else 25,
+        "timeout": 12 if role in {"suspect", "v2_suspect", "v2_verifier"} else 25,
         "num_retries": 0,
         "max_retries": 0,
         "no-log": True,

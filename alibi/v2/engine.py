@@ -262,24 +262,36 @@ class GameSession:
                 )
             verdict = WordingVerdict.model_validate(await verifier(review))
             if verdict.rejection is not None:
-                # A valid negative verdict vetoes the exact generated wording. Only a
-                # canonical line from the fresh, scoped snapshot can replace it.
-                source = context.suggested_source or next(
-                    (segment for segment in decision.segments if segment.kind == "fact"),
-                    DialogueSegment(kind="phrase", id="deflect"),
-                )
-                return self._recover_interview(request, revision, source, auto_confrontation=auto_confrontation)
+                recovered = self.recover_interview(request, revision, auto_confrontation=auto_confrontation)
+                if recovered is None:
+                    raise ReplyRejected(verdict.rejection)
+                return recovered
             if sorted(verdict.expressed_claim_ids) != sorted(claim_ids):
                 raise ReplyRejected("claim_mismatch")
-            source = context.suggested_source
-            if source and (is_deflection(context, decision)
-                           or (source.kind == "claim" and not any(segment.kind != "phrase"
-                                                                 for segment in decision.segments))):
-                return self._recover_interview(request, revision, source, auto_confrontation=auto_confrontation)
+            if context.suggested_source and is_deflection(context, decision):
+                return self._recover_interview(
+                    request, revision, context.suggested_source, auto_confrontation=auto_confrontation,
+                )
         return self._commit_interview(
             request, decision, revision, verified_wording=decision.wording,
             auto_confrontation=auto_confrontation and decision.wording is not None,
         )
+
+    def recover_interview(
+        self, request: InterrogateRequest, revision: int, *, auto_confrontation: bool = False,
+    ) -> tuple[InterviewTurn, bool] | None:
+        """Recover from the player's question and current gates alone."""
+        with self.lock:
+            self._open()
+            if revision != self.revision:
+                raise GameError("The case changed during this interview. Please try again.")
+            _, context = self.suspect_context(request, auto_confrontation=auto_confrontation)
+            source = context.suggested_source
+            if source is None and any(phrase.id == "deflect" for phrase in context.phrases):
+                source = DialogueSegment(kind="phrase", id="deflect")
+            if source is None:
+                return None
+            return self._recover_interview(request, revision, source, auto_confrontation=auto_confrontation)
 
     def _recover_interview(self, request: InterrogateRequest, revision: int, source: DialogueSegment, *,
                            auto_confrontation: bool) -> tuple[InterviewTurn, bool]:

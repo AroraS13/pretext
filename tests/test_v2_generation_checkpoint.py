@@ -718,10 +718,10 @@ def test_ledger_playtest_questions_use_facts_and_gated_canonical_testimony(verte
     assert relationship["turn"]["reply"] == profiles["butler"]["relationships"]["collector"]
     assert relationship["view"]["claims"] == []
 
-    # Let a rejected selection of an authorized personal fact recover to that exact fact.
+    # The rejected model’s fact selection cannot determine recovery relevance.
     fact = ask("butler", "And your duties?", "I manage the private auction.", segment=("fact", "background_1"),
                rejection="unsupported_assertion")
-    assert fact["turn"]["reply"] == profiles["butler"]["speakable_facts"][1]["text"]
+    assert fact["turn"]["reply"] == deflect("butler")
     assert fact["turn"]["provenance"] == "deterministic_recovery" and fact["view"]["claims"] == []
 
     assert client.post(base + "/inspect", json={"object_id": "prop_mount_photo"}).status_code == 200

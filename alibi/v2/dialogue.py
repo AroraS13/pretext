@@ -7,21 +7,32 @@ from alibi.v2.contracts import Character, ConversationFact, DialogueSegment, Sus
 
 # Match ordinary direct questions. Avoid inferring an intent from a premise
 # containing a clue word, or treating a suspect's name as an accusation.
+# Recovery phrases specify both the action and its object. A broad
+# match could turn an unrelated question into evidence for the filing.
 _CLAIM_QUESTIONS = {
     "parcel_account": re.compile(
-        r"^(?:what did you (?:bring|carry|deliver)|what were you (?:carrying|selling)|"
-        r"what was (?:in )?your parcel|why did you (?:bring|carry)).*\b(?:hatch|parcel|receipt)\b|"
-        r"^(?:what were you (?:carrying|selling)|what was (?:in )?your parcel|what was your private transaction)\??$"
+        r"(?:what did you (?:bring|carry|deliver) (?:to|through) the (?:[a-z]+ )?hatch|"
+        r"what were you (?:carrying|selling)|what was (?:in )?your parcel|what was your private transaction)\??"
     ),
-    "hatch_account": re.compile(r"^(?:who|whom) did you (?:see|watch|notice)\b.*\bhatch\b"),
+    "hatch_account": re.compile(
+        r"(?:who|whom) did you (?:see|watch|notice) (?:at|near|by|through) the (?:[a-z]+ )?hatch\??"
+    ),
     "mount_account": re.compile(
-        r"^(?:did you (?:personally )?take|did you (?:personally )?(?:check|verify)|"
-        r"how did you know|what did you check|who took|were you the one who took)\b"
-        r".*\b(?:photo|photograph|original|authentic)\b"
+        r"(?:(?:did you (?:personally )?take|who took|were you the one who took) "
+        r"(?:the )?(?:opening )?(?:photo|photograph)|did you (?:check|verify) the (?:mount|serial number))\??"
     ),
     "objection_account": re.compile(
-        r"^(?:who|did anyone|did (?:he|she))\b.*\b(?:object|objected|oppose|ask|asked)\b"
-        r".*\b(?:comparison|archive letter)\b"
+        r"(?:who|did anyone) (?:object|objected|oppose|opposed) (?:to )?the (?:comparison|archive letter)\??"
+    ),
+    "curator_copy": re.compile(
+        r"(?:who (?:ordered|commissioned|arranged for) (?:the )?(?:glass )?(?:copy|replica)(?: to be made)?|"
+        r"why did you order (?:a|the) (?:glass )?(?:copy|replica)|who had access to the glass copy on this invoice)\??"
+    ),
+    "collector_call": re.compile(
+        r"who did you (?:call|telephone|reach on the telephone)(?: during the slides)?\??"
+    ),
+    "butler_envelope": re.compile(
+        r"what (?:was in|was inside|did you put in) the envelope you (?:gave|handed) me\??"
     ),
 }
 _ABOUT_PERSON = re.compile(
@@ -32,7 +43,11 @@ _ABOUT_SELF = re.compile(
     r"^(?:who are you|introduce yourself|what brings you|why are you here|what (?:do you do|"
     r"are you responsible for|is your role|are your responsibilities))\b"
 )
-_CAMERA_QUESTION = re.compile(r"^(?:did you (?:personally )?take|who took)\b.*\b(?:photo|photograph)\b")
+_CAMERA_QUESTION = re.compile(
+    r"(?:did you (?:personally )?take|who took|were you the one who took) "
+    r"(?:the )?(?:opening |9:06 )?(?:photo|photograph)(?: at 9:06(?: p\.m\.)?)?\??"
+)
+_ENVELOPE_QUESTION = re.compile(r"did you (?:hand|give) me (?:an|the) envelope(?: before the slides)?\??")
 _DEFLECTION = re.compile(r"^(?:i['’]d (?:rather|prefer)|i (?:would rather|would prefer)|"
                          r"ask me (?:about|something)|i (?:can['’]t|cannot) (?:say|comment))\b", re.I)
 
@@ -64,7 +79,7 @@ def suggested_source(context: SuspectContext, people: Mapping[str, Character]) -
     if re.search(r"\?(?!$)|[.!]\s+\w", question):
         return None
     matching_claims = [line.id for line in context.allowed_claims if line.id in _CLAIM_QUESTIONS
-                       and _CLAIM_QUESTIONS[line.id].search(question)]
+                       and _CLAIM_QUESTIONS[line.id].fullmatch(question)]
     if len(matching_claims) == 1:
         return DialogueSegment(kind="claim", id=matching_claims[0])
     if _ABOUT_PERSON.search(question):
@@ -77,11 +92,14 @@ def suggested_source(context: SuspectContext, people: Mapping[str, Character]) -
                                                     else f"role_{subject}"))
     if _ABOUT_SELF.search(question):
         return DialogueSegment(kind="fact", id="introduction")
-    if _CAMERA_QUESTION.search(question):
-        own_photo = [fact.id for fact in context.conversation_facts
-                     if fact.text.casefold().startswith("i took") and "photograph" in fact.text.casefold()]
-        if len(own_photo) == 1:
-            return DialogueSegment(kind="fact", id=own_photo[0])
+    for pattern, prefix in (
+        (_CAMERA_QUESTION, "i took the 9:06"),
+        (_ENVELOPE_QUESTION, "i handed you an envelope"),
+    ):
+        if pattern.fullmatch(question):
+            matching = [fact.id for fact in context.conversation_facts if fact.text.casefold().startswith(prefix)]
+            if len(matching) == 1:
+                return DialogueSegment(kind="fact", id=matching[0])
     return None
 
 

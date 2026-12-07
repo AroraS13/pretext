@@ -69,7 +69,8 @@ async def run_structured(
             raise ProviderTimeout() from error
 
     try:
-        selected_model, settings = model_for("suspect", model=model)
+        role = {"suspect": "v2_suspect", "verifier": "v2_verifier", "director": "suspect"}[stage]
+        selected_model, settings = model_for(role, model=model)
         packet = context.model_dump_json()
         provider_timeout = max(0.001, timeout - (monotonic() - started) - 1)
         settings.max_tokens = max_output_tokens

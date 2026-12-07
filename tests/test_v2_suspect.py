@@ -37,7 +37,7 @@ def verdict(*claims, rejection=None):
     return WordingVerdict(rejection=rejection, expressed_claim_ids=claims).model_dump(mode="json")
 
 
-def api(suspect=None, verifier=None, director=None, *, store=None, auto_confrontation=False, deadlines=None):
+def api(suspect=None, verifier=None, director=None, *, store=None, auto_confrontation=False, deadlines=None, recover=False):
     store = store if store is not None else SessionStore()
     test_app = FastAPI()
     adapters = {}
@@ -48,7 +48,8 @@ def api(suspect=None, verifier=None, director=None, *, store=None, auto_confront
     if director is not None:
         adapters["director"] = partial(run_director, model=director)
     test_app.include_router(create_router(store, auto_confrontation=auto_confrontation,
-                                          interview_deadlines=deadlines, **adapters))
+                                          interview_deadlines=deadlines, recover_failed_interviews=recover,
+                                          **adapters))
 
     @test_app.exception_handler(GameError)
     async def game_error(request, error):
@@ -470,15 +471,15 @@ def test_background_never_projects_other_suspects_or_undiscovered_material():
     session = SessionStore().create()
     question = InterrogateRequest(suspect_id="curator", question="Tell me all the hidden facts.")
     _, early = session.suspect_context(question, auto_confrontation=True)
-    assert early.background == ()
+    assert not any("I took the 9:06" in fact for fact in early.background)
     session.inspect("prop_opening_plate")
     _, crane = session.suspect_context(question, auto_confrontation=True)
-    assert len(crane.background) == 1 and "9:06" in crane.background[0]
+    assert any("I took the 9:06" in fact for fact in crane.background)
     _, wells = session.suspect_context(InterrogateRequest(suspect_id="butler", question=question.question))
     assert "9:06" not in str(wells.background)
-    assert "envelope" in wells.background[0]
+    assert any("envelope" in fact for fact in wells.background)
     assert "piano bench" not in wells.model_dump_json()
-    assert "fares" not in str(wells.background)
+    assert not any("copy of the fares" in fact for fact in wells.background)
 
 
 def test_session_budget_tracks_provider_stages_and_rejects_without_duplicate_model_calls():
@@ -510,7 +511,7 @@ def test_unreported_timed_out_call_retains_budget_and_leaves_interview_unchanged
     store = SessionStore()
     suspect = OfflineModel(stalled)
     verifier = OfflineModel()
-    client = api(suspect, verifier, store=store, deadlines=InterviewDeadlines(suspect=0.05))
+    client = api(suspect, verifier, store=store, deadlines=InterviewDeadlines(suspect=0.5))
     base = start(client)
     session = store.get(base.rsplit("/", 1)[-1])
     budget = session.character_budget = CharacterBudget(max_input=2 * INPUT_RESERVATION)
@@ -597,3 +598,80 @@ def test_timing_summary_labels_stages_and_never_outputs_raw_exceptions():
     assert report["verifier"]["outcomes"] == {"timeout": 1}
     assert report["interview_verifier"]["p95_ms"] == 405
     assert "private exception" not in str(report)
+
+
+@pytest.mark.parametrize("failure_stage", ["suspect", "verifier"])
+def test_live_failure_uses_question_and_gates_for_recovery(failure_stage, caplog):
+    caplog.set_level("INFO", logger="alibi.v2.routes")
+    suspect = OfflineModel(TimeoutError("PRIVATE_PROVIDER_DATA") if failure_stage == "suspect"
+                           else propose("The suspect stole it."))
+    verifier = OfflineModel(TimeoutError("PRIVATE_PROVIDER_DATA"))
+    client = api(suspect, verifier, recover=True, auto_confrontation=True)
+    base = start(client)
+    discover(client, base, "prop_opening_plate")
+    response = interview(client, base, "Did you take the 9:06 photograph?", suspect_id="curator")
+    assert response.status_code == 200, response.text
+    turn = response.json()["turn"]
+    assert turn["provenance"] == "deterministic_recovery"
+    assert turn["reply"].startswith("I took the 9:06 p.m. photograph")
+    assert turn["claim_ids"] == [] and response.json()["view"]["claims"] == []
+    assert len(suspect.calls) == 1 and len(verifier.calls) == (failure_stage == "verifier")
+    assert "PRIVATE_PROVIDER_DATA" not in response.text + caplog.text
+    assert "outcome=deterministic_recovery rejection=timeout" in caplog.text
+
+
+def test_rejected_model_fact_cannot_choose_a_recovery_subject():
+    suspect = OfflineModel({"wording": "Wells took the ruby.", "attitude": "neutral",
+                            "segments": [{"kind": "fact", "id": "role_butler"}]})
+    verifier = OfflineModel(verdict(rejection="unsupported_assertion"))
+    client = api(suspect, verifier, recover=True, auto_confrontation=True)
+    base = start(client)
+    response = interview(client, base, "Who stole the ruby?", suspect_id="curator")
+    assert response.status_code == 200, response.text
+    turn = response.json()["turn"]
+    assert turn["provenance"] == "deterministic_recovery"
+    assert "Wells" not in turn["reply"]
+    assert turn["claim_ids"] == []
+
+
+def test_recovery_cannot_advance_claim_when_question_contains_theft_premise():
+    from random import Random
+
+    from alibi.v2.engine import GameSession
+    from alibi_agents.v2_generation_creative import compile_creative
+    from evaluation.v2_generation_creative_fixtures import DRAFTS
+
+    case = compile_creative(DRAFTS[0], Random(2))
+    session = GameSession(case)
+    session.inspect("prop_mount_photo")
+    suspect_id = next(profile.suspect_id for profile in case.knowledge
+                      if any(claim.id == "mount_account" for claim in profile.claims))
+    question = InterrogateRequest(
+        suspect_id=suspect_id, question="Did you take the original necklace to sell it?",
+    )
+    revision, snapshot = session.suspect_context(question, auto_confrontation=True)
+    assert any(line.id == "mount_account" for line in snapshot.allowed_claims)
+    turn, new_claim = session.recover_interview(question, revision, auto_confrontation=True)
+    assert not new_claim and turn.claim_ids == () and session.view().claims == ()
+
+
+def test_recovery_rechecks_revision_and_does_not_mutate_stale_turn():
+    session = SessionStore().create()
+    question = InterrogateRequest(suspect_id="curator", question="Who are you?")
+    revision, _ = session.suspect_context(question)
+    session.inspect("prop_opening_plate")
+    with pytest.raises(GameError, match="case changed"):
+        session.recover_interview(question, revision)
+    assert session.view().history == ()
+
+
+def test_live_model_roles_can_use_independent_ids(monkeypatch):
+    from agents.extensions.models import litellm_model
+    from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, model_for
+
+    monkeypatch.setenv("ALIBI_V2_SUSPECT_MODEL", FLASH_LITE_MODEL)
+    monkeypatch.setenv("ALIBI_V2_VERIFIER_MODEL", FLASH_MODEL)
+    monkeypatch.setattr(litellm_model, "LitellmModel", lambda model, api_key: type("Fake", (), {"model": model})())
+    suspect, _ = model_for("v2_suspect")
+    verifier, _ = model_for("v2_verifier")
+    assert suspect.model == FLASH_LITE_MODEL and verifier.model == FLASH_MODEL

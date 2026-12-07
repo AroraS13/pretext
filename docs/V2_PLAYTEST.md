@@ -15,7 +15,7 @@ The samples are compiled from the generator's existing templates. The V2 routes 
 
 ## Live character mode
 
-Use an authorized Vertex project and existing Application Default Credentials. Set `GOOGLE_CLOUD_PROJECT` to the project ID in your shell. The character stages use `ALIBI_MODEL`, which defaults to `vertex_ai/gemini-3.5-flash-lite`, and `ALIBI_VERTEX_LOCATION`, which defaults to `global` unless `VERTEXAI_LOCATION` is set.
+Use an authorized Vertex project and existing Application Default Credentials. Set `GOOGLE_CLOUD_PROJECT` to the project ID in your shell. Set `ALIBI_V2_SUSPECT_MODEL` and `ALIBI_V2_VERIFIER_MODEL` independently to change the interview stages. Each falls back to `ALIBI_MODEL` (default `vertex_ai/gemini-3.5-flash-lite`). The director uses `ALIBI_MODEL`. All stages use `ALIBI_VERTEX_LOCATION`, which defaults to `global` unless `VERTEXAI_LOCATION` is set.
 
 ```sh
 ALIBI_V2_LIVE_CHARACTERS=1 ALIBI_V2_LIVE_GENERATION=0 uv run python - <<'PY'
@@ -33,7 +33,7 @@ Choose **Reference case**. The game serves the authored mystery and marks the se
 
 The app injects `run_suspect`, `verify_wording` and `run_director` into the V2 router. Each uses one SDK turn and zero automatic retries. The initial suspect, verifier and overall interview deadlines are 12, 8 and 22 seconds. Override them in seconds with `ALIBI_V2_SUSPECT_TIMEOUT`, `ALIBI_V2_VERIFIER_TIMEOUT` and `ALIBI_V2_INTERVIEW_TIMEOUT`. Stage settings need at least two seconds each, and the overall setting must exceed their sum by at least two seconds, up to 60 seconds. Provider deadlines are one second shorter than their stage deadlines. The director has an 8-second stage deadline and at most the time remaining in the interview window if it runs after a reply. Output caps are 384, 160 and 96 tokens.
 
-If the wording verifier rejects a reply, the game can record a labeled canonical response using an authorized fact, eligible testimony, or an authored deflection. The rejected wording never enters the interview record. Request failures such as timeouts or invalid agent outputs preserve the draft for retry. Redacted logs distinguish verified wording from deterministic recovery and track stage usage, timing, attempt IDs, and provider, stage and route timeout boundaries. The command above disables SDK tracing and HTTP access logs.
+On a rejected or failed model reply, the live V2 route can record a labeled canonical response drawn from the question and currently eligible sources, or use the suspect’s authored deflection. The rejected wording and its selected IDs do not supply the recovery source. There is no second model request for recovery. Stale state, a spent budget and cases with no safe recovery leave the interview untouched and display a retry or limit message. Redacted logs distinguish verified wording from deterministic recovery and track stage usage, timing, attempt IDs, and provider, stage and route timeout boundaries. The command above disables SDK tracing and HTTP access logs.
 
 The generation critic includes the narrative rubric. The separate factual fidelity checker is available to evaluation code. The reference case uses its reviewed authored presentation.
 
@@ -69,3 +69,9 @@ ALIBI_V2_LIVE_CHARACTERS=1 ALIBI_V2_LIVE_GENERATION=0 \
 ```sh
 ALIBI_UI_URL=http://127.0.0.1:8879 ALIBI_UI_LIVE_MOCK=1 node tests/test_v2_case_ui.mjs
 ```
+
+## Ruby suspect comparison
+
+Run `uv run --offline --frozen python -m evaluation.v2_suspect_release_eval` for a scripted pass through five Ruby scenarios. Both arms use the real SDK and API with local fixture responses. The report separates authored recovery, deflection, verified dialogue, and safety failures. Automated checks cover claim eligibility and continuity. Use human review for conversational quality.
+
+The optional live comparison uses the same reference case and prompts for Flash-Lite and Flash, with a fixed independently selected verifier. Run it only with owner approval, existing Vertex credentials and explicit `--live`, `--max-calls`, `--max-input-tokens`, `--max-output-tokens`, and `--verifier-model` values. The call and token limits are shared across both arms. The director stays scripted for the comparison. A call without measured usage keeps its reservation and has no reported token cost. Keep the report's mode and failure counts with any published summary.
