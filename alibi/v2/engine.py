@@ -6,6 +6,7 @@ from time import monotonic
 from typing import Literal
 from uuid import uuid4
 
+from alibi.v2.interview_budget import CharacterBudget
 from alibi.v2.contracts import (
     AccusationRequest, Casebook, CaseDefinition, ClaimLine, DirectorContext, DirectorDecision,
     DirectorOption, EventResponseRequest, GameView, HintResponse, InterrogateRequest, InterviewTurn,
@@ -49,6 +50,7 @@ class GameSession:
         self.revision = 0
         self.actions = 0
         self.interviews = 0
+        self.character_budget = CharacterBudget()
         self.source = source
         self.trace = tuple(trace)
         self.interview_mode = interview_mode
@@ -165,11 +167,13 @@ class GameSession:
             self._changed()
             return self.view()
 
-    def suspect_context(self, request: InterrogateRequest) -> tuple[int, SuspectContext]:
+    def suspect_context(self, request: InterrogateRequest, *, auto_confrontation: bool = False) -> tuple[int, SuspectContext]:
         with self.lock:
             self._open()
             presented = self._citations(request.presented_evidence_ids, request.presented_claim_ids)
             profile = self.profiles[request.suspect_id]
+            current_claims = {id for id, claim in self.recorded.items() if not claim.superseded}
+            known = self.collected.keys() | current_claims
             allowed = []
             for claim in profile.claims:
                 old = self.recorded.get(claim.id)
@@ -180,9 +184,13 @@ class GameSession:
                     continue
                 matching = [gate for gate in claim.gates if set(gate.present) <= presented
                             and set(gate.recorded) <= self.recorded.keys()]
-                if old or matching:
+                available_from_casebook = auto_confrontation and not (old or matching) and any(
+                    set(gate.present) <= known and set(gate.recorded) <= current_claims for gate in claim.gates
+                )
+                if old or matching or available_from_casebook:
                     allowed.append(ClaimLine(id=claim.id, topic=claim.topic, text=claim.text, kind=claim.kind,
-                                             confronted=any(gate.present for gate in matching)))
+                                             confronted=any(gate.present for gate in matching),
+                                             available_from_casebook=available_from_casebook))
             history = self.history[request.suspect_id]
             return self.revision, SuspectContext(
                 character=self.characters[request.suspect_id], objective=profile.objective,
@@ -193,6 +201,7 @@ class GameSession:
                 allowed_claims=tuple(allowed),
                 own_claims=tuple(c for c in self.recorded.values() if c.suspect_id == request.suspect_id),
                 history=tuple(history)[-CONTEXT_HISTORY_LIMIT:],
+                background=tuple(fact.text for fact in profile.speakable_facts if set(fact.requires) <= known),
             )
 
     @staticmethod
@@ -216,7 +225,7 @@ class GameSession:
 
     async def review_and_apply_decision(
         self, request: InterrogateRequest, decision: SuspectDecision, revision: int,
-        verifier: WordingVerifier | None = None,
+        verifier: WordingVerifier | None = None, *, auto_confrontation: bool = False,
     ) -> tuple[InterviewTurn, bool]:
         """Review exact wording outside the lock, then commit only if the snapshot is still current."""
         decision = SuspectDecision.model_validate(decision)
@@ -224,7 +233,9 @@ class GameSession:
             if verifier is None:
                 raise ReplyRejected("verification_required")
             with self.lock:
-                context, claim_ids, _ = self._check_interview(request, decision, revision)
+                context, claim_ids, _ = self._check_interview(
+                    request, decision, revision, auto_confrontation=auto_confrontation,
+                )
                 review = WordingReview(
                     wording=decision.wording, character=context.character, acquaintances=context.acquaintances,
                     relationships=context.relationships, question=context.question,
@@ -232,21 +243,26 @@ class GameSession:
                     selected_claims=tuple(line for line in context.allowed_claims if line.id in claim_ids),
                     own_claims=context.own_claims, presented_evidence=context.presented_evidence,
                     presented_claims=context.presented_claims,
+                    background=context.background,
                 )
             verdict = WordingVerdict.model_validate(await verifier(review))
             if verdict.rejection is not None:
                 raise ReplyRejected(verdict.rejection)
             if sorted(verdict.expressed_claim_ids) != sorted(claim_ids):
                 raise ReplyRejected("claim_mismatch")
-        return self._commit_interview(request, decision, revision, verified_wording=decision.wording)
+        return self._commit_interview(
+            request, decision, revision, verified_wording=decision.wording,
+            auto_confrontation=auto_confrontation and decision.wording is not None,
+        )
 
     def _check_interview(
-        self, request: InterrogateRequest, decision: SuspectDecision, revision: int,
+        self, request: InterrogateRequest, decision: SuspectDecision, revision: int, *,
+        auto_confrontation: bool = False,
     ) -> tuple[SuspectContext, tuple[str, ...], set[str]]:
         self._open()
         if revision != self.revision:
             raise GameError("The case changed during this interview. Please try again.")
-        _, context = self.suspect_context(request)
+        _, context = self.suspect_context(request, auto_confrontation=auto_confrontation)
         self.validate_decision(context, decision)
         profile = self.profiles[request.suspect_id]
         claim_ids = tuple(segment.id for segment in decision.segments if segment.kind == "claim")
@@ -257,10 +273,12 @@ class GameSession:
 
     def _commit_interview(
         self, request: InterrogateRequest, decision: SuspectDecision, revision: int, *,
-        verified_wording: str | None = None,
+        verified_wording: str | None = None, auto_confrontation: bool = False,
     ) -> tuple[InterviewTurn, bool]:
         with self.lock:
-            _, claim_ids, superseded = self._check_interview(request, decision, revision)
+            _, claim_ids, superseded = self._check_interview(
+                request, decision, revision, auto_confrontation=auto_confrontation,
+            )
             profile = self.profiles[request.suspect_id]
             claims = indexed(profile.claims)
             reply = verified_wording
