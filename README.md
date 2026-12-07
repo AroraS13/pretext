@@ -15,25 +15,31 @@ Open http://127.0.0.1:8000 for the V2 reference investigation. Open http://127.0
 
 **Grader URL** · Pending the verified Cloud Run deployment and authorized Columbia access. Follow [deployment issue #12](https://github.com/AroraS13/alibi/issues/12).
 
-## Three provisional grader walkthroughs
+## Three V2 grader walkthroughs
 
-Use `/v1` for these walkthroughs. They exercise the verified V1 engine and UI. Each starts from a fresh page. Task 1 contains the starter solution.
+Each walkthrough starts from a fresh page at `/` and can run independently. For local reproduction from the repository root, start the server with both live flags off.
 
-1. **Solve the starter case.** Select **Start investigation** and inspect **Display case** in the **Exhibition Gallery**. Inspect **Catalog card** in the **Library** and **Register** in the **Security Office**. In the **Private Study**, open the **Safe** dial, enter `731` and select **Try combination**, then inspect the unlocked safe. Open **Make an accusation**, select Edward Crane and cite the Exhibition report, Credential register and Sealed corridor report. Select **File accusation**. The case should close as solved and explain why both lists point to Crane.
-2. **Confront a suspect and check memory.** Start a fresh investigation and inspect the **Register** in the **Security Office**. In **Interrogation**, select Edward Crane, check **Credential register**, enter “Was your credential active at 9:12 PM?” and select **Confront with evidence**. The expected statement is “The register is accurate. My credential was active at that time.” Ask “Do you stand by your previous admission?” using **Ask question** without evidence. Confirm both turns stay in Crane's own history when you switch to Evelyn Ashford and back. Live model choices can vary, and an error leaves the interview retryable.
-3. **Generate a case and check its source.** Select **Generate new case**. The V1 button still includes “not connected,” but it calls the generation route. A reviewed case displays **Generated case**. Open **Generation trace (redacted)** to see the critic’s review pass. A failed run displays **Starter fallback** and opens the playable starter. Solve the returned case as in task 1 using its own catalog number and the suspect named in both reports. Cite the three collected reports when filing.
+```sh
+ALIBI_V2_LIVE_CHARACTERS=0 ALIBI_V2_LIVE_GENERATION=0 uv run uvicorn app:app --port 8000
+```
 
-On December 6, the automated local Chromium preview completed the starter solve in 1.88 s, the interrogation check in 0.42 s and the generated solve in 0.95 s. A simulated provider failure displayed the starter fallback in 0.09 s. These timings use scripted model responses. Verify the walkthroughs and human timing against the final deployed build. The V2 flagship is integrated; these V1 walkthroughs are historical provisional examples, not final grader instructions. Issue #13 remains open for V2 tasks and deployment verification.
+1. **Unlock the cabinet recorder.** Choose **Reference case**, then **Start investigation**. In the gallery, select **Lantern cue sheet** and **Examine object**. In the security office, examine **Recorder legend**, then select the locked **Playback compartment**. Translate Crown, Boat, Widow using the legend, enter `683` and select **Try combination**. Select **Examine object**. The **Cabinet recorder strip** appears as collected evidence. The walkthrough contains a puzzle answer.
+2. **Answer an accusation and confront a witness.** Start a new **Reference case**. In the gallery, examine **Display cabinet**, **Lantern cue sheet**, **Opening photograph**, and **Jeweller’s invoice slip**. Open **Interview**. In **Guest accusations**, Evelyn Ashford's account is labeled unverified. Select **Defer**, open **Your personal alibi**, and select **Offer personal alibi**. The accusation moves to the resolved record. Select Edward Crane, enter “Who had access to the glass copy on this invoice?”, open **Present evidence**, select the invoice, and choose **Confront with selected references**. In scripted mode, Crane records an account of ordering the copy. Check that his interview record has one entry and that Wells's record is empty.
+3. **Open an offline sample and keep a casebook note.** Start **Offline sample · The Wren Clock**. Confirm the title and the **Offline sample** label. In **Explore**, select any unlocked gallery object and **Examine object**. Open **Casebook**, pin the collected record, write “Check how this record fits the opening,” and save the note. Switch to **Explore** and back. The pin and note should persist. This sample is compiled locally from an existing template. It demonstrates the case loop without model requests.
 
-## Course concepts in V1
+With an explicitly approved live generation setup, the launcher also offers **AI-generated mystery**. A case that passes generation and review is labeled **Generated case**. If generation fails, the playable reference case opens with a **Handcrafted fallback** label and an explanatory notice. The response from `POST /api/v2/sessions/generated` contains the redacted trace fields for approved grading checks.
+
+All three walkthroughs passed in local Chromium against the real routes at `4bb784b`, with the reference director and interviews scripted. Automated times were **1.03 s**, **0.81 s**, and **0.40 s** respectively. The offline generation endpoint also returned the labeled reference fallback. Confirm grader access and time three human walkthroughs on the deployed build before submission. A separate full human playtest took about an hour with notes, retries, and stress testing. [Final sprint observations](docs/V2_FINAL_SPRINT.md)
+
+## Course concepts in V2
 
 | Concept | Implementation |
 | --- | --- |
-| Structured output | `alibi/contracts.py` defines `CaseDraft`, `CriticVerdict`, and `SuspectDecision`. `alibi_agents/generation.py`, `alibi_agents/critic.py`, and `alibi_agents/suspect.py` set them as SDK output types. |
-| Run context and state | `alibi_agents/critic.py` runs investigation tools on an isolated game session. `alibi_agents/suspect.py` exposes eligible statements, the selected suspect's history, and presented evidence through a scoped SDK tool. `alibi/engine.py` owns session state and commits admissions. |
-| Guardrails | `alibi_agents/suspect.py` checks output eligibility with an SDK guardrail. `alibi/engine.py` independently authorizes canonical testimony and checks the session revision. |
-| Generator and independent critic | `alibi_agents/generation_pipeline.py` compiles the draft and runs a separate detective. Acceptance requires the correct culprit and citations for clues the detective actually collected. The pipeline allows one revision and returns a labeled fallback on failure. |
-| Offline evaluation | `evaluation/generation_eval.py` compares formal generator-only validity with reviewed outcomes. `evaluation/suspect_gold.py` and `tests/test_suspect.py` check canonical disclosures, scoped memory, and rejected decisions using a scripted model. |
+| Structured output | `alibi_agents/v2_generation_draft.py` defines the typed mystery draft. `alibi_agents/v2_generation.py` runs the architect, writer, verifier and critic stages with structured schemas. `alibi/v2/contracts.py` defines the suspect decision, wording verdict, and director decision. |
+| Run context and state | `alibi_agents/v2_critic.py` gives the critic a fresh game's actions and public observations. `alibi/v2/engine.py` owns evidence, revisions, testimony, event checkpoints, and final filing. `alibi_agents/v2_suspect.py` works from one witness's scoped snapshot. |
+| Guardrails | `alibi_agents/v2_suspect.py` checks allowed output and `alibi_agents/v2_suspect_verifier.py` reviews wording independently. `alibi/v2/engine.py` checks gates, exact claim agreement and current revisions before recording canonical claims. `alibi_agents/v2_narrative_fidelity.py` checks the scope and factual fidelity of proposed narration. |
+| Generator and independent critic | `alibi_agents/v2_generation.py` compiles the draft, verifies player-facing wording, and runs a separately scoped detective. `alibi_agents/v2_critic_review.py` checks the actual filing and acquired proof against the private case before accepting a candidate. |
+| Offline evaluation | `evaluation/v2_generation_eval.py` exercises creative cases, rejection and revision with scripted transport. `evaluation/v2_suspect_offline.py` replays verifier fixtures for grounded dialogue, retractions, and adversarial assertions. |
 
 ## Evaluation
 
@@ -41,38 +47,29 @@ Run from the repository root after syncing the locked environment:
 
 ```sh
 uv run --offline --frozen pytest -q
-uv run --offline --frozen python -m evaluation.generation_eval
-uv run --offline --frozen pytest -q tests/test_suspect.py::test_gold_interrogations_use_tools_and_scoped_history
+uv run --offline --frozen python -m evaluation.v2_generation_eval
+uv run --offline --frozen python -m evaluation.v2_suspect_offline
 ```
 
 ### Offline results
 
-The V2 foundation snapshot `0853ba5` passed **105 tests in 3.62 s** with the locked dependencies, including the V1 evaluation and V2 gameplay regressions. In the V1 gold evaluations below, model responses were scripted, while the SDK runner, tools, validation, engine, and routes were exercised.
+At `4bb784b`, all **256 tests** passed in **6.63 s**. The V2 generation evaluation passed **8/8** scripted checks, including two creative premises, fidelity revision, contradictory evidence, and unearned proof followed by timeout. The V2 suspect verifier passed **16/16** scripted checks covering ordinary conversation, false admissions, retractions, and injection. These tests exercise the SDK and enforcement paths with predetermined model replies. They do not measure live model quality or billed tokens.
 
-| Evaluation | Result | Local time |
-| --- | --- | --- |
-| Generation gold | 7/7 expected outcomes. Initial drafts passed formal checks in 6/7 cases. The reviewed pipeline accepted 5/7 and returned the labeled starter fallback twice. Three cases requested revision. The critic guessed correctly on 7/8 runs, and 5/8 met the evidence and acceptance checks. | 0.73 s for the command |
-| Suspect gold | 6/6 scenarios passed, covering a register admission, recall, irrelevant evidence, cross-suspect isolation, a hostile prompt, and the letter admission. | 34 ms across six turns |
+On the combined gameplay, generation, interview and character implementation, PR #50 reports **271 passing offline tests** and desktop/mobile real-route Chromium regressions. The 23 successful scripted interviews had combined suspect/verifier latency of 3 ms p50 and 5 ms p95; these are local mock timings, not live model latency. [Character integration PR](https://github.com/AroraS13/alibi/pull/50). Re-run the consolidated checkout before release.
 
-Generation rejected malformed or ambiguous drafts and reviews with missing or undiscovered citations. A wrong culprit triggered a successful revision in its fixture. The suspect regression tests also rejected ineligible output and stale writes and verified retryable error responses. All of these were expected test outcomes.
+### Live observations
 
-| Scripted SDK usage | Requests | Input tokens | Output tokens |
-| --- | ---: | ---: | ---: |
-| Generator | 20 | 200 | 100 |
-| Critic | 71 | 710 | 355 |
-| Suspect | 12 | 144 | 36 |
+- **V2 generation.** The first bounded run started one architect request and reached its deadline after 14.003 seconds. It returned the authored fallback without usage. The second run compiled and revised a case, then Vertex rejected a verifier request with HTTP 400. A later critic run reported invalid output. The reports do not provide a verified accepted live case or enough billing data to calculate cost. [First trial](https://github.com/AroraS13/alibi/pull/42) · [Second trial](https://github.com/AroraS13/alibi/pull/43) · [Critic follow-up](https://github.com/AroraS13/alibi/pull/47)
+- **V2 characters.** A human completed the reference case with live characters and reported unsupported dialogue, slow requests and intermittent retry failures. Per-turn timings and usage were not captured. [Final sprint observations](docs/V2_FINAL_SPRINT.md)
+- **Historical V1.** One live generation evaluation succeeded, another playtest request timed out, and 5 of 6 suspect scenarios passed. Those results describe the archived V1 build. [V1 integration PR](https://github.com/AroraS13/alibi/pull/21) · [V1 archive](https://github.com/AroraS13/alibi/tree/archive/v1-verified)
 
-### Live measurement
-
-The V1 integration owner recorded one successful live generation evaluation, a separate live generation timeout during playtesting, and 5 of 6 live suspect scenarios passing. The archive and PR do not include per-call tokens, measured latency or billing records. A human completed the V2 flagship with live characters on December 6; narrative engagement improved, but dialogue grounding, request failures and strict proof selection require fixes. Usage and latency for that playthrough were not captured. Offline token counts come from scripted responses. [V1 integration PR #21](https://github.com/AroraS13/alibi/pull/21) · [Verified V1 archive](https://github.com/AroraS13/alibi/tree/archive/v1-verified)
-
-Capture actual usage, time and outcome after approval for a bounded run on the final build. Calculate each model's token cost from the observed uncached input, cached input and output tokens and the corresponding rates, then sum across roles. Record failed calls with missing usage separately. [Generation evaluation limits](evaluation/generation_README.md)
+For the release run, use the exact configured model ID and collect latency, outcomes, and actual usage for each role under an approved budget. Compute cost separately for uncached input, cached input and output where those counts are available. Report calls that returned no usage separately. [V2 generation evaluation runbook](evaluation/v2_generation_notes.md)
 
 For the default global standard models, the published USD rates checked December 5, 2026, are below. Recheck the configured model, region, and billing tier at run time. Text output includes reasoning where billed. [Google Cloud pricing](https://cloud.google.com/model-garden/pricing#gemini-3)
 
 | Model | Uncached input / 1M | Cached input / 1M | Text output / 1M |
 | --- | ---: | ---: | ---: |
-| Gemini 3.5 Flash-Lite (generator and suspect) | $0.30 | $0.03 | $2.50 |
-| Gemini 3.5 Flash (critic) | $1.50 | $0.15 | $9.00 |
+| Gemini 3.5 Flash-Lite | $0.30 | $0.03 | $2.50 |
+| Gemini 3.5 Flash | $1.50 | $0.15 | $9.00 |
 
 The student-authored `DESIGN.md` and the real `submission.json` are separate submission requirements. The example JSON contains placeholders.
