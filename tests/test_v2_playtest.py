@@ -23,10 +23,28 @@ def test_launcher_only_offers_ai_generation_when_enabled(monkeypatch):
     monkeypatch.setattr(application, "V2_LIVE_GENERATION", False)
     launcher = client.get("/").text
     assert 'value="reference"' in launcher
+    assert "The Widow's Ruby · authored investigation" in launcher
     assert all(f'value="offline/{item}"' in launcher for item in GOLD)
     assert 'value="generated"' not in launcher
     monkeypatch.setattr(application, "V2_LIVE_GENERATION", True)
-    assert 'value="generated"' in client.get("/").text
+    launcher = client.get("/").text
+    assert 'value="generated">AI mystery generation · experimental (live)</option>' in launcher
+    assert 'value="replay"' not in launcher
+
+
+def test_launcher_distinguishes_accepted_replay_from_live_generation(monkeypatch):
+    client = TestClient(application.app)
+    monkeypatch.setattr(application, "V2_LIVE_GENERATION", True)
+    monkeypatch.setenv("ALIBI_V2_PREGENERATED_PATH", "/tmp/accepted-case.json")
+    monkeypatch.setattr(playtest, "accepted_replay_available", lambda path: True)
+    launcher = client.get("/").text
+    assert 'value="replay">Accepted generated case replay · no live generation</option>' in launcher
+    assert 'value="generated"' not in launcher
+
+    monkeypatch.setattr(playtest, "accepted_replay_available", lambda path: False)
+    launcher = client.get("/").text
+    assert 'value="replay" disabled>Accepted generated case replay unavailable</option>' in launcher
+    assert 'value="generated"' not in launcher
 
 
 def test_offline_router_never_constructs_live_generator(monkeypatch):
