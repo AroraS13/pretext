@@ -199,3 +199,54 @@
   .vi-dialogue { border-inline-start: 0; border-block-start: 3px solid var(--vi-light); }
   .vi-room .vi-actions button { flex: 1 1 11rem; }
 }
+
+.vi-layout {
+  display: grid;
+  grid-template-columns: minmax(13rem, 1fr) minmax(0, 3fr);
+  gap: .9rem;
+  align-items: start;
+}
+
+.vi-conversation { display: grid; min-width: 0; gap: .9rem; }
+
+.vi-sidebar {
+  position: sticky;
+  top: .75rem;
+  min-width: 0;
+  max-height: calc(100vh - 1.5rem);
+  overflow: auto;
+  padding: .7rem;
+  border: 1px solid var(--vi-line);
+  background: var(--vi-night);
+  scrollbar-color: var(--vi-line) var(--vi-night);
+}
+
+.vi-notebook > summary { color: var(--vi-brass); font-weight: 650; }
+.vi-book-section { margin-top: .65rem; }
+.vi-room .vi-book-section h3 { color: var(--vi-muted); font: 650 .85rem/1.4 system-ui, sans-serif; }
+.vi-book-section ol { padding-inline-start: 1.25rem; }
+.vi-book-section ul { list-style: none; padding: 0; }
+.vi-book-section li { margin-top: .45rem; }
+.vi-book-record { padding-block: .25rem; border-top: 1px solid var(--vi-line); }
+.vi-book-title { font-size: .87rem; }
+.vi-book-snippet, .vi-book-copy, .vi-book-note { color: var(--vi-muted); font-size: .8rem; }
+.vi-book-snippet {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.vi-book-record[open] .vi-book-snippet { display: none; }
+.vi-book-copy, .vi-book-note { white-space: pre-wrap; }
+.vi-room .vi-book-note { margin-top: .25rem; border-inline-start: 2px solid var(--vi-line); padding-inline-start: .45rem; }
+
+.vi-event-feedback:empty { margin: 0; }
+.vi-event-feedback:not(:empty) { padding: .55rem .7rem; border: 1px solid var(--vi-line); }
+.vi-event-feedback[data-kind="pending"], .vi-event-feedback[data-kind="accepted"] { color: var(--vi-brass); }
+.vi-event-feedback[data-kind="insufficient"], .vi-event-feedback[data-kind="retry"] { color: #f3bda8; }
+.vi-event-retry { justify-self: start; }
+
+@media (max-width: 54rem) {
+  .vi-layout { grid-template-columns: minmax(0, 1fr); }
+  .vi-sidebar { position: static; max-height: none; }
+}
