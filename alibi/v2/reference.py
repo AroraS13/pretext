@@ -1,6 +1,6 @@
 """Server-only handcrafted case. Review walkthrough lives under tests/fixtures/v2."""
 from alibi.v2.contracts import (
-    CaseDefinition, Character, Checkpoint, Choice, Claim, Crime, EventOption, Evidence, Gate,
+    BackgroundFact, CaseDefinition, Character, Checkpoint, Choice, Claim, Crime, EventOption, Evidence, Gate,
     Knowledge, LedgerEvent, Phrase, ProofGroup, Puzzle, Room, Rule, Theory,
 )
 from alibi.v2 import reference_presentation as presentation
@@ -232,6 +232,12 @@ def _reference_facts() -> CaseDefinition:
                 relationships={"collector": "You have borrowed from her family’s collection for years.",
                                "investor": "His recommendation opened doors for you. Lately he has expected more in return.",
                                "butler": "Wells knows the manor’s old records better than anyone."},
+                speakable_facts=(
+                    BackgroundFact(text="I took the 9:06 p.m. photograph of the original ruby under the glass. "
+                                        "The original's clasp had one silver repair link.", requires=("opening_plate",)),
+                    BackgroundFact(text="After the slides I found a glass copy under the glass. Its clasp links "
+                                        "were all gold-coloured and the wax was intact.", requires=("display_case",)),
+                ),
                 phrases=(Phrase(id="pause", text="You’re entitled to an answer."),
                          Phrase(id="deflect", text="Show me what you’re working from.")),
                 claims=(
@@ -287,6 +293,7 @@ def _reference_facts() -> CaseDefinition:
                 relationships={"collector": "You drove both Ashford girls when they lived here.",
                                "curator": "You know how hard it is for him to refuse Mr Mercer.",
                                "player": "You were glad to see someone from the family working with the papers again."},
+                speakable_facts=(BackgroundFact(text="I handed you an envelope in the library before the slides."),),
                 phrases=(Phrase(id="pause", text="I remember that night very well."),
                          Phrase(id="deflect", text="I’ll answer for what was in my hands.")),
                 claims=(
@@ -314,6 +321,8 @@ def _reference_facts() -> CaseDefinition:
                 relationships={"curator": "You put him forward for his post. You still count on him to give you an honest opinion.",
                                "collector": "Your parents used to settle disputes without telling either of you what was agreed.",
                                "player": "You needed someone to record the sale prices with you. You knew this guest had a reason to be careful."},
+                speakable_facts=(BackgroundFact(text="We were both at the recorder in the music room from the first "
+                                                    "bell to the second. Your chair faced the list; mine faced the study door."),),
                 phrases=(Phrase(id="pause", text="I thought we’d leave that in the family."),
                          Phrase(id="deflect", text="I’d like to be sure we’re discussing the same thing.")),
                 claims=(

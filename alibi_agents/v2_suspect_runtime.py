@@ -16,6 +16,7 @@ from agents.retry import ModelRetrySettings
 from pydantic import BaseModel, ValidationError
 
 from alibi.v2.contracts import InterviewFailure, InterviewRuntimeError, InterviewUsage
+from alibi.v2.interview_budget import active_budget
 from alibi_agents.model import MODEL_TIMEOUT_ERRORS, model_for
 
 Context = TypeVar("Context", bound=BaseModel)
@@ -43,7 +44,8 @@ async def run_structured(
     max_output_tokens: int,
 ) -> Output:
     started = monotonic()
-    usage = None
+    budget = active_budget.get()
+    measured = None
     try:
         selected_model, settings = model_for("suspect", model=model)
         settings.max_tokens = max_output_tokens
@@ -55,23 +57,28 @@ async def run_structured(
             "max_retries": 0,
         }
         agent = template.clone(model=selected_model, model_settings=settings)
+        packet = context.model_dump_json()
+        if budget is not None:
+            budget.reserve(max_output_tokens)
         result = await asyncio.wait_for(
             Runner.run(
                 agent,
-                context.model_dump_json(),
+                packet,
                 context=context,
                 max_turns=1,
                 run_config=RunConfig(tracing_disabled=True, trace_include_sensitive_data=False),
             ),
             timeout=timeout,
         )
-        usage = numeric_usage(result.context_wrapper.usage)
+        measured = result.context_wrapper.usage
         output = output_type.model_validate(result.final_output)
+    except InterviewRuntimeError as error:
+        failure = error.failure
     except Exception as error:
         # The SDK exception can contain the full input and output. Extract only
         # numeric usage from completed responses. Cancellation must propagate.
         if isinstance(error, AgentsException) and error.run_data is not None and error.run_data.raw_responses:
-            usage = numeric_usage(error.run_data.context_wrapper.usage)
+            measured = error.run_data.context_wrapper.usage
         if isinstance(error, MODEL_TIMEOUT_ERRORS):
             code = "timeout"
         elif isinstance(error, OutputGuardrailTripwireTriggered):
@@ -82,8 +89,18 @@ async def run_structured(
             code = "invalid_output"
         else:
             code = "unavailable"
-        failure = InterviewFailure(code=code, usage=usage)
+        failure = InterviewFailure(code=code, usage=numeric_usage(measured) if measured is not None else None)
     else:
+        failure = None
+
+    usage = numeric_usage(measured) if measured is not None else None
+    if budget is not None and usage is not None:
+        try:
+            budget.settle(max_output_tokens, usage, measured.total_tokens)
+        except InterviewRuntimeError as error:
+            failure = error.failure
+
+    if failure is None:
         logger.info(
             "v2_agent stage=%s status=completed elapsed_ms=%d requests=%d input_tokens=%d output_tokens=%d",
             stage, round((monotonic() - started) * 1000),
@@ -91,12 +108,9 @@ async def run_structured(
         )
         return output
 
-    # Interview failures are logged by the router. The director router reports
-    # only a skipped checkpoint, so retain the structured diagnostic here.
-    if stage == "director":
-        logger.warning(
-            "v2_agent stage=%s code=%s elapsed_ms=%d usage=%s",
-            stage, failure.code, round((monotonic() - started) * 1000),
-            usage.model_dump() if usage is not None else None,
-        )
+    logger.warning(
+        "v2_agent stage=%s code=%s elapsed_ms=%d usage=%s",
+        stage, failure.code, round((monotonic() - started) * 1000),
+        usage.model_dump() if usage is not None else None,
+    )
     raise InterviewRuntimeError(failure)

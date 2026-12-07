@@ -99,6 +99,13 @@ class Phrase(Model):
     text: str
 
 
+class BackgroundFact(Model):
+    """Speakable own history, without a claim ID or any effect on proof."""
+
+    text: DialogueText
+    requires: tuple[ID, ...] = ()
+
+
 class Knowledge(Model):
     suspect_id: SuspectID
     objective: str
@@ -106,6 +113,7 @@ class Knowledge(Model):
     concern: str
     phrases: tuple[Phrase, ...] = Field(max_length=12)
     claims: tuple[Claim, ...] = Field(max_length=12)
+    speakable_facts: tuple[BackgroundFact, ...] = Field(default=(), max_length=12)
 
 
 class Rule(Model):
@@ -307,6 +315,7 @@ class ClaimLine(Model):
     topic: ID
     text: str
     kind: Literal["observation", "cover_story", "admission", "belief"]
+    available_from_casebook: bool = False
 
 
 class SuspectContext(Model):
@@ -321,6 +330,7 @@ class SuspectContext(Model):
     phrases: tuple[Phrase, ...]
     own_claims: tuple[PublicClaim, ...]
     history: tuple[InterviewTurn, ...]
+    background: tuple[DialogueText, ...] = ()
 
 
 class DialogueSegment(Model):
@@ -357,6 +367,7 @@ class WordingReview(Model):
     own_claims: tuple[PublicClaim, ...]
     presented_evidence: tuple[PublicEvidence, ...]
     presented_claims: tuple[PublicClaim, ...]
+    background: tuple[DialogueText, ...] = ()
 
 
 WordingRejection = Literal[

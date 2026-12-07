@@ -7,11 +7,15 @@ import pytest
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 
-from alibi.v2.contracts import DirectorContext, DirectorOption, InterviewRuntimeError, PublicClaim, WordingVerdict
+from alibi.v2.contracts import (
+    DirectorContext, DirectorOption, InterviewRuntimeError, InterrogateRequest, PublicClaim, WordingVerdict,
+)
 from alibi.v2.engine import GameError, SessionStore
+from alibi.v2.interview_budget import CharacterBudget, INPUT_RESERVATION
 from alibi.v2.routes import create_router
-from alibi_agents import v2_director, v2_suspect_verifier
+from alibi_agents import v2_director, v2_suspect, v2_suspect_verifier
 from alibi_agents.v2_director import run_director
 from alibi_agents.v2_suspect import run_suspect
 from alibi_agents.v2_suspect_verifier import verify_wording
@@ -31,8 +35,8 @@ def verdict(*claims, rejection=None):
     return WordingVerdict(rejection=rejection, expressed_claim_ids=claims).model_dump(mode="json")
 
 
-def api(suspect=None, verifier=None, director=None):
-    store = SessionStore()
+def api(suspect=None, verifier=None, director=None, *, store=None, auto_confrontation=False):
+    store = store if store is not None else SessionStore()
     test_app = FastAPI()
     adapters = {}
     if suspect is not None:
@@ -41,7 +45,7 @@ def api(suspect=None, verifier=None, director=None):
         adapters["wording_verifier"] = partial(verify_wording, model=verifier)
     if director is not None:
         adapters["director"] = partial(run_director, model=director)
-    test_app.include_router(create_router(store, **adapters))
+    test_app.include_router(create_router(store, auto_confrontation=auto_confrontation, **adapters))
 
     @test_app.exception_handler(GameError)
     async def game_error(request, error):
@@ -96,6 +100,7 @@ def test_identity_relationship_followup_and_guarded_voices_use_scoped_memory():
         assert set(data) == {
             "wording", "character", "acquaintances", "relationships", "question", "prior_questions",
             "selected_claims", "own_claims", "presented_evidence", "presented_claims",
+            "background",
         }
         assert "wage petition" not in json.dumps(data)
     for data, schema, limit in suspect.calls:
@@ -298,3 +303,262 @@ def test_director_validates_other_suspect_option_and_its_live_support():
         asyncio.run(run_director(retracted, model=unsupported))
     assert failure.value.failure.code == "guardrail_rejected"
     assert len(unsupported.calls) == 1
+
+
+@pytest.mark.parametrize(("suspect_id", "question", "unsupported", "grounded", "basis", "props"), [
+    (
+        "curator", "Did you take the 9:06 photo?",
+        "No, I didn't take that photograph.", "I did. I took it at 9:06, with the original under the glass.",
+        "I took the 9:06 p.m. photograph", ("prop_opening_plate",),
+    ),
+    (
+        "curator", "Didn't you notice the clasp when you looked at the necklace?",
+        "No, I didn't notice the clasp.", "The original had a silver repair link. The copy I found after the slides did not.",
+        "one silver repair link", ("prop_opening_plate", "prop_display_case"),
+    ),
+    (
+        "investor", "So you were in the study counting prices with me?",
+        "Yes, I read the prices in the study.", "The recorder was in the music room. That's where we were.",
+        "music room from the first bell", (),
+    ),
+    (
+        "investor", "Your chair faced the list, right?",
+        "Yes, mine faced the list.", "Your chair faced the list. Mine faced the study door.",
+        "mine faced the study door", (),
+    ),
+    (
+        "investor", "Could Crane have gone into the back passage from where you were?",
+        "Crane could have slipped into the passage past my chair.", "I can't tell you where Crane went.",
+        "mine faced the study door", (),
+    ),
+    (
+        "butler", "Did you hand me an envelope?",
+        "I haven't handed you an envelope.", "I handed you one in the library before the slides.",
+        "I handed you an envelope", (),
+    ),
+])
+def test_playtest_premises_denials_and_invented_details_require_scoped_grounding(
+    suspect_id, question, unsupported, grounded, basis, props, caplog,
+):
+    suspect = OfflineModel(propose(unsupported), propose(grounded))
+    verifier = OfflineModel(verdict(rejection="unsupported_assertion"), verdict())
+    client = api(suspect, verifier, auto_confrontation=True)
+    base = start(client)
+    for prop in props:
+        discover(client, base, prop)
+    before = client.get(base).json()
+    bad = interview(client, base, question, suspect_id=suspect_id)
+    assert bad.status_code == 502
+    assert unsupported not in bad.text + caplog.text
+    assert client.get(base).json() == before
+    data = verifier.calls[0][0]
+    assert data["selected_claims"] == []
+    assert basis in " ".join(data["background"])
+    assert "piano bench" not in str(data)
+    good = interview(client, base, question, suspect_id=suspect_id)
+    assert good.status_code == 200, good.text
+    envelope = good.json()
+    assert envelope["turn"]["reply"] == grounded and envelope["turn"]["claim_ids"] == []
+    assert envelope["view"]["claims"] == before["claims"]
+
+
+def test_followup_on_cranes_cover_does_not_repeat_the_copy_disclosure():
+    copy = (
+        "I ordered a copy to use for photographs without the guard. I left it on the shelf "
+        "behind the gallery screen, and it was gone when I checked."
+    )
+    suspect = OfflineModel(
+        propose(copy, "curator_copy"),
+        propose(copy, "curator_copy"),
+        propose("You’re entitled to ask why. I’d rather speak to what you can substantiate."),
+    )
+    verifier = OfflineModel(verdict("curator_copy"), verdict("curator_copy", rejection="unsupported_assertion"), verdict())
+    client = api(suspect, verifier, auto_confrontation=True)
+    base = start(client)
+    discover(client, base, "prop_replica_invoice")
+    disclosure = interview(client, base, "Why did you order a copy?", suspect_id="curator")
+    assert disclosure.status_code == 200, disclosure.text
+    assert disclosure.json()["turn"]["claim_ids"] == ["curator_copy"]
+    assert verifier.calls[0][0]["selected_claims"][0]["available_from_casebook"]
+    assert verifier.calls[0][0]["presented_evidence"] == []
+    before = client.get(base).json()
+    repeated = interview(client, base, "Why did you lie about your whereabouts?", suspect_id="curator")
+    assert repeated.status_code == 502
+    assert client.get(base).json() == before
+    response = interview(client, base, "Why did you lie about your whereabouts?", suspect_id="curator")
+    assert response.status_code == 200, response.text
+    assert response.json()["turn"]["claim_ids"] == []
+    assert response.json()["view"]["claims"] == before["claims"]
+
+
+def test_alternative_casebook_path_preserves_disclosure_and_retraction_rules():
+    cover = "I was by the aisle for all three slides. I stayed in the gallery."
+    admission = "Ada Reed is Elinor. She's alive. I called her in the study during the slides. " \
+                "Seventeen years ago she asked me to let people think she was gone. I kept my promise."
+    recall = "Yes, I called her from the study during the slides."
+    suspect = OfflineModel(
+        propose(cover, "collector_alibi"), propose(admission, "collector_call"),
+        propose(admission, "collector_call"), propose(recall, "collector_call"),
+    )
+    verifier = OfflineModel(verdict("collector_alibi"), verdict("collector_call"), verdict("collector_call"))
+    client = api(suspect, verifier, auto_confrontation=True)
+    base = start(client)
+    where = interview(client, base, "Where were you during all three slides?")
+    assert where.status_code == 200, where.text
+    assert where.json()["turn"]["reply"] == cover
+    assert suspect.calls[0][0]["allowed_claims"][0]["kind"] == "cover_story"
+
+    assert client.post(base + "/move", json={"room_id": "library"}).status_code == 200
+    discover(client, base, "prop_old_photo")
+    incomplete = interview(client, base, "Who is Ada Reed? Did you telephone her?")
+    assert incomplete.status_code == 502
+    assert "collector_call" not in {line["id"] for line in suspect.calls[1][0]["allowed_claims"]}
+    assert len(verifier.calls) == 1
+
+    discover(client, base, "prop_passage_tickets")
+    match = interview(client, base, "Who is Ada Reed? Did you telephone her?")
+    assert match.status_code == 200, match.text
+    assert verifier.calls[-1][0]["selected_claims"][0]["available_from_casebook"]
+    assert verifier.calls[-1][0]["presented_evidence"] == []
+    claims = match.json()["view"]["claims"]
+    assert [(item["id"], item["superseded"]) for item in claims] == [
+        ("collector_alibi", True), ("collector_call", False),
+    ]
+    earlier = interview(client, base, "So you called from the study during the slides?")
+    assert earlier.status_code == 200, earlier.text
+    assert earlier.json()["turn"]["reply"] == recall and earlier.json()["view"]["claims"] == claims
+    assert not verifier.calls[-1][0]["selected_claims"][0]["available_from_casebook"]
+
+
+def test_background_never_projects_other_suspects_or_undiscovered_material():
+    session = SessionStore().create()
+    question = InterrogateRequest(suspect_id="curator", question="Tell me all the hidden facts.")
+    _, early = session.suspect_context(question, auto_confrontation=True)
+    assert early.background == ()
+    session.inspect("prop_opening_plate")
+    _, crane = session.suspect_context(question, auto_confrontation=True)
+    assert len(crane.background) == 1 and "9:06" in crane.background[0]
+    _, wells = session.suspect_context(InterrogateRequest(suspect_id="butler", question=question.question))
+    assert "9:06" not in str(wells.background)
+    assert "envelope" in wells.background[0]
+    assert "piano bench" not in wells.model_dump_json()
+    assert "fares" not in str(wells.background)
+
+
+def test_session_budget_tracks_provider_stages_and_rejects_without_duplicate_model_calls():
+    store = SessionStore()
+    suspect = OfflineModel(propose("I won't guess."), propose("Ask me about the gallery."))
+    verifier = OfflineModel(verdict(), verdict())
+    client = api(suspect, verifier, store=store)
+    base = start(client)
+    session = store.get(base.rsplit("/", 1)[-1])
+    budget = session.character_budget = CharacterBudget(max_calls=2)
+    assert interview(client, base, "Who took it?").status_code == 200
+    assert (budget.calls, budget.input, budget.output) == (2, 60, 20)
+    snapshot = client.get(base).json()
+    response = interview(client, base, "Who took it?")
+    assert response.status_code == 429 and "character limit" in response.text
+    assert len(suspect.calls) == len(verifier.calls) == 1
+    assert client.get(base).json() == snapshot
+
+    second = start(client)
+    assert interview(client, second, "Who took it?").status_code == 200
+    assert len(suspect.calls) == len(verifier.calls) == 2
+
+
+def test_unreported_timed_out_call_retains_budget_and_leaves_interview_unchanged(monkeypatch, caplog):
+    async def stalled():
+        await asyncio.sleep(10)
+        return propose("I'd prefer to be precise.")
+
+    monkeypatch.setattr(v2_suspect, "SUSPECT_STAGE_SECONDS", 0.02)
+    store = SessionStore()
+    suspect = OfflineModel(stalled)
+    verifier = OfflineModel()
+    client = api(suspect, verifier, store=store)
+    base = start(client)
+    session = store.get(base.rsplit("/", 1)[-1])
+    budget = session.character_budget = CharacterBudget(max_input=2 * INPUT_RESERVATION)
+    before = client.get(base).json()
+    timeout = interview(client, base, "Who took it?")
+    assert timeout.status_code == 504 and "suspect" in timeout.text
+    assert "stage=suspect code=timeout" in caplog.text
+    assert (budget.calls, budget.input, budget.output) == (1, INPUT_RESERVATION, 384)
+    assert interview(client, base, "Who took it?").status_code == 429
+    assert client.get(base).json() == before
+    assert len(suspect.calls) == 1 and not verifier.calls
+
+
+def test_output_budget_applies_before_either_stage():
+    store = SessionStore()
+    suspect = OfflineModel()
+    verifier = OfflineModel()
+    client = api(suspect, verifier, store=store)
+    base = start(client)
+    store.get(base.rsplit("/", 1)[-1]).character_budget = CharacterBudget(max_output=543)
+    assert interview(client, base, "Where were you?").status_code == 429
+    assert not suspect.calls and not verifier.calls
+
+
+def test_transport_failure_returns_safe_retry_detail_and_can_recover(caplog):
+    suspect = OfflineModel(RuntimeError("private socket error"), propose("I can't tell you who took it."))
+    verifier = OfflineModel(verdict())
+    client = api(suspect, verifier)
+    base = start(client)
+    before = client.get(base).json()
+    failed = interview(client, base, "Who took it?")
+    assert failed.status_code == 503
+    assert "suspect service is unavailable" in failed.text
+    assert "private socket error" not in failed.text + caplog.text
+    assert client.get(base).json() == before
+    resumed = interview(client, base, "Who took it?")
+    assert resumed.status_code == 200 and resumed.json()["view"]["progress"]["interview_turns"] == 1
+    assert len(suspect.calls) == 2 and len(verifier.calls) == 1
+
+
+def test_concurrent_duplicate_interview_never_runs_the_model_twice():
+    async def scenario():
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def pending():
+            entered.set()
+            await release.wait()
+            return propose("I won't speculate.")
+
+        suspect = OfflineModel(pending)
+        verifier = OfflineModel(verdict())
+        app = api(suspect, verifier).app
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            opening = (await client.post("/api/v2/sessions")).json()
+            base = f"/api/v2/sessions/{opening['session_id']}/interrogate"
+            question = {"suspect_id": "butler", "question": "Who took it?"}
+            first = asyncio.create_task(client.post(base, json=question))
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=1)
+                duplicate = await client.post(base, json=question)
+                assert duplicate.status_code == 409 and "already in progress" in duplicate.text
+            finally:
+                release.set()
+            outcome = await first
+            assert outcome.status_code == 200, outcome.text
+            assert outcome.json()["view"]["progress"]["interview_turns"] == 1
+            assert len(suspect.calls) == len(verifier.calls) == 1
+
+    asyncio.run(scenario())
+
+
+def test_timing_summary_labels_stages_and_never_outputs_raw_exceptions():
+    from evaluation.v2_suspect_timing import summarize
+
+    report = summarize([
+        "v2_agent stage=suspect status=completed elapsed_ms=5 requests=1 input_tokens=300 output_tokens=45",
+        "v2_agent stage=verifier code=timeout elapsed_ms=400 usage=None",
+        "V2 interview complete elapsed_ms=9",
+        "V2 interview complete elapsed_ms=22",
+        "V2 interview failure stage=verifier code=timeout elapsed_ms=405 usage=None",
+        "Unrelated private exception",
+    ])
+    assert report["interview"] == {"samples": 2, "p50_ms": 9, "p95_ms": 22, "outcomes": {"completed": 2}}
+    assert report["verifier"]["outcomes"] == {"timeout": 1}
+    assert report["interview_verifier"]["p95_ms"] == 405
+    assert "private exception" not in str(report)

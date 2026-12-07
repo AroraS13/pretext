@@ -105,6 +105,8 @@ def validate_case(case: CaseDefinition) -> None:
         require(all(code not in clue.text for clue in evidence.values()) and code not in puzzle.hint,
                 "Puzzle solution appears verbatim in a clue or hint")
     for profile in knowledge.values():
+        require(all(set(fact.requires) <= refs for fact in profile.speakable_facts),
+                "Unknown background fact prerequisites")
         phrases = indexed(profile.phrases)
         require("deflect" in phrases and profile.claims, "Each suspect needs a safe deflection and claims")
         own_cover = {claim.id for claim in profile.claims if claim.kind == "cover_story"}

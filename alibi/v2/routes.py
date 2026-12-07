@@ -7,6 +7,7 @@ from time import monotonic
 from fastapi import APIRouter, HTTPException
 from pydantic import ValidationError
 
+from alibi.v2.interview_budget import meter_characters
 from alibi.v2.contracts import (
     Casebook, CaseDefinition, DirectorDecision, DirectorRunner, EventResponseRequest,
     GameView, GenerationOutcome, Generator, HintRequest, HintResponse, InspectRequest, InterviewFailure,
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 SUSPECT_TIMEOUT = 15
 DIRECTOR_TIMEOUT = 10
 GENERATOR_TIMEOUT = 75
+CHARACTER_LIMIT_DETAIL = "This case has reached its live character limit. Keep investigating or start a new case."
 
 
 async def run_interview_stage(runtime, context, output_type):
@@ -40,6 +42,7 @@ async def run_interview_stage(runtime, context, output_type):
 def create_router(store: SessionStore, *, generator: Generator = starter_fallback,
                   suspect: SuspectRunner = scripted_suspect, director: DirectorRunner = scripted_director,
                   wording_verifier: WordingVerifier | None = None,
+                  auto_confrontation: bool = False,
                   offline_cases: Mapping[str, Callable[[], CaseDefinition]] | None = None) -> APIRouter:
     router = APIRouter(prefix="/api/v2/sessions")
     modes = {
@@ -53,9 +56,10 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
             return
         decision = DirectorDecision()
         try:
-            decision = DirectorDecision.model_validate(
-                await asyncio.wait_for(director(ticket.context.model_copy(deep=True)), DIRECTOR_TIMEOUT)
-            )
+            with meter_characters(session.character_budget):
+                decision = DirectorDecision.model_validate(
+                    await asyncio.wait_for(director(ticket.context.model_copy(deep=True)), DIRECTOR_TIMEOUT)
+                )
         except Exception:
             logger.warning("V2 director unavailable; checkpoint skipped")
         finally:
@@ -116,7 +120,20 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
     @router.post("/{session_id}/interrogate", response_model=InterrogateResponse)
     async def interrogate(session_id: str, request: InterrogateRequest):
         session = store.get(session_id)
-        revision, context = session.suspect_context(request)
+        admission = session.character_budget.begin_interview(metered=suspect is not scripted_suspect)
+        if admission != "admitted":
+            logger.info("V2 interview failure stage=admission code=%s elapsed_ms=0 usage=None", admission)
+            if admission == "busy":
+                raise HTTPException(409, "An interview is already in progress. Wait for it to finish before trying again.")
+            raise HTTPException(429, CHARACTER_LIMIT_DETAIL)
+        try:
+            with meter_characters(session.character_budget):
+                return await complete_interview(session, request)
+        finally:
+            session.character_budget.end_interview()
+
+    async def complete_interview(session: GameSession, request: InterrogateRequest) -> InterrogateResponse:
+        revision, context = session.suspect_context(request, auto_confrontation=auto_confrontation)
         started = monotonic()
         stage = "runner"
 
@@ -131,6 +148,7 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
             stage = "validation"
             return await session.review_and_apply_decision(
                 request, decision, revision, review_wording if wording_verifier is not None else None,
+                auto_confrontation=auto_confrontation,
             )
 
         try:
@@ -150,8 +168,21 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
                 usage.model_dump() if usage is not None else None,
             )
             if code == "timeout":
-                raise HTTPException(504, "The interview timed out. Please try again.") from None
+                message = "The reply check timed out." if stage == "verifier" else "The suspect took too long to answer."
+                raise HTTPException(504, message + " Please try again.") from None
+            if code == "budget_exhausted":
+                raise HTTPException(429, CHARACTER_LIMIT_DETAIL) from None
+            if code == "unavailable":
+                message = "The reply check is unavailable." if stage == "verifier" else "The suspect service is unavailable."
+                raise HTTPException(503, message + " Please try again.") from None
             raise HTTPException(502, "The suspect’s reply could not be verified. Please try again.") from None
+        except GameError:
+            logger.info(
+                "V2 interview failure stage=%s code=stale elapsed_ms=%d usage=None",
+                stage, round((monotonic() - started) * 1000),
+            )
+            raise
+        logger.info("V2 interview complete elapsed_ms=%d", round((monotonic() - started) * 1000))
         if recorded:
             await direct(session)
         return InterrogateResponse(turn=turn, view=session.view())
