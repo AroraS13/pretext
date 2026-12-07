@@ -13,13 +13,49 @@ from evaluation.v2_narrative_fixtures import mock_narrative_verdict, review_step
 
 GUESTS = [
     {"id": "curator", "role_at_gathering": "keeps the records for the committee", "relationship_to": "investor",
-     "relationship": "used to keep accounts for", "private_concern": "keep the meeting from turning into a public quarrel"},
+     "relationship": "used to keep accounts for", "relationship_opinion": "I still trust his judgment, though lately I think he expects too much.",
+     "other_relationships": [
+         {"target_id": "collector", "relationship": "have borrowed pieces from", "opinion": "I admire her patience with family inventories."},
+         {"target_id": "butler", "relationship": "rely on", "opinion": "I trust his memory, but do not assume he agrees with me."},
+     ], "voice": "Speak with careful precision and a trace of dry humor.",
+     "public_background": [
+         "I began in a municipal archive before joining the manor committee.",
+         "I like a catalogue entry to have a named source.",
+         "I have spent years learning how to care for objects without hiding their history.",
+     ], "private_concern": "keep the meeting from turning into a public quarrel"},
     {"id": "collector", "role_at_gathering": "represents the proposed donors", "relationship_to": "curator",
-     "relationship": "shares responsibility for the inventory with", "private_concern": "avoid speaking for the donors on your own"},
+    "relationship": "share responsibility for the inventory with", "relationship_opinion": "I remember how eager he was to earn his post, and I think that pressure still shows.",
+     "other_relationships": [
+         {"target_id": "butler", "relationship": "has trusted with family errands", "opinion": "I trust him to keep a confidence."},
+         {"target_id": "investor", "relationship": "knows through our parents", "opinion": "I think he is too eager to settle old business."},
+     ], "voice": "Speak quietly and directly, with dry reserve.",
+     "public_background": [
+         "I grew up around private collections and careful inventories.",
+         "I have helped settle family property questions before.",
+         "I collect objects for their local history, not just their price.",
+     ], "private_concern": "avoid speaking for the donors on your own"},
     {"id": "butler", "role_at_gathering": "arranged for the records to be brought out", "relationship_to": "collector",
-     "relationship": "has promised a favor to", "private_concern": "leave your own affairs out of the meeting"},
+     "relationship": "have promised a favor to", "relationship_opinion": "I have long respected how she keeps faith with her family.",
+     "other_relationships": [
+         {"target_id": "curator", "relationship": "have watched", "opinion": "I think it is hard for him to refuse his employer."},
+         {"target_id": "investor", "relationship": "have worked with", "opinion": "I keep my dealings with him proper and brief."},
+     ], "voice": "Speak plainly, patiently, and with practical precision.",
+     "public_background": [
+         "I have worked at Blackwood long enough to remember how the rooms are used.",
+         "I keep practical notes so anyone can find what the household needs.",
+         "I have looked after the guest book through several changes of staff.",
+     ], "private_concern": "leave your own affairs out of the meeting"},
     {"id": "investor", "role_at_gathering": "speaks for the committee that must sign the agreement", "relationship_to": "butler",
-     "relationship": "asks for advice from", "private_concern": "keep everyone focused on the agreement"},
+     "relationship": "asks for advice from", "relationship_opinion": "I trust his account of the house, though I seldom ask what he keeps to himself.",
+     "other_relationships": [
+         {"target_id": "curator", "relationship": "have recommended", "opinion": "I still expect him to give me an honest opinion."},
+         {"target_id": "collector", "relationship": "knows through our parents", "opinion": "I think she is careful with her family business."},
+     ], "voice": "Speak with courteous briskness; distinguish firsthand knowledge from family hearsay.",
+     "public_background": [
+         "I was raised around the agreements my family signed.",
+         "I prefer written terms to recollections.",
+         "I have spent years arranging purchases and keeping their records.",
+     ], "private_concern": "keep everyone focused on the agreement"},
 ]
 
 DRAFTS = (

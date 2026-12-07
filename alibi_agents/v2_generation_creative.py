@@ -32,41 +32,112 @@ def sentence_start(fragment: str) -> str:
     return fragment[0].upper() + fragment[1:]
 
 
+def _legacy_dossiers(draft: MysteryDraft) -> bool:
+    return all(all(value is None for value in (
+        guest.relationship_opinion, guest.other_relationships, guest.voice, guest.public_background,
+    )) for guest in draft.guests)
+
+
+def _sentence(fragment: str) -> str:
+    return fragment if fragment.endswith((".", "!", "?")) else f"{fragment}."
+
+
+def creative_relationships(draft: MysteryDraft):
+    """Project all authored relationships while retaining the old checkpoint shape."""
+    names = {ident: name for ident, name, _ in CHARACTERS}
+    legacy = _legacy_dossiers(draft)
+    result = {}
+    for guest in draft.guests:
+        if legacy:
+            result[guest.id] = {
+                guest.relationship_to: f"{names[guest.id]} {guest.relationship} {names[guest.relationship_to]}."
+            }
+            continue
+        relationships = [(guest.relationship_to, guest.relationship, guest.relationship_opinion)]
+        relationships.extend((item.target_id, item.relationship, item.opinion)
+                             for item in guest.other_relationships or ())
+        result[guest.id] = {
+            target: f"I {relationship} {names[target]}. {_sentence(opinion or '')}"
+            for target, relationship, opinion in relationships
+        }
+    return result
+
+
 def creative_background(draft: MysteryDraft):
     """Project public architect fields and individually scoped compiler facts."""
     culprit, rival, observer, partner = cast(draft)
     names = {ident: name for ident, name, _ in CHARACTERS}
+    if _legacy_dossiers(draft):
+        followups = {
+            rival: BackgroundFact(text=f"{names[rival]} waited at the library hatch with the parcel.",
+                                 requires=("parcel_account",)),
+            observer: BackgroundFact(
+                text=f"{names[observer]} signed the switchboard slip at the study desk at the second bell.",
+                requires=("desk_record",),
+            ),
+            partner: BackgroundFact(
+                text=f"{names[partner]} and the investigator were taking inventory in the music room at the second bell.",
+                requires=("bell_register",),
+            ),
+            culprit: BackgroundFact(
+                text="The comparison notice requires the guests to postpone the decision if the original is unavailable.",
+                requires=("decision_notice",),
+            ),
+        }
+        professions = {ident: role.lower() for ident, _, role in CHARACTERS}
+        return {guest.id: (
+            BackgroundFact(text=f"{names[guest.id]} is the {professions[guest.id]}."),
+            BackgroundFact(text=f"{names[guest.id]} {guest.role_at_gathering}."),
+            BackgroundFact(text=f"The guests gathered to {draft.gathering}."),
+            followups[guest.id],
+        ) for guest in draft.guests}
+
     followups = {
-        rival: BackgroundFact(text=f"{names[rival]} waited at the library hatch with the parcel.",
-                             requires=("parcel_account",)),
-        observer: BackgroundFact(
-            text=f"{names[observer]} signed the switchboard slip at the study desk at the second bell.",
-            requires=("desk_record",),
+        rival: (
+            BackgroundFact(text=f"I waited at the library hatch with the {draft.rival_parcel}.",
+                           requires=("parcel_account",)),
+            BackgroundFact(text=_sentence(draft.rival_errand), requires=("parcel_account",)),
         ),
-        partner: BackgroundFact(
-            text=f"{names[partner]} and the investigator were taking inventory in the music room at the second bell.",
-            requires=("bell_register",),
+        observer: (
+            BackgroundFact(text="I signed for the telephone connection at the study desk at the second bell.",
+                           requires=("desk_record",)),
+            BackgroundFact(text=f"From the study desk I saw {names[rival]} remain at the hatch through the call.",
+                           requires=("desk_record", "parcel_account")),
         ),
-        culprit: BackgroundFact(
-            text="The comparison notice requires the guests to postpone the decision if the original is unavailable.",
-            requires=("decision_notice",),
+        partner: (
+            BackgroundFact(text=f"I checked {draft.identifying_detail} on {draft.object_name} at the first bell.",
+                           requires=("mount_photo",)),
+            BackgroundFact(text="I took inventory with you at the music-room table at the second bell.",
+                           requires=("bell_register",)),
+        ),
+        culprit: (
+            BackgroundFact(text="The comparison notice requires the guests to postpone the decision if the original is unavailable.",
+                           requires=("decision_notice",)),
+            BackgroundFact(text=f"I asked {names[partner]} to call off the comparison.",
+                           requires=("objection_account",)),
         ),
     }
     professions = {ident: role.lower() for ident, _, role in CHARACTERS}
     return {guest.id: (
-        BackgroundFact(text=f"{names[guest.id]} is the {professions[guest.id]}."),
+        BackgroundFact(text=f"I am the {professions[guest.id]} at Blackwood Manor."),
+        *(BackgroundFact(text=_sentence(fact)) for fact in guest.public_background or ()),
         BackgroundFact(text=f"{names[guest.id]} {guest.role_at_gathering}."),
         BackgroundFact(text=f"The guests gathered to {draft.gathering}."),
-        followups[guest.id],
+        *followups[guest.id],
     ) for guest in draft.guests}
 
 
 def with_creative_grounding(case: CaseDefinition, draft: MysteryDraft) -> CaseDefinition:
     background = creative_background(draft)
+    relationships = creative_relationships(draft)
+    guests = {guest.id: guest for guest in draft.guests}
+    legacy = _legacy_dossiers(draft)
     return case.model_copy(update={"knowledge": tuple(
         profile.model_copy(update={
             "speakable_facts": background[profile.suspect_id],
-            "objective": CHARACTER_OBJECTIVE,
+            "relationships": relationships[profile.suspect_id],
+            "objective": (CHARACTER_OBJECTIVE if legacy else
+                          f"{_sentence(guests[profile.suspect_id].voice or '')} {CHARACTER_OBJECTIVE}"),
         })
         for profile in case.knowledge
     )})
@@ -82,6 +153,8 @@ def validate_creative_grounding(case: CaseDefinition, draft: MysteryDraft) -> No
     assert draft.archive_record is not None and draft.decision_consequence is not None
     assert draft.culprit_benefit is not None
     expected = creative_background(draft)
+    expected_relationships = creative_relationships(draft)
+    legacy = _legacy_dossiers(draft)
     guests = {guest.id: guest for guest in draft.guests}
     names = {ident: name for ident, name, _ in CHARACTERS}
     evidence = {item.id: item.text for item in case.evidence}
@@ -111,11 +184,21 @@ def validate_creative_grounding(case: CaseDefinition, draft: MysteryDraft) -> No
     require(len(draft.gathering.split()) >= 2, "Generated gathering needs a concrete purpose")
     for profile in case.knowledge:
         guest = guests[profile.suspect_id]
-        relationship = f"{names[guest.id]} {guest.relationship} {names[guest.relationship_to]}."
-        require(len(guest.role_at_gathering.split()) >= 2 and profile.relationships == {guest.relationship_to: relationship},
-                "Each generated suspect needs duties and an authorized relationship")
-        require(profile.speakable_facts == expected[profile.suspect_id] and profile.objective == CHARACTER_OBJECTIVE,
-                "Generated background must match authorized facts and prerequisites")
+        objective = (CHARACTER_OBJECTIVE if legacy else
+                 f"{_sentence(guest.voice or '')} {CHARACTER_OBJECTIVE}")
+        require(profile.speakable_facts == expected[profile.suspect_id] and profile.objective == objective
+            and profile.concern == guest.private_concern,
+            "Generated background must match authorized facts and prerequisites")
+        require(len(guest.role_at_gathering.split()) >= 2
+            and profile.relationships == expected_relationships[profile.suspect_id],
+            "Each generated suspect needs duties and authorized relationships")
+        if not legacy:
+            require(6 <= len(profile.speakable_facts) <= 10,
+                "Each generated dossier needs 6–10 authorized speakable facts")
+            exposed = " ".join((profile.objective, *(fact.text for fact in profile.speakable_facts),
+                    *profile.relationships.values()))
+            require(guest.private_concern.casefold() not in exposed.casefold(),
+                "Private authoring concerns must not enter speakable dossier context")
         for claim in profile.claims:
             if claim.id in DISCLOSURE_GATES:
                 observed_gates[claim.id] = claim.gates
@@ -277,6 +360,8 @@ def compile_creative(
         ident: f"{guests[ident].relationship} {names[guests[ident].relationship_to]}"
         for ident in names
     }
+    dossier_relationships = creative_relationships(draft)
+    legacy_dossiers = _legacy_dossiers(draft)
     if legacy_causality:
         reconstruction = (
             f"{names[culprit]} took {artifact} at {second}, during the second bell. "
@@ -318,8 +403,10 @@ def compile_creative(
         crime=Crime(theory=Theory(suspect_id=culprit, method_id="rear_shelf", motive_id="prevent_comparison"),
                     event_id=theft, reconstruction=reconstruction),
         knowledge=tuple(profile(
-            ident, f"During the interview, {guests[ident].private_concern}.", guests[ident].private_concern,
-            *claims[ident], relationships={guests[ident].relationship_to: f"{names[ident]} {relationships[ident]}."},
+            ident,
+            (f"During the interview, {guests[ident].private_concern}." if legacy_dossiers else
+             f"{_sentence(guests[ident].voice or '')} {CHARACTER_OBJECTIVE}"),
+            guests[ident].private_concern, *claims[ident], relationships=dossier_relationships[ident],
         ) for ident in names),
         rules=(
             Rule(requires=("desk_record", "bell_register", "passage_plan"), suspects=(culprit, rival)),
