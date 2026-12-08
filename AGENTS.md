@@ -1,9 +1,9 @@
 # Pretext coding-agent rules
 
-Read `docs/HANDOFF.md`, `docs/CONTRACTS.md`, the assigned issue(s), and the cited course reference files before changing anything. This is a small course project: finish the essential workflow, not a general game framework.
+Read the relevant [game contracts](docs/V2_CONTRACTS.md), [playtest guide](docs/V2_PLAYTEST.md), assigned issues and cited [course references](docs/COURSE_REFERENCES.md) before changing behavior. Keep changes scoped to the course project.
 
 - The student-authored `DESIGN.md` is strictly off limits. Never create, edit, rewrite or summarize it for submission. It must exist before students begin implementation.
-- Work on your assigned branch/worktree only. Observe file ownership; do not edit shared contracts, engine, case compiler, shell, or another lane without both owners approving a dedicated integration change. Report an incompatible contract rather than silently changing it.
+- Work on your assigned branch or worktree. Coordinate shared contract, engine, case compiler and shell changes with their owners. Report contract incompatibilities before changing them.
 - The course baseline is the OpenAI Agents SDK (`agents` installed package), LiteLLM `LitellmModel`, Vertex AI, FastAPI. Local code lives in `alibi_agents/` to avoid shadowing `agents`. Use the course examples in `course-reference/` locally; do not commit them. Do not import their app code at runtime or call external weather/Wikipedia/NYC APIs.
 - Default to offline tests and fake model responses. No paid/live model calls, unbounded eval runs, real cloud actions, credential changes, force pushes, merges or deployment without explicit owner authorization. Never print or commit credentials. Run small live tests only under a user-approved call/token budget.
 - All facts displayed by the game come from canonical validated data. Never send the complete case definition, private prompts, hidden evidence, correct culprit, undiscovered code, raw tool arguments, or private traces to the browser before case closure. Never trust browser-supplied evidence IDs or model-proposed actions. Do not claim a security property based on prompts alone.
