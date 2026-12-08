@@ -6,9 +6,9 @@ from pydantic import Field, StringConstraints, model_validator
 
 from alibi.v2.contracts import ID, GameView, Model
 
-Criterion = Literal["opening", "characters", "prose", "investigation", "fairness"]
+Criterion = Literal["opening", "characters", "prose", "investigation", "fairness", "causality"]
 
-NARRATIVE_RUBRIC = """Separately review the presentation under each of these five criteria:
+NARRATIVE_RUBRIC = """Separately review the presentation under each of these six criteria:
 - opening: The briefing makes the crime and the player's stake clear, gives a reason to act now,
   and puts Blackwood Manor's atmosphere and history to work in the present mystery.
 - characters: Distinct voices, believable relationships, personal stakes, and secrets give at least
@@ -23,6 +23,11 @@ NARRATIVE_RUBRIC = """Separately review the presentation under each of these fiv
 - fairness: Look for credible alternatives until corroboration, conclusions the player must draw,
   and clues with enough context even if found in a different legal order. Consider other orders
   without claiming to have played them. Flag premature certainty and deductions stated for the player.
+- causality: The physical exhibit and archive must identify the same artifact and establish a
+  specific, conflicting ownership entry. The transaction record must show what discovering the
+  discrepancy changes and what concrete benefit the culprit loses. Require documentary support for
+  each link; an objection or confession alone is not proof. Mark blocking if any link is absent,
+  contradictory, or supported only by testimony. Anchor this note to discovered evidence, never a statement.
 
 Return exactly one narrative note per criterion with the strongest concrete example you found.
 Use a verbatim excerpt and its reference: title, briefing, alibi, a room ID (name or description),
@@ -51,11 +56,14 @@ class NarrativeNote(Model):
 
 
 class NarrativeReview(Model):
-    notes: Annotated[list[NarrativeNote], Field(min_length=5, max_length=5)]
+    notes: Annotated[list[NarrativeNote], Field(min_length=5, max_length=6)]
 
     @model_validator(mode="after")
     def cover_each_criterion(self):
-        if len({note.criterion for note in self.notes}) != len(self.notes):
+        criteria = {note.criterion for note in self.notes}
+        legacy = {"opening", "characters", "prose", "investigation", "fairness"}
+        if not (criteria == legacy and len(self.notes) == 5
+                or criteria == legacy | {"causality"} and len(self.notes) == 6):
             raise ValueError("Review each narrative criterion once")
         return self
 
@@ -70,9 +78,14 @@ def review_narrative(view: GameView, review: NarrativeReview) -> NarrativeFailur
     sources.extend((person.id, person.introduction) for person in view.characters)
     sources.extend((item.id, text) for item in view.evidence for text in (item.title, item.text))
     sources.extend((item.id, item.text) for item in view.claims)
+    evidence_ids = {item.id for item in view.evidence}
     if any(not any(note.reference == ref and note.excerpt in text for ref, text in sources)
            for note in review.notes):
         return "invalid_review"
+    if any(note.criterion == "causality" and note.reference not in evidence_ids for note in review.notes):
+        return "invalid_review"
+    if not any(note.criterion == "causality" for note in review.notes):
+      return "invalid_review"
     if any(note.impact == "blocking" for note in review.notes):
         return "narrative_quality"
     return None

@@ -10,10 +10,12 @@ from pydantic import ValidationError
 
 from alibi.v2.contracts import Gate
 from alibi.v2.engine import GameSession
-from alibi.v2.validation import combination, indexed
+from alibi.v2.validation import combination, hypotheses, indexed
 from alibi_agents.v2_critic import CriticInvestigation
-from alibi_agents.v2_generation import Stage, V2Generator, review_case
+from alibi_agents.v2_generation import Stage, V2Generator, editorial_feedback, review_case
 from alibi_agents.v2_generation_case import compile_mystery
+from alibi_agents.v2_generation_creative import WHY, compile_creative, validate_creative_grounding
+from alibi_agents.v2_generation_writer import fact_packets
 from alibi_agents.v2_narrative_fidelity import FidelityFinding, FidelityVerdict, assess_fidelity
 from alibi_agents.v2_narrative_review import NarrativeNote, NarrativeReview, review_narrative
 from evaluation.generation_fake import ScriptedModel
@@ -180,6 +182,86 @@ def test_narrative_quotes_must_match_public_sources(case):
         NarrativeReview(notes=[review.notes[0]] * 5)
     with pytest.raises(ValidationError):
         NarrativeNote.model_validate(review.notes[0].model_dump() | {"impact": "blocking"})
+
+
+def test_causality_review_rejects_statement_only_support(case):
+    session = GameSession(case)
+    survey = json.loads(CriticInvestigation(session).opening())
+    review = mock_narrative_verdict(GOLD[SCENARIO].verdict(), survey).narrative
+    note = next(item for item in review.notes if item.criterion == "causality")
+    claim = next(claim for profile in case.knowledge for claim in profile.claims)
+    view = session.view().model_copy(update={"claims": (claim,)})
+    statement_only = review.model_copy(update={"notes": [
+        note.model_copy(update={"reference": claim.id, "excerpt": claim.text[:80]}),
+        *(item for item in review.notes if item.criterion != "causality"),
+    ]})
+    assert review_narrative(view, statement_only) == "invalid_review"
+
+
+def test_legacy_narrative_review_is_readable_but_not_accepted(case):
+    session = GameSession(case)
+    survey = json.loads(CriticInvestigation(session).opening())
+    review = mock_narrative_verdict(GOLD[SCENARIO].verdict(), survey).narrative
+    legacy_review = NarrativeReview(notes=[note for note in review.notes if note.criterion != "causality"])
+    view = session.view().model_copy(update={"evidence": case.evidence})
+    assert len(legacy_review.notes) == 5
+    assert review_narrative(view, legacy_review) == "invalid_review"
+
+
+def test_compiled_causality_rejects_incomplete_or_contradictory_documents():
+    premise = DRAFTS[0]
+    case = compile_creative(premise, Random(12))
+    evidence = indexed(case.evidence)
+    assert {row[2] for row in hypotheses(case, {"objection_account"})} != {case.crime.theory.motive_id}
+    assert {row[2] for row in hypotheses(case, set(WHY))} == {case.crime.theory.motive_id}
+    assert premise.identifying_detail in evidence["mount_photo"].text
+    assert premise.marked_owner in evidence["mount_photo"].text
+    assert premise.identifying_detail in evidence["archive_letter"].text
+    assert premise.recorded_owner in evidence["archive_letter"].text
+    assert premise.decision_consequence in evidence["decision_notice"].text
+    assert premise.culprit_benefit in evidence["decision_notice"].text
+
+    missing_record = case.model_copy(update={
+        "evidence": tuple(item for item in case.evidence if item.id != "archive_letter"),
+    })
+    with pytest.raises(ValueError, match="Required documentary evidence"):
+        validate_creative_grounding(missing_record, premise)
+
+    for replacement in (
+        evidence["archive_letter"].text.replace(premise.identifying_detail, "another object"),
+        evidence["archive_letter"].text.replace(premise.recorded_owner, premise.marked_owner),
+    ):
+        candidate = replace_item(case, "evidence", evidence["archive_letter"], text=replacement)
+        with pytest.raises(ValueError, match="same identified artifact"):
+            validate_creative_grounding(candidate, premise)
+
+
+def test_causal_blocker_rejects_a_supported_filing(case):
+    session = GameSession(case)
+    survey = json.loads(CriticInvestigation(session).opening())
+    review = mock_narrative_verdict(GOLD[SCENARIO].verdict(), survey).narrative
+    causal_note = next(item for item in review.notes if item.criterion == "causality")
+    blocker = NarrativeNote(
+        criterion="causality", impact="blocking", reference=causal_note.reference,
+        excerpt=causal_note.excerpt,
+        observation="The physical ownership mark has no matching documentary record.",
+        revision="Connect the same artifact identifier to a conflicting archive entry.",
+    )
+    review = review.model_copy(update={"notes": [
+        blocker, *(item for item in review.notes if item.criterion != "causality"),
+    ]})
+    assert review_narrative(session.view(), review) == "narrative_quality"
+
+
+def test_causal_blocker_has_safe_revision_guidance():
+    note = NarrativeNote(
+        criterion="causality", impact="blocking", reference="archive_letter", excerpt="The archive record",
+        observation="The archive record does not match the physical mark.",
+        revision="Connect the same identifier across the two records.",
+    )
+    feedback = editorial_feedback([note], fact_packets(compile_creative(DRAFTS[0], Random(12))))
+    assert feedback["edits"][0]["key"] == "briefing"
+    assert "do not reveal an undiscovered owner" in feedback["edits"][0]["instruction"]
 
 
 @pytest.mark.parametrize("repeat_blocker", [True, False])

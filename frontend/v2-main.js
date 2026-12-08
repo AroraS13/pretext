@@ -20,6 +20,7 @@ const views = new Map([
 let view = null;
 let tab = "explore";
 let offlineSample = false;
+let generatedReplay = false;
 let busy = false;
 
 function showSessionActivity() {
@@ -33,17 +34,20 @@ async function request(path, body = {}, launch = null, {onError} = {}) {
   if (busy) return null;
   const focusId = document.activeElement?.id;
   const generating = launch === "generated";
+  const replaying = launch === "replay";
+  const generatedLaunch = generating || replaying;
   busy = true;
   panel.inert = true;
   nav.inert = true;
   start.disabled = choice.disabled = true;
   if (launch) launcher.setAttribute("aria-busy", "true");
   if (generating) start.textContent = "Generating…";
-  notice.textContent = generating ? "Generating and checking a mystery…" : launch ? "Opening the case…" : "Working…";
+  notice.textContent = generating ? "Generating and checking an experimental mystery…" :
+    replaying ? "Loading the accepted generated case replay…" : launch ? "Opening the case…" : "Working…";
   activity.working(true);
   try {
     const headers = {"Content-Type": "application/json"};
-    if (generating) {
+    if (generatedLaunch) {
       const scope = await fetch(`${sessions}/activity/launches`, {method: "POST"});
       if (!scope.ok) throw new Error("Could not start mystery generation. Please try again.");
       const {launch_id: id} = await scope.json();
@@ -73,12 +77,13 @@ async function request(path, body = {}, launch = null, {onError} = {}) {
     if (newSession) {
       tab = "explore";
       offlineSample = launch?.startsWith("offline/") ?? false;
+      generatedReplay = launch === "replay" && next.source === "generated";
     }
     view = next;
     showSessionActivity();
     const newEvent = view.events.some(event => !previousEvents.has(event.id));
     if (newSession && view.source === "fallback") {
-      notice.textContent = "Generation was unavailable. The reference case is ready to play.";
+      notice.textContent = "No accepted generated mystery was available. The authored fallback, The Widow's Ruby, is ready to play.";
     } else {
       notice.textContent = data.hint || (newEvent ? "A guest has raised a challenge. Open Interview to respond." :
         data.turn?.provenance === "deterministic_recovery" ? "Canonical response recorded." :
@@ -122,9 +127,9 @@ function render() {
     return;
   }
   const source = {
-    handcrafted: offlineSample ? "Offline sample" : "Reference case",
-    generated: "Generated case",
-    fallback: "Handcrafted fallback",
+    handcrafted: offlineSample ? "Offline sample" : "The Widow's Ruby · authored investigation",
+    generated: generatedReplay ? "Accepted generated case replay" : "Live generation · experimental",
+    fallback: "Authored fallback · The Widow's Ruby",
   };
   const mode = view.interview_mode === "agent" ? " · Live characters" : "";
   heading.replaceChildren(node("small", source[view.source] + mode), node("h2", view.title), node("p", view.briefing));
@@ -146,7 +151,8 @@ function render() {
 
 start.onclick = () => {
   const launch = choice.value;
-  const path = launch === "reference" ? sessions : `${sessions}/${launch}`;
+  const path = launch === "reference" ? sessions :
+    launch === "replay" ? `${sessions}/generated` : `${sessions}/${launch}`;
   return request(path, {}, launch);
 };
 render();

@@ -62,7 +62,7 @@ async def preview_app(checkpoint_dir: Path, *, live_characters: bool = False) ->
     def index():
         page = (frontend / "v2.html").read_text(encoding="utf-8")
         return page.replace("<h1>Alibi</h1>", "<h1>Alibi · Unvalidated developer playtest</h1>").replace(
-            '<option value="reference">Reference case</option>',
+            '<option value="reference" selected>The Widow\'s Ruby · authored investigation</option>',
             f'<option value="offline/developer-preview">Unvalidated candidate · {witness_label}</option>',
         )
 

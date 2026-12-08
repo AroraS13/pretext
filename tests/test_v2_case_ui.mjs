@@ -226,6 +226,9 @@ async function play({wrong = false, mobile = false} = {}) {
     throw new Error("Investigation shell did not initialize");
   });
   await idle();
+  assert.equal(await ui(() => document.querySelector("#case-choice").value), "reference");
+  assert.equal(await ui(() => document.querySelector("#case-choice option:checked").textContent),
+    "The Widow's Ruby · authored investigation");
   await click("#start");
   await until("#ac-room-title");
   await until("link#alibi-case-styles");
@@ -235,6 +238,7 @@ async function play({wrong = false, mobile = false} = {}) {
     await new Promise(resolve => styles.addEventListener("load", resolve, {once: true}));
   });
   assert.match(await read("#investigation > p"), /\n\n/);
+  assert.match(await read("#investigation > small"), /The Widow's Ruby · authored investigation/);
   assert.equal(await ui(() => getComputedStyle(document.querySelector("#investigation > p")).whiteSpace), "pre-line");
   assert.equal(await ui(() => document.querySelectorAll(".ac-rooms button").length), fixtures.opening.rooms.length);
   assert.equal(await read("#ac-inspection-title"), "Look closer");

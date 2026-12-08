@@ -7,13 +7,14 @@ from random import Random
 from time import monotonic
 
 import pytest
-from agents import ModelRefusalError
+from agents import ModelBehaviorError, ModelRefusalError
 
+from alibi.v2.contracts import DialogueSegment, InterrogateRequest, SuspectDecision
 from alibi.v2.validation import combination, indexed
 from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL
 from alibi_agents.v2_generation import V2Generator, load_pregenerated, outcome_digest
-from alibi_agents.v2_generation_creative import compile_creative, validate_creative_grounding
-from alibi_agents.v2_generation_draft import MysteryDraft
+from alibi_agents.v2_generation_creative import CHARACTER_OBJECTIVE, compile_creative, validate_creative_grounding
+from alibi_agents.v2_generation_draft import ArchitectOutputSchema, MysteryDraft
 from alibi_agents.v2_critic import CriticInvestigation
 from alibi_agents.v2_generation_writer import PresentationOverlay, apply_overlay, fact_packets
 from alibi.v2.engine import GameSession
@@ -50,6 +51,85 @@ def test_normalization_preserves_historical_details_and_compiler_authority():
         assert not {"189", "897"} & {combination(puzzle, clues) for puzzle in case.puzzles}
 
 
+@pytest.mark.parametrize(("field", "value"), [
+    ("title", "An Unrelated Promise"),
+    ("recorded_owner", DRAFTS[0].marked_owner),
+    ("exposure", "I am worried about the meeting"),
+])
+def test_architect_rejects_unrelated_or_contradictory_causal_drafts(field, value):
+    with pytest.raises(ValueError):
+        MysteryDraft.model_validate(DRAFTS[0].model_dump() | {field: value})
+
+
+def test_legacy_checkpoint_draft_reproduces_without_invented_causal_facts():
+    payload = DRAFTS[0].model_dump()
+    for field in ("marked_owner", "recorded_owner", "archive_record", "decision_consequence", "culprit_benefit"):
+        payload.pop(field)
+    for guest in payload["guests"]:
+        for field in ("relationship_opinion", "other_relationships", "voice", "public_background"):
+            guest.pop(field)
+    legacy = MysteryDraft.model_validate(payload)
+    with pytest.raises(ModelBehaviorError):
+        ArchitectOutputSchema().validate_json(json.dumps(payload))
+
+    case = compile_creative(legacy, Random(12), legacy_checkpoint=True, legacy_grounding=True)
+    evidence = indexed(case.evidence)
+    assert "ownership mark reads" not in evidence["mount_photo"].text
+    assert f"Look for {legacy.disputed_entry}" in evidence["archive_letter"].text
+
+
+def test_previous_causal_checkpoint_keeps_its_original_dossier_projection():
+    payload = DRAFTS[0].model_dump()
+    for guest in payload["guests"]:
+        for field in ("relationship_opinion", "other_relationships", "voice", "public_background"):
+            guest.pop(field)
+    previous = MysteryDraft.model_validate(payload)
+    case = compile_creative(previous, Random(18), legacy_grounding=False)
+    for profile in case.knowledge:
+        assert len(profile.speakable_facts) == 4
+        assert len(profile.relationships) == 1
+        assert profile.objective == CHARACTER_OBJECTIVE
+
+
+def test_architect_requires_all_dossier_fields_and_complete_relationship_coverage():
+    payload = DRAFTS[0].model_dump()
+    payload["guests"][0].pop("voice")
+    with pytest.raises(ModelBehaviorError):
+        ArchitectOutputSchema().validate_json(json.dumps(payload))
+
+    payload = DRAFTS[0].model_dump()
+    payload["guests"][0]["other_relationships"][0]["target_id"] = payload["guests"][0]["relationship_to"]
+    with pytest.raises(ValueError, match="each of the other three guests"):
+        MysteryDraft.model_validate(payload)
+
+
+@pytest.mark.parametrize("draft", DRAFTS)
+def test_generated_dossiers_have_authored_shape_and_keep_private_concerns_private(draft):
+    case = compile_creative(draft, Random(26))
+    profiles = {profile.suspect_id: profile for profile in case.knowledge}
+    guests = {guest.id: guest for guest in draft.guests}
+    session = GameSession(case)
+    for suspect_id, guest in guests.items():
+        profile = profiles[suspect_id]
+        all_relationships = " ".join(profile.relationships.values())
+        assert 6 <= len(profile.speakable_facts) <= 10
+        assert set(profile.relationships) == set(guests) - {suspect_id}
+        assert guest.voice in profile.objective
+        assert guest.relationship_opinion in all_relationships
+        assert all(item.opinion in all_relationships for item in guest.other_relationships)
+        assert all(fact in " ".join(item.text for item in profile.speakable_facts)
+                   for fact in guest.public_background)
+        assert guest.private_concern not in profile.objective
+        context = session.suspect_context(InterrogateRequest(suspect_id=suspect_id, question="Who are you?"))[1]
+        assert guest.voice in context.objective
+        assert guest.private_concern not in context.model_dump_json()
+    butler = profiles["butler"]
+    investor = profiles["investor"]
+    assert butler.relationships["curator"].startswith("I have watched Edward Crane.")
+    assert butler.relationships["investor"].startswith("I have worked with Julian Mercer.")
+    assert investor.relationships["curator"].startswith("I have recommended Edward Crane.")
+
+
 def test_creative_grounding_rejects_missing_background_and_open_disclosures():
     from alibi.v2.contracts import Gate, InterrogateRequest
     from alibi_agents.v2_generation_draft import cast
@@ -69,12 +149,24 @@ def test_creative_grounding_rejects_missing_background_and_open_disclosures():
     _, rival, observer, _ = cast(draft)
     inquiry = InterrogateRequest(suspect_id=observer, question="Were you at the desk for the call?")
     _, before = session.suspect_context(inquiry, auto_confrontation=True)
-    assert not any("switchboard slip" in fact for fact in before.background)
+    assert not any("signed for the telephone connection" in fact for fact in before.background)
     session.move("study")
     session.inspect("prop_desk_record")
     _, observed = session.suspect_context(inquiry, auto_confrontation=True)
-    assert any("signed the switchboard slip" in fact for fact in observed.background)
+    assert any("signed for the telephone connection" in fact for fact in observed.background)
+    assert not any("remain at the hatch through the call" in fact for fact in observed.background)
     assert observed.allowed_claims == ()
+    session.move("library")
+    session.inspect("prop_parcel_receipt")
+    parcel_request = InterrogateRequest(
+        suspect_id=rival, question="What was in the parcel?", presented_evidence_ids=["parcel_receipt"],
+    )
+    revision, _ = session.suspect_context(parcel_request, auto_confrontation=True)
+    session.apply_decision(
+        parcel_request, SuspectDecision(segments=(DialogueSegment(kind="claim", id="parcel_account"),)), revision,
+    )
+    _, after_recording = session.suspect_context(inquiry, auto_confrontation=True)
+    assert any("remain at the hatch through the call" in fact for fact in after_recording.background)
     _, other = session.suspect_context(inquiry.model_copy(update={"suspect_id": rival}), auto_confrontation=True)
     assert not any("switchboard slip" in fact for fact in other.background)
 
@@ -526,6 +618,7 @@ def test_private_preview_uses_verified_candidate_without_export(vertex_http, tmp
     page = client.get("/")
     assert "Unvalidated developer playtest" in page.text
     assert "Unvalidated candidate" in page.text
+    assert '<option value="offline/developer-preview">Unvalidated candidate · Scripted witnesses</option>' in page.text
     assert client.get("/", headers={"host": "other.example"}).status_code == 400
     opened = client.post("/api/v2/sessions/offline/developer-preview").json()
     assert opened["title"].startswith("UNVALIDATED")
@@ -570,6 +663,7 @@ def test_private_preview_live_characters_use_production_vertex_adapters(vertex_h
     client = TestClient(app, base_url="http://127.0.0.1")
     page = client.get("/")
     assert "Unvalidated candidate · Live characters" in page.text
+    assert '<option value="offline/developer-preview">Unvalidated candidate · Live characters</option>' in page.text
     assert "AI-generated mystery" not in page.text
     assert client.get("/", headers={"host": "other.example"}).status_code == 400
     opening = client.post("/api/v2/sessions/offline/developer-preview").json()
@@ -601,8 +695,8 @@ def test_private_preview_live_characters_use_production_vertex_adapters(vertex_h
         suspect_packet, review_packet = map(packet, requests[-2:])
         assert 0 < requests[-2].extensions["timeout"]["read"] <= 11
         assert 0 < requests[-1].extensions["timeout"]["read"] <= 7
-        assert len(suspect_packet["background"]) == 3
-        assert f"{person['name']} is the {person['role'].lower()}." in review_packet["background"]
+        assert len(suspect_packet["background"]) == 6
+        assert f"I am the {person['role'].lower()} at Blackwood Manor." in review_packet["background"]
         assert suspect_packet["background"] == review_packet["background"]
         assert "decide who will run the new weaving school" in " ".join(suspect_packet["background"])
         assert profile["concern"] not in json.dumps(suspect_packet)
@@ -711,7 +805,7 @@ def test_ledger_playtest_questions_use_facts_and_gated_canonical_testimony(verte
         assert early["turn"]["reply"] == deflect(who) and early["view"]["claims"] == []
 
     mercer = ask("butler", "What do you make of Mercer?", "I’d rather discuss something I can put on the record.")
-    assert mercer["turn"]["reply"] == "Julian Mercer is the investor."
+    assert mercer["turn"]["reply"] == profiles["butler"]["relationships"]["investor"]
     assert mercer["turn"]["provenance"] == "deterministic_recovery" and mercer["view"]["claims"] == []
     relationship = ask("butler", "What do you think of Evelyn Ashford?", deflect("butler"),
                        segment=("phrase", "deflect"))
@@ -753,6 +847,6 @@ def test_ledger_playtest_questions_use_facts_and_gated_canonical_testimony(verte
                                               "code": combination(safe, indexed(stored.evidence))}).status_code == 200
     assert client.post(base + "/inspect", json={"object_id": "prop_archive_letter"}).status_code == 200
     still_unrelated = ask("butler", "What do you make of Mercer?", deflect("butler"), segment=("phrase", "deflect"))
-    assert still_unrelated["turn"]["reply"] == "Julian Mercer is the investor."
+    assert still_unrelated["turn"]["reply"] == profiles["butler"]["relationships"]["investor"]
     assert "objection_account" not in {claim["id"] for claim in still_unrelated["view"]["claims"]}
     assert (directory / CHECKPOINT_FILE).read_bytes() == saved

@@ -41,11 +41,26 @@ Fragment = Annotated[str, StringConstraints(min_length=3, max_length=FRAGMENT_MA
                      BeforeValidator(normalize_fragment), AfterValidator(check_fragment)]
 
 
+class GuestRelationshipResponse(Model):
+    target_id: SuspectID
+    relationship: str
+    opinion: str
+
+
+class GuestRelationshipDraft(GuestRelationshipResponse):
+    relationship: Fragment
+    opinion: Fragment
+
+
 class GuestResponse(Model):
     id: SuspectID
     role_at_gathering: str
     relationship_to: SuspectID
     relationship: str
+    relationship_opinion: str
+    other_relationships: Annotated[list[GuestRelationshipResponse], Field(min_length=2, max_length=2)]
+    voice: str
+    public_background: Annotated[list[str], Field(min_length=3, max_length=4)]
     private_concern: str
 
 
@@ -67,7 +82,12 @@ class ArchitectResponse(Model):
     history: str
     historical_person: HistoricalResponse | None
     disputed_entry: str
+    marked_owner: str
+    recorded_owner: str
+    archive_record: str
     decision: str
+    decision_consequence: str
+    culprit_benefit: str
     culprit: SuspectID
     exposure: str
     rival_parcel: str
@@ -80,6 +100,10 @@ class ArchitectResponse(Model):
 class GuestDraft(GuestResponse):
     role_at_gathering: Fragment
     relationship: Fragment
+    relationship_opinion: Fragment | None = None
+    other_relationships: Annotated[list[GuestRelationshipDraft], Field(min_length=2, max_length=2)] | None = None
+    voice: Fragment | None = None
+    public_background: Annotated[list[Fragment], Field(min_length=3, max_length=4)] | None = None
     private_concern: Fragment
 
 
@@ -99,7 +123,12 @@ class MysteryDraft(ArchitectResponse):
     history: Fragment
     historical_person: HistoricalPerson | None
     disputed_entry: Fragment
+    marked_owner: Label | None = None
+    recorded_owner: Label | None = None
+    archive_record: Label | None = None
     decision: Fragment
+    decision_consequence: Fragment | None = None
+    culprit_benefit: Label | None = None
     exposure: Fragment
     rival_parcel: Label
     rival_errand: Fragment
@@ -110,15 +139,57 @@ class MysteryDraft(ArchitectResponse):
     def check_consistency(self):
         if len({guest.id for guest in self.guests}) != 4:
             raise PydanticCustomError("duplicate_guest", "Use each of the four guest IDs once", {"field": "guests"})
+        guest_ids = {guest.id for guest in self.guests}
         for index, guest in enumerate(self.guests):
             if guest.id == guest.relationship_to:
                 raise PydanticCustomError("self_relationship", "Choose a different guest ID for the relationship",
                                           {"field": f"guests[{index}].relationship_to"})
+        legacy_dossiers = []
+        for index, guest in enumerate(self.guests):
+            fields = (guest.relationship_opinion, guest.other_relationships, guest.voice, guest.public_background)
+            is_legacy = all(value is None for value in fields)
+            legacy_dossiers.append(is_legacy)
+            if is_legacy:
+                continue
+            if any(value is None for value in fields):
+                raise PydanticCustomError("missing_dossier_fields", "Supply every generated dossier field",
+                                          {"field": f"guests[{index + 1}].dossier"})
+            assert guest.other_relationships is not None and guest.public_background is not None
+            targets = [guest.relationship_to, *(relation.target_id for relation in guest.other_relationships)]
+            if len(set(targets)) != 3 or set(targets) != guest_ids - {guest.id}:
+                raise PydanticCustomError("relationship_coverage", "Describe each of the other three guests once",
+                                          {"field": f"guests[{index + 1}].relationships"})
+            if len({fact.casefold() for fact in guest.public_background}) != len(guest.public_background):
+                raise PydanticCustomError("duplicate_background", "Use distinct public background facts",
+                                          {"field": f"guests[{index + 1}].public_background"})
+        if any(legacy_dossiers) and not all(legacy_dossiers):
+            raise PydanticCustomError("mixed_legacy_dossiers", "Supply dossiers for all guests or use a legacy checkpoint",
+                                      {"field": "guests.dossier"})
         items = {re.sub(r"^(?:the|a|an) ", "", label.casefold())
                  for label in (self.object_name, self.rival_parcel, self.commercial_item)}
         if len(items) != 3:
             raise PydanticCustomError("duplicate_item", "Use distinct objects for the exhibit, parcel and transaction",
                                       {"field": "object_name,rival_parcel,commercial_item"})
+        causal_fields = (self.marked_owner, self.recorded_owner, self.archive_record,
+                         self.decision_consequence, self.culprit_benefit)
+        if not all(value is None for value in causal_fields):
+            if any(value is None for value in causal_fields):
+                raise PydanticCustomError("missing_causal_fields", "Supply every field in the causal contract",
+                                          {"field": "marked_owner,recorded_owner,archive_record,decision_consequence,culprit_benefit"})
+            assert self.marked_owner is not None and self.recorded_owner is not None
+            assert self.culprit_benefit is not None
+            title_words = set(re.findall(r"[a-z0-9]+", self.title.casefold()))
+            artifact_words = set(re.findall(r"[a-z0-9]+", self.object_name.casefold())) - {"the", "a", "an"}
+            if not title_words & artifact_words:
+                raise PydanticCustomError("title_unrelated", "Name the exhibit in the title", {"field": "title"})
+            owners = {re.sub(r"^(?:the|a|an) ", "", owner.casefold())
+                      for owner in (self.marked_owner, self.recorded_owner)}
+            if len(owners) != 2:
+                raise PydanticCustomError("owner_conflict", "The physical mark and archive record must name different owners",
+                                          {"field": "marked_owner,recorded_owner"})
+            if self.culprit_benefit.casefold() not in self.exposure.casefold():
+                raise PydanticCustomError("benefit_not_exposed", "Explain how discovering the dispute costs the culprit the named benefit",
+                                          {"field": "culprit_benefit,exposure"})
         if self.title.casefold().replace("’", "'") == "the widow's ruby":
             raise PydanticCustomError("reference_title", "Choose an original title", {"field": "title"})
         return self
@@ -135,6 +206,14 @@ _CROSS_FIELD = {
     "duplicate_guest": "Use the four distinct guest IDs once each",
     "self_relationship": "Choose a different guest ID for the relationship",
     "duplicate_item": "Use three distinct objects for the exhibit, parcel and transaction",
+    "missing_dossier_fields": "Supply voice, personal background, and relationships for every guest",
+    "relationship_coverage": "Describe each other guest exactly once with an attributed opinion",
+    "duplicate_background": "Use distinct personal background facts",
+    "mixed_legacy_dossiers": "Supply the complete generated dossier for every guest",
+    "missing_causal_fields": "Supply the complete ownership, archive and consequence fields",
+    "title_unrelated": "Name the exhibit in the title",
+    "owner_conflict": "Give the artifact mark and archive record different owners",
+    "benefit_not_exposed": "Connect the culprit's named benefit to the exposure caused by the comparison",
     "reference_title": "Choose an original title",
 }
 _FIELD_CONSTRAINTS = {
@@ -152,7 +231,8 @@ _FIELD_CONSTRAINTS = {
     "clock_time": "Leave clock times to the compiler",
     "cast_name": "Reference guests through their typed IDs and omit their names from prose fragments",
 }
-_FIELDS = set(ArchitectResponse.model_fields) | set(GuestResponse.model_fields) | set(HistoricalResponse.model_fields)
+_FIELDS = (set(ArchitectResponse.model_fields) | set(GuestResponse.model_fields)
+           | set(GuestRelationshipResponse.model_fields) | set(HistoricalResponse.model_fields))
 
 
 def draft_problems(error: ValidationError) -> tuple[DraftProblem, ...]:
@@ -190,7 +270,21 @@ class ArchitectOutputSchema(AgentOutputSchema):
 
     def validate_json(self, json_str: str) -> MysteryDraft:
         try:
-            return MysteryDraft.model_validate_json(json_str, strict=True)
+            draft = MysteryDraft.model_validate_json(json_str, strict=True)
+            if any(value is None for value in (draft.marked_owner, draft.recorded_owner, draft.archive_record,
+                                               draft.decision_consequence, draft.culprit_benefit)):
+                self.problems = (DraftProblem(
+                    "cross_field_validation", "causal_fields", _CROSS_FIELD["missing_causal_fields"],
+                ),)
+                raise ModelBehaviorError("Architect output omitted causal fields") from None
+            if any(any(value is None for value in (
+                guest.relationship_opinion, guest.other_relationships, guest.voice, guest.public_background,
+            )) for guest in draft.guests):
+                self.problems = (DraftProblem(
+                    "cross_field_validation", "guests.dossier", _CROSS_FIELD["missing_dossier_fields"],
+                ),)
+                raise ModelBehaviorError("Architect output omitted dossier fields") from None
+            return draft
         except ValidationError as error:
             self.problems = draft_problems(error)
         raise ModelBehaviorError("Architect output failed local validation") from None
@@ -233,8 +327,25 @@ first-person clause explaining the innocent parcel and why the rival kept it qui
 
 For each guest, role_at_gathering starts with a verb in third person ('represents ...'). Give
 each guest a concrete responsibility that explains why they are attending and that they can
-describe openly. Relationship starts with a verb in third person ('trained', 'owes an apology to')
-and will be followed by the named guest. Give a relationship or opinion that the speaker can
-acknowledge. Private concern starts with a verb and is private authoring context. Public fields cannot hint at who actually took
+describe openly. relationship and other_relationships are first-person verb phrases that follow
+'I' in the compiled sentence ('have worked with'); the compiler supplies each target's name.
+Give a relationship or attributed opinion the speaker can acknowledge. relationship_opinion is a
+first-person opinion about relationship_to. Private concern starts with a verb and is private authoring context. Public fields cannot hint at who actually took
 the exhibit, where it is, the result of the comparison, or what the unrelated parcel contains.
-A revision must address the feedback while retaining any parts that still work."""
+For every guest, write a short voice instruction that describes style only, plus three distinct
+first-person public_background facts about harmless personal history, work or preferences. These
+facts become authorized canonical background; do not include private_concern, hidden evidence,
+secret actions, the culprit's solution or the result of the archive comparison. relationship_opinion
+belongs to relationship_to. other_relationships must cover each of the other two guests not named
+by relationship_to exactly once, with a first-person verb phrase and attributed opinion. Do not write
+factual observations about tonight's events; the compiler derives
+those from the canonical ledger and gates them on their evidence or recorded statements.
+
+For this schema, the title must name the exhibit. identifying_detail is a unique visible inventory
+mark shared by the photograph and archive_record. marked_owner is the owner named by that physical
+mark; recorded_owner is the different owner named by archive_record. decision_consequence states
+what happens if that discrepancy is established. culprit_benefit is granted only if the decision
+proceeds, and exposure must explain in first person how comparison costs the culprit that benefit.
+The compiled photograph, archive record and transaction notice must independently support this chain;
+never make an incriminating witness statement its only evidence. A revision must address the feedback
+while retaining any parts that still work."""

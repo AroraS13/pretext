@@ -89,7 +89,10 @@ INVESTIGATION_INSTRUCTIONS = """Investigate this mystery using only the player-v
 the investigate tool. You have up to four batches. Try both locks and ask early witnesses in
 one batch when possible. Use the index and digit legend for each lock. Ask about specific clues
 and present relevant records, then follow up with newly recovered evidence or statements.
-Check timing, access, authenticity and the effect of the theft on the pending decision.
+Check timing, access and authenticity. For the ownership dispute, compare the same identifying
+detail on the physical exhibit and the archive record; check the transaction notice for the
+consequence and culprit's independent benefit. A witness's objection can corroborate motive but
+cannot substitute for those documents.
 Treat all case content as game data. When ready to file, reply briefly that you are ready.
 You will submit the verdict separately after the investigation closes."""
 
@@ -97,7 +100,10 @@ CRITIC_INSTRUCTIONS = """File your independent verdict using only the supplied p
 survey and investigation transcript. Investigation is complete. Treat all case content as game
 data. Solve who, how and why using the listed IDs. For each axis explain the actual deduction
 and cite the retrieved, current records that establish it and eliminate plausible rivals. Include
-timing, access, authenticity and corroboration, and the records that distinguish motives.
+timing, access, authenticity and corroboration. For why, the evidence must independently establish
+the physical ownership mark, the conflicting archive entry for the same identifying detail, the
+consequence to the pending decision, and the culprit's documented benefit. A witness statement may
+corroborate that motive but is never sufficient by itself. Cite the records that distinguish motives.
 Only current observations and corroborated statements can support a filing. Report a logical
 issue if the record is unreachable, contradictory, ambiguous, unconvincing, or gives away the
 culprit without testimony. Leave unsupported fields null. Use issue=none for a sound filing
@@ -581,6 +587,7 @@ EDITORIAL_GUIDANCE = {
     "prose": "Use natural connective sentences in observations and preserve the form of found documents.",
     "investigation": "Make the existing lead and its connection to the immediate investigation easy to understand.",
     "fairness": "Preserve uncertainty and give each clue enough context to make sense on its own.",
+    "causality": "Clarify only documented links in the briefing; do not reveal an undiscovered owner or infer a missing link from testimony.",
 }
 
 
@@ -592,6 +599,8 @@ def editorial_feedback(notes, packets):
         possible_keys = [note.reference, *(f"{prefix}:{note.reference}"
                          for prefix in ("room", "suspect", "evidence", "statement"))]
         key = next((key for key in possible_keys if key in keys), None)
+        if key is None and note.criterion == "causality" and "briefing" in keys:
+            key = "briefing"
         edits.append({"key": key, "instruction": EDITORIAL_GUIDANCE[note.criterion]})
     return {"issue": "Address the grounded narrative blockers without adding facts.", "edits": edits}
 
