@@ -167,5 +167,5 @@ class MockNarrativeDetective(ScriptedModel):
         if not self.requests:
             survey = json.loads(input[0]["content"])
             self.verdict = mock_narrative_verdict(self.verdict, survey, **self.overrides)
-            self.steps.extend(review_steps(self.walkthrough, survey, self.verdict, investigate=self.investigate))
+            self.steps.extend(review_steps(self.walkthrough, survey, self.verdict.theory, investigate=self.investigate))
         return await super().get_response(system_instructions, input, *args, **kwargs)

@@ -11,6 +11,7 @@ from httpx import ASGITransport, AsyncClient
 from alibi.v2 import playtest
 from alibi.v2.activity_routes import LAUNCH_HEADER, SESSION_HEADER
 from alibi.v2.agent_activity import ActivityStore, Stage, Status, mark
+from alibi.v2.contracts import Theory
 from alibi.v2.engine import SessionStore
 from alibi.v2.routes import create_router
 from alibi_agents.v2_director import run_director
@@ -109,7 +110,7 @@ def test_interview_visible_while_running_and_isolated_between_concurrent_cases()
     asyncio.run(exercise())
 
 
-def test_generation_launch_sees_sdk_dispatch_and_fallback_before_session_exists(monkeypatch):
+def test_generation_launch_keeps_verified_case_after_advisory_timeout(monkeypatch):
     async def exercise():
         entered, release = asyncio.Event(), asyncio.Event()
         premise = DRAFTS[0]
@@ -145,7 +146,8 @@ def test_generation_launch_sees_sdk_dispatch_and_fallback_before_session_exists(
             finally:
                 release.set()
                 result = await pending
-            assert result.status_code == 200 and result.json()["source"] == "fallback"
+            assert result.status_code == 200 and result.json()["source"] == "generated"
+            assert result.json()["trace"][-1]["event"] == "timeout"
             session = result.json()["session_id"]
             game = f"{SESSIONS}/{session}"
             in_game = (await client.get(SESSION_FEED, headers={SESSION_HEADER: session})).json()["events"]
@@ -157,7 +159,8 @@ def test_generation_launch_sees_sdk_dispatch_and_fallback_before_session_exists(
                 ("writer", "completed"), ("factual_verifier", "running"), ("factual_verifier", "completed"),
                 ("critic", "running"), ("critic", "timeout"),
             ]
-            assert in_game[-1]["status"] == "recovered" and in_game[-1]["kind"] == "recovery"
+            assert in_game[-1]["stage"] == "publish_case" and in_game[-1]["status"] == "completed"
+            assert not any(row["stage"] == "generation_fallback" for row in in_game)
             critic_timeout, = [row for row in in_game if row["stage"] == "critic" and row["status"] == "timeout"]
             assert critic_timeout["usage"] is None
             assert not any(row["stage"] == "critic_tool" for row in in_game)
@@ -323,11 +326,10 @@ def test_recording_joins_only_to_public_testimony_and_counts_actual_inputs():
     assert verdict["stage"] == "verify_wording_result"
 
 
-def test_revision_and_real_critic_tool_results_are_safe(monkeypatch):
+def test_advisory_mismatch_and_real_critic_tool_results_are_safe(monkeypatch):
     premise = DRAFTS[0]
-    models = CreativeModels(drafts=[premise, premise], critics=[
-        MockDetective(premise, investigate=False), MockDetective(premise),
-    ])
+    wrong = Theory(suspect_id=premise.culprit, method_id="glass_lid", motive_id="prevent_comparison")
+    models = CreativeModels(drafts=[premise], critics=[MockDetective(premise, theory=wrong)])
     monkeypatch.delenv("ALIBI_V2_PREGENERATED_PATH", raising=False)
     monkeypatch.setattr(playtest, "V2Generator", lambda: V2Generator(models))
     client = TestClient(app_with(playtest.playtest_router(SessionStore(), live_generation=True)))
@@ -338,14 +340,15 @@ def test_revision_and_real_critic_tool_results_are_safe(monkeypatch):
         premise.title, premise.exposure, "parcel_account", "playback_drawer", "How did you", "rear_shelf",
     ))
     events = response.json()["events"]
-    assert [row["details"]["attempt"] for row in events if row["stage"] == "generation_attempt"] == [1, 2]
-    assert [row["status"] for row in events if row["stage"] == "critic_validation"] == ["rejected", "completed"]
+    assert [row["details"]["attempt"] for row in events if row["stage"] == "generation_attempt"] == [1]
+    check, = [row for row in events if row["stage"] == "critic_validation"]
+    assert check["status"] == "rejected" and check["details"]["reason"] == "critic_mismatch"
     completed = {(row["stage"], row.get("details", {}).get("attempt")) for row in events if row["status"] == "completed"}
     assert {(stage, attempt) for stage, attempt in completed if stage in (
         "compile_case", "overlay_validation", "fidelity_validation"
     )} == {(stage, 1) for stage in ("compile_case", "overlay_validation", "fidelity_validation")}
     calls = [row for row in events if row["stage"] == "critic_tool" and row["status"] == "completed"]
-    assert calls and all(row["details"]["attempt"] == 2 for row in calls)
+    assert calls and all(row["details"]["attempt"] == 1 for row in calls)
     assert [row["details"]["batch"] for row in calls] == list(range(1, len(calls) + 1))
     assert sum(row["details"]["locks_requested"] for row in calls) == 2
     assert sum(row["details"]["evidence_returned"] for row in calls) == 2

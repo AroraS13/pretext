@@ -43,7 +43,7 @@ async function request(path, body = {}, launch = null, {onError} = {}) {
   if (launch) launcher.setAttribute("aria-busy", "true");
   if (generating) start.textContent = "Generating…";
   notice.textContent = generating ? "Generating and checking an experimental mystery…" :
-    replaying ? "Loading the accepted generated case replay…" : launch ? "Opening the case…" : "Working…";
+    replaying ? "Loading the factually verified case replay…" : launch ? "Opening the case…" : "Working…";
   activity.working(true);
   try {
     const headers = {"Content-Type": "application/json"};
@@ -82,8 +82,12 @@ async function request(path, body = {}, launch = null, {onError} = {}) {
     view = next;
     showSessionActivity();
     const newEvent = view.events.some(event => !previousEvents.has(event.id));
+    const critic = view.trace?.at(-1);
     if (newSession && view.source === "fallback") {
-      notice.textContent = "No accepted generated mystery was available. The authored fallback, The Queen's Fare, is ready to play.";
+      notice.textContent = "No validated generated case was available. The Queen's Fare is ready to play.";
+    } else if (newSession && view.source === "generated" && critic?.role === "critic" && critic.event !== "review_passed") {
+      const status = critic.event === "timeout" ? "timed out" : critic.event === "unavailable" ? "was unavailable" : "did not pass";
+      notice.textContent = `The advisory critic check ${status}. The factually verified case is ready to play.`;
     } else {
       notice.textContent = data.hint || (newEvent ? "A guest has raised a challenge. Open Interview to respond." :
         data.turn?.provenance === "deterministic_recovery" ? "Canonical response recorded." :
@@ -128,7 +132,7 @@ function render() {
   }
   const source = {
     handcrafted: offlineSample ? "Offline sample" : "The Queen's Fare · authored investigation",
-    generated: generatedReplay ? "Accepted generated case replay" : "Live generation · experimental",
+    generated: generatedReplay ? "Factually verified case replay" : "Live generation · experimental",
     fallback: "Authored fallback · The Queen's Fare",
   };
   const mode = view.interview_mode === "agent" ? " · Live characters" : "";

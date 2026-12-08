@@ -13,7 +13,7 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 def replay_activity(trace):
     outcomes = {"validated": Status.COMPLETED, "review_passed": Status.COMPLETED,
-                "rejected": Status.REJECTED, "unavailable": Status.UNAVAILABLE}
+                "rejected": Status.REJECTED, "unavailable": Status.UNAVAILABLE, "timeout": Status.TIMEOUT}
     for entry in trace:
         historical_stage = Stage.CRITIC_REPLAY if entry.role == "critic" else Stage.GENERATION_REPLAY
         # Legacy artifacts collapse architect/writer/verifier into "generator" and

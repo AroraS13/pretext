@@ -2,9 +2,9 @@
 
 The online architect invents the exhibit, the gathering and the player's stake, the historical dispute, the guests' relationships and secrets, and the reason the culprit wants to stop the comparison. The compiler assigns the timeline, rear-shelf theft, access, alibis, lock codes, interview gates and proof. The current mechanism uses four suspects, five existing rooms, 14 clues and two locks. Four statements are essential to the full who, how and why proof. A false lead resolves through an unrelated delivery, a cash receipt identifies a separate transaction, and the archive and witness account expose the motive behind the theft. The three existing offline samples and the authored *The Queen’s Fare* fallback remain available through the same launcher.
 
-The writer gets fact packets with stable presentation IDs and may keep the compiler's wording. The overlay rejects duplicate and out-of-scope keys and discards edits that fail local text, quotation or lock-code checks. The factual verifier audits every retained edit and the architect's fragments, even when the writer makes no edits. The independent detective investigates through a fresh player session. Acceptance requires admissible citations that uniquely support each finding and cover a complete proof path. Prose, atmosphere, character depth and editorial suggestions remain advisory. The narrative rubric can still be used for separate evaluation.
+The writer gets fact packets with stable presentation IDs and may keep the compiler's wording. The overlay rejects duplicate and out-of-scope keys and discards edits that fail local text, quotation or lock-code checks. The factual verifier audits every retained edit and the architect's fragments, even when the writer makes no edits. The independent detective investigates through a fresh player session. Acceptance requires deterministic reachability and a complete, uniquely solvable proof path, plus factual verification. Prose, atmosphere, character depth and editorial suggestions remain advisory.
 
-Generation allows one revision. An unsupported filing can trigger a second independent investigation of the same verified case. A malformed filing can trigger one tool-free correction using the saved public transcript and field-level diagnostics. A full attempt starts at most ten requests, including up to six investigation batches and one final verdict. Two complete attempts start at most twenty. Provider retries are disabled. Reports keep stage usage and proof diagnostics server-side and expose only redacted activity to the player.
+Generation allows one revision before factual verification completes. The critic then makes one independent attempt using up to six investigation batches and a tool-free answer containing only `suspect_id`, `method_id` and `motive_id`. The harness compares the three IDs to the hidden solution. If the critic is wrong, unavailable or times out, the factually verified case remains playable with the advisory outcome recorded. One full generation attempt starts at most ten model requests. Provider retries are disabled.
 
 ## Model and thinking configuration
 
@@ -45,7 +45,7 @@ The second live attempt reached the factual verifier and received HTTP 400. The 
 
 Capturing the request at the mocked HTTP transport showed that the pinned Agents SDK and LiteLLM sent the review contracts as `response_json_schema`. The architect request already used a nullable object and references and succeeded live. The writer request used a single array capped at 16. The verifier request combined a 96-item limit, nullable explanations in each item, a nullable correction object, references, and string constraints. The critic request used four nullable objects, nested citation arrays and five narrative notes, alongside its investigation tool. Vertex documents schema complexity and large array limits as possible causes of HTTP 400. Those features are plausible contributors to the verifier failure. [Vertex structured output guidance](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/capabilities/control-generated-output)
 
-The verifier and critic now send compact response schemas with inline definitions and simple types, enums, required properties and nullable branches. The SDK still validates every response against the full local Pydantic model. The generation harness still requires exact passage coverage, semantic fidelity, and independently cited proof. The critic uses scoped tools for investigation and a separate tool-free filing. Mock transport checks cover this request shape, and provider acceptance still requires the bounded live probe.
+The verifier and critic now send compact response schemas with inline definitions and simple types, enums, required properties and nullable branches. The SDK still validates every response against the full local Pydantic model. The generation harness still requires exact passage coverage, semantic fidelity, and deterministic proof validation. The critic uses scoped tools for investigation and a separate tool-free answer. Mock transport checks cover this request shape, and provider acceptance still requires the bounded live probe.
 
 Review reports classify actionable HTTP 400s as `provider_schema_rejected`, `provider_invalid_parameters`, or `provider_unsupported_configuration`. A generic provider rejection remains `provider_bad_request`. These categories use only recognized signals from the provider error and never include its text. Writer reports identify rejected keys and count accepted and discarded optional edits by safe reason.
 
@@ -136,17 +136,15 @@ its own approved budget.
 
 The private checkpoint records stage results, model configuration, tool provenance, cumulative reported usage, and unsettled reservations. It checks the stored digest, recompiles with the stored seed, reapplies the writer overlay, checks factual review coverage, and replays the critic's investigation against the current rules before export. The digest detects accidental edits to trusted local artifacts. Keep the checkpoint directory and its accepted replay file outside Git and frontend assets. Earlier checkpoints and accepted replays retain their original case names when resumed or played.
 
-Only a passed critic stage with all prior gates passed can produce `accepted-case.json` through `--export`. If review completed previously, use `--stage export --max-calls 0 --max-tokens 0 --deadline 10`. To play the resulting case, set `ALIBI_V2_PREGENERATED_PATH="$alibi_checkpoint/accepted-case.json"` in the launcher command below.
+A factually verified checkpoint with a recorded critic outcome can produce `accepted-case.json` through `--export`. If review completed previously, use `--stage export --max-calls 0 --max-tokens 0 --deadline 10`. To play the resulting case, set `ALIBI_V2_PREGENERATED_PATH="$alibi_checkpoint/accepted-case.json"` in the launcher command below.
 
 
-## Finish or retry the detective critic
+## Run the advisory detective critic
 
-The critic gets up to six investigation turns, followed by one structured verdict request
-with tools disabled. The report distinguishes investigation turn exhaustion from verdict
-validation failures, malformed tool arguments, and model refusals. A legacy `invalid_output`
-entry with five requests does not identify which failure occurred.
-
-With factual verification already complete, run the critic under a seven-call bound.
+A factually verified checkpoint can run the new critic once, even if its older citation-based
+review failed or used its retry. The saved draft, compiled case, writing and factual review are
+reused. The critic starts a fresh player-scoped investigation and returns only the three solution
+IDs. The seven-call ceiling covers six investigation batches and one final answer.
 
 ```sh
 uv run python -m evaluation.v2_generation_checkpoint --live \
@@ -154,16 +152,9 @@ uv run python -m evaluation.v2_generation_checkpoint --live \
   --max-calls 7 --max-tokens 7400000 --deadline 80
 ```
 
-If the final request fails, the private checkpoint saves the transcript, retrieved evidence
-and ordered tool batches. The next critic invocation replays those batches against the game
-engine and confirms that the transcript matches. It then allows one tool-free verdict retry.
-A factually verified checkpoint that exhausted its verdict retry under the previous critic contract gets one fresh investigation under the revised contract. Use the seven-call budget for that upgrade. The checkpoint retains its original draft, writing, factual review and usage history.
-
-```sh
-uv run python -m evaluation.v2_generation_checkpoint --live \
-  --checkpoint-dir "$alibi_checkpoint" --stage critic --export \
-  --max-calls 1 --max-tokens 1056000 --deadline 20
-```
+The exported case remains playable when the advisory check fails. The checkpoint reports the
+actual critic stage status and exports its redacted outcome for replay. Running the command again
+after a recorded outcome makes zero model requests.
 
 ## Playtest a factually verified candidate before acceptance
 
@@ -184,11 +175,11 @@ Set up existing course Vertex ADC and an authorized `GOOGLE_CLOUD_PROJECT`. The 
 umask 077
 alibi_eval_dir="$(mktemp -d)"
 uv run python -m evaluation.v2_generation_eval --live --samples 1 \
-  --timeout-profile extended --deadline 210 --max-calls 20 --max-tokens 21100000 \
+  --timeout-profile extended --deadline 210 --max-calls 13 --max-tokens 13720000 \
   --save-case "$alibi_eval_dir/case.json" > "$alibi_eval_dir/generation.json"
 ```
 
-Use `--rates /path/to/approved-vertex-rates.json` to include estimated USD per stage. That file maps exact model IDs to `[input USD per million, output USD per million]` for the billing tier and date. Estimates use reported input and output counts. Use the provider billing record for requests with unknown usage or charges outside those figures. The report contains elapsed time, actual model IDs, stage outcomes, token counts, whether proof and fidelity passed, and the narrative ratings.
+Use `--rates /path/to/approved-vertex-rates.json` to include estimated USD per stage. That file maps exact model IDs to `[input USD per million, output USD per million]` for the billing tier and date. Estimates use reported input and output counts. Use the provider billing record for requests with unknown usage or charges outside those figures. The report contains elapsed time, actual model IDs, stage outcomes, token counts, factual verification and the advisory critic outcome.
 
 Use the observed stage times to assess whether synchronous generation fits the 135-second budget. Keep the resulting case JSON private. It contains the full solution and must live outside the frontend and git. Its stored digest checks for accidental edits. Loading is intended for trusted evaluator artifacts.
 
@@ -198,7 +189,7 @@ ALIBI_V2_LIVE_GENERATION=1 ALIBI_V2_LIVE_CHARACTERS=0 \
   uv run uvicorn app:app --host 127.0.0.1 --port 8878
 ```
 
-In this configuration **Accepted generated case replay · no live generation** opens a new session from the already reviewed case, retaining its generated source and trace with zero generation requests. If the configured artifact is missing or invalid, the replay option is disabled. A direct generation request in that state returns the labeled reference fallback.
+In this configuration **Factually verified case replay · no live generation** opens a new session from the already reviewed case, retaining its generated source and trace with zero generation requests. If the configured artifact is missing or invalid, the replay option is disabled. A direct generation request in that state returns the labeled reference fallback.
 
 ## Paired writer pilot, after separate budget approval
 

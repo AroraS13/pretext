@@ -33,6 +33,7 @@ class Reason(str, Enum):
     PRESENTATION_REJECTED = "presentation_rejected"
     FACTUAL_REVIEW = "factual_review"
     CRITIC_PROOF = "critic_proof"
+    CRITIC_MISMATCH = "critic_mismatch"
     NARRATIVE_QUALITY = "narrative_quality"
     BATCH_LIMIT = "batch_limit"
     NO_DIRECTOR_OPTION = "no_director_option"

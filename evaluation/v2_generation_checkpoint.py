@@ -18,15 +18,15 @@ from uuid import uuid4
 
 from pydantic import Field
 
-from alibi.v2.contracts import CaseDefinition, GenerationOutcome, Model, TraceEvent
+from alibi.v2.contracts import CaseDefinition, GenerationOutcome, Model, Theory, TraceEvent
 from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, MODEL_TIMEOUT_ERRORS
 from alibi_agents.v2_critic import MAX_BATCHES, CriticVerdict, InvestigationBatch, InvestigationSnapshot, NarrativeCriticVerdict
 from alibi_agents.v2_generation import (
     EXTENDED_TIMEOUTS, MAX_TURNS, REJECTED_OUTPUT, Attempt, GenerationMetric, GenerationRun, V2Generator,
-    generation_model, load_pregenerated, outcome_digest, replay_review, review_case, save_pregenerated, verify_presentation,
+    generation_model, load_pregenerated, outcome_digest, review_case, save_pregenerated, verify_presentation,
 )
 from alibi_agents.v2_generation_creative import compile_creative
-from alibi_agents.v2_generation_draft import DraftProblem, MysteryDraft
+from alibi_agents.v2_generation_draft import MysteryDraft
 from alibi_agents.v2_generation_templates import CURRENT_SETTING, LEGACY_SETTING, GenerationSetting
 from alibi_agents.v2_generation_vertex import provider_failure
 from alibi_agents.v2_generation_writer import (
@@ -49,7 +49,7 @@ class CheckpointError(ValueError):
 
 
 class CriticResult(Model):
-    verdict: NarrativeCriticVerdict | CriticVerdict
+    verdict: Theory | NarrativeCriticVerdict | CriticVerdict
     batches: tuple[InvestigationBatch, ...] = Field(max_length=MAX_BATCHES)
 
 
@@ -89,12 +89,7 @@ class Checkpoint(Model):
     fidelity_repair_used: bool = False
     critic_investigation: InvestigationSnapshot | None = None
     critic_verdict_retry_used: bool = False
-    critic_contract_version: Literal[1, 2] = 1
-
-    @property
-    def can_refresh_critic(self) -> bool:
-        return (self.verification is not None and self.critic_contract_version == 1
-                and self.critic_investigation is not None and self.critic_verdict_retry_used)
+    critic_contract_version: Literal[1, 2, 3] = 1
 
     @property
     def setting(self) -> GenerationSetting:
@@ -102,8 +97,8 @@ class Checkpoint(Model):
 
     def completed(self) -> tuple[str, ...]:
         return tuple(phase for phase, value in zip(
-            PHASES, (self.draft, self.canonical, self.overlay, self.verification, self.critic),
-        ) if value is not None)
+            PHASES[:-1], (self.draft, self.canonical, self.overlay, self.verification),
+        ) if value is not None) + (("critic",) if self.critic is not None or self.critic_contract_version == 3 else ())
 
     def usage(self) -> dict:
         return {
@@ -188,7 +183,8 @@ async def check_checkpoint(state: Checkpoint) -> None:
     """Rebuild deterministic artifacts and recheck saved reviews before continuing or exporting."""
     completed = state.completed()
     passed = tuple(run.phase for run in state.runs if run.status == "passed" and not run.superseded)
-    if (completed != PHASES[:len(completed)] or completed != passed
+    expected_passes = completed if state.critic is not None else tuple(phase for phase in completed if phase != "critic")
+    if (completed != PHASES[:len(completed)] or expected_passes != passed
             or (state.candidate is None) != (state.overlay is None)):
         raise CheckpointError("Checkpoint stages or provenance are inconsistent.")
     for run in state.runs:
@@ -223,16 +219,20 @@ async def check_checkpoint(state: Checkpoint) -> None:
             raise CheckpointError("Saved factual verification did not pass.")
     if state.critic_investigation is not None and not state.verification:
         raise CheckpointError("A saved critic investigation requires a factually verified candidate.")
+    if state.critic_contract_version == 3:
+        critic_run = next((run for run in reversed(state.runs) if run.phase == "critic" and run.calls_started), None)
+        if critic_run is None or critic_run.metric is None or critic_run.model is None:
+            raise CheckpointError("The advisory critic run is missing its execution provenance.")
     if state.critic:
-        review = replay_review(state.candidate, state.critic.verdict, state.critic.batches)
-        if review.logical_failure:
-            raise CheckpointError("Saved detective review did not establish proof.")
+        verdict = state.critic.verdict
+        if (verdict if isinstance(verdict, Theory) else verdict.theory) != state.candidate.crime.theory:
+            raise CheckpointError("The saved successful critic answer did not match the case solution.")
 
 
 async def export_case(directory: Path, state: Checkpoint) -> Path:
     await check_checkpoint(state)
     if state.completed() != PHASES:
-        raise CheckpointError("Replay requires a passing checkpoint for every stage.")
+        raise CheckpointError("Replay requires factual verification and a recorded critic outcome.")
     run = GenerationRun()
     models = {}
     model_settings = {}
@@ -241,15 +241,18 @@ async def export_case(directory: Path, state: Checkpoint) -> Path:
             continue
         metric = entry.metric
         event = ("review_passed" if entry.phase == "critic" else "validated") if entry.status == "passed" else entry.status
+        if entry.phase == "critic" and entry.reason == "timeout":
+            event = "timeout"
         run.metrics.append(metric)
         run.trace.append(TraceEvent(role="critic" if entry.phase == "critic" else "generator", event=event,
                                     requests=metric.requests, input_tokens=metric.input_tokens,
                                     output_tokens=metric.output_tokens, duration_ms=metric.duration_ms))
-        if entry.status == "passed" and not entry.superseded:
+        if not entry.superseded and (entry.status == "passed" or entry.phase == "critic" and entry.calls_started):
             role = ROLES[entry.phase]
             models[role] = entry.model.name
             model_settings[role] = entry.model.model_dump(mode="json")
-    run.attempts.append(Attempt(compilation="pass", fidelity="pass", logic="pass"))
+    last_critic = next(entry for entry in reversed(state.runs) if entry.phase == "critic" and entry.calls_started)
+    run.attempts.append(Attempt(compilation="pass", fidelity="pass", logic=last_critic.reason or "pass"))
     outcome = GenerationOutcome(case=state.candidate, source="generated", trace=tuple(run.trace))
     path = directory / ARTIFACT_FILE
     try:
@@ -363,16 +366,7 @@ async def model_phase(phase: Phase, state: Checkpoint, generator: V2Generator, s
                                 tuple(item for item in assessment.findings if item.issue != "faithful"))
         return {"verification": verdict}
 
-    corrections = ()
-    if state.critic_investigation:
-        previous = next((run for run in reversed(state.runs)
-                         if run.phase in {"critic", "verifier"} and run.calls_started), None)
-        if previous and previous.reason == "critic_invalid_verdict":
-            corrections = (previous.metric.validation_issues if previous.metric else ()) or (DraftProblem(
-                "invalid_output", "verdict", "Return issue, theory, who, how and why using the saved investigation",
-            ),)
-    review = await review_case(state.candidate, generator.model_factory, stage, prior=state.critic_investigation,
-                               corrections=corrections)
+    review = await review_case(state.candidate, generator.model_factory, stage)
     if failure := review.logical_failure:
         raise RejectedStage(failure)
     return {"critic": CriticResult(verdict=review.verdict, batches=review.batches)}
@@ -382,8 +376,6 @@ async def execute_phase(
     phase: Phase, state: Checkpoint, budget: LiveBudget, deadline: float, *, architect_model: str | None = None,
     briefing_finding: FidelityFinding | None = None,
 ) -> Checkpoint:
-    refresh = phase == "critic" and state.can_refresh_critic
-    model_state = state.model_copy(update={"critic_investigation": None}) if refresh else state
     stage = configuration = None
     additions = {}
     fidelity_findings = ()
@@ -409,12 +401,12 @@ async def execute_phase(
                 name=model.model, vertex_location=extra.get("vertex_location", "global"),
                 thinking_level=extra.get("extra_body", {}).get("generationConfig", {}).get("thinkingConfig", {}).get("thinkingLevel"),
                 max_output_tokens=settings.max_tokens,
-                max_turns=1 if phase == "critic" and model_state.critic_investigation is not None else MAX_TURNS[role],
+                max_turns=MAX_TURNS[role],
             )
             wrapped = BudgetedModel(model, budget)
             generator = V2Generator(lambda _: (wrapped, settings))
             stage = generator.start_stage(role, EXTENDED_TIMEOUTS, deadline)
-            additions = await model_phase(phase, model_state, generator, stage, briefing_finding=briefing_finding)
+            additions = await model_phase(phase, state, generator, stage, briefing_finding=briefing_finding)
             if phase == "architect":
                 additions["version"] = 2
         if monotonic() >= deadline:
@@ -454,14 +446,7 @@ async def execute_phase(
     if briefing_finding and entry.calls_started:
         changes["fidelity_repair_used"] = True
     if phase == "critic" and entry.calls_started:
-        changes["critic_contract_version"] = 2
-        snapshot = stage.critic_snapshot if stage else None
-        retryable = snapshot is not None and (reason == "critic_invalid_verdict" or event == "unavailable")
-        if refresh or model_state.critic_investigation is None:
-            changes["critic_investigation"] = snapshot if retryable else None
-        changes["critic_verdict_retry_used"] = (
-            model_state.critic_investigation is not None or (event != "passed" and not retryable)
-        )
+        changes["critic_contract_version"] = 3
     runs = changes.pop("runs", state.runs)
     return state.model_copy(update={**changes, "runs": (*runs, entry)})
 
@@ -499,15 +484,11 @@ async def advance(directory: Path, target: str, budget: LiveBudget, deadline: fl
         else:
             raise CheckpointError(f"Complete the next pending stage ({pending[0]}) first.")
         if (export or target == "export") and pending and "critic" not in selected:
-            raise CheckpointError("Replay requires a passing checkpoint for every stage.")
+            raise CheckpointError("Replay requires factual verification and a recorded critic outcome.")
         if single_sample and state.runs:
             first = state.runs[0]
             if selected or state.seed != seed or first.model is None or first.model.name != architect_model:
                 raise CheckpointError("This comparison arm already ran. Use a fresh directory for a new pair.")
-        if "critic" in selected and state.critic_verdict_retry_used and not state.can_refresh_critic:
-            if state.critic_investigation is None:
-                raise CheckpointError("The bounded critic review ended without an accepted filing.")
-            raise CheckpointError("The saved investigation has used its verdict retry.")
         if not live and any(phase in ROLES for phase in selected):
             raise CheckpointError("Model stages require --live and explicit call and token limits.")
 
@@ -547,7 +528,10 @@ async def advance(directory: Path, target: str, budget: LiveBudget, deadline: fl
         for phase in selected:
             if (await run_phase(phase)).status != "passed":
                 break
-        passed = state.verification is not None if repair else all(result["status"] == "passed" for result in results)
+        passed = state.verification is not None if repair else all(
+            result["status"] == "passed" or result["phase"] == "critic" and state.critic_contract_version == 3
+            for result in results
+        )
         exported = False
         if (export or target == "export") and passed:
             await export_case(private, state)
@@ -579,7 +563,7 @@ def main() -> int:
     parser.add_argument("--deadline", type=float, required=True)
     parser.add_argument("--max-calls", type=int, required=True)
     parser.add_argument("--max-tokens", type=int, required=True)
-    parser.add_argument("--export", action="store_true", help=f"Save the accepted case as {ARTIFACT_FILE}.")
+    parser.add_argument("--export", action="store_true", help=f"Save the factually verified case as {ARTIFACT_FILE}.")
     parser.add_argument("--repair-fidelity", action="store_true", help="Repair rejected passages and verify the resulting presentation.")
     parser.add_argument("--revise-writer", action="store_true", help="Rewrite rejected presentation while retaining the draft.")
     args = parser.parse_args()

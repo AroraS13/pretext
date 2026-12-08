@@ -9,9 +9,10 @@ import httpx
 import pytest
 from agents import ModelBehaviorError
 
+from alibi.v2.contracts import Theory
 from alibi.v2.engine import GameSession
 from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL
-from alibi_agents.v2_critic import CriticInvestigation, CriticVerdict
+from alibi_agents.v2_critic import CriticInvestigation
 from alibi_agents.v2_generation import EXTENDED_TIMEOUTS, MAX_OUTPUT, SYNCHRONOUS_TIMEOUTS
 from alibi_agents.v2_generation_creative import compile_creative
 from alibi_agents.v2_generation_draft import MysteryDraft
@@ -32,7 +33,7 @@ def replies_for(case, premise):
     candidate = apply_overlay(case, PresentationOverlay(edits=edits)).case
     survey = json.loads(CriticInvestigation(GameSession(candidate)).opening())
     gold = walkthrough(premise)
-    steps = review_steps(gold, survey, gold.verdict())
+    steps = review_steps(gold, survey, gold.verdict().theory)
     return [json.dumps({"edits": edits}), json.dumps(mock_fidelity(edits)), *steps]
 
 
@@ -95,7 +96,7 @@ def test_v2_structured_generation_and_batched_critic_use_verified_vertex_route(
         ("writer", FLASH_LITE_MODEL, PresentationOverlay),
         ("verifier", FLASH_MODEL, GenerationFidelityVerdict),
         *(("critic", critic_model, None),) * 3,
-        ("critic", critic_model, CriticVerdict),
+        ("critic", critic_model, Theory),
     ]
     for index, (request, (role, model, schema)) in enumerate(zip(requests, expected, strict=True)):
         assert request.url.host == "aiplatform.googleapis.com"
@@ -121,14 +122,7 @@ def test_v2_structured_generation_and_batched_critic_use_verified_vertex_route(
             assert "tools" not in body
             assert_compact_wire_schema(wire_schema)
             properties = wire_schema["properties"]
-            theory, nullable = properties["theory"]["anyOf"]
-            assert set(theory["required"]) == {"suspect_id", "method_id", "motive_id"}
-            assert nullable == {"type": "null"}
-            for axis in ("who", "how", "why"):
-                finding, nullable = properties[axis]["anyOf"]
-                assert finding["properties"]["citations"] == {"type": "array", "items": {"type": "string"}}
-                assert set(finding["required"]) == {"citations", "deduction"} and nullable == {"type": "null"}
-            assert set(properties) == {"issue", "theory", "who", "how", "why"}
+            assert set(properties) == set(wire_schema["required"]) == {"suspect_id", "method_id", "motive_id"}
             assert "objection_account" in payload and "transcript" in payload
         if role == "critic" and not schema:
             declaration, = [item for tool in body["tools"] for item in tool["function_declarations"]]
@@ -255,7 +249,7 @@ def test_redacted_vertex_bad_request_classification(monkeypatch, vertex_http, ca
 
 def test_simplified_response_schema_keeps_strict_pydantic_validation():
     verifier = ReviewOutputSchema(GenerationFidelityVerdict)
-    critic = ReviewOutputSchema(CriticVerdict)
+    critic = ReviewOutputSchema(Theory)
     with pytest.raises(ModelBehaviorError):
         verifier.validate_json(json.dumps({"findings": [], "draft_issue": None}))
     with pytest.raises(ModelBehaviorError):
@@ -268,10 +262,7 @@ def test_simplified_response_schema_keeps_strict_pydantic_validation():
             "draft_issue": {"field": "plot", "correction": "too short", "extra": True},
         }))
     with pytest.raises(ModelBehaviorError):
-        critic.validate_json(json.dumps({
-            "issue": "none", "theory": None, "who": {"deduction": "The cited evidence proves it.", "citations": []},
-            "how": None, "why": None,
-        }))
+        critic.validate_json(json.dumps({"suspect_id": "curator", "method_id": "rear_shelf"}))
 
 
 @pytest.mark.parametrize("alteration", ["accepted", "misgraded", "invalid_verdict"])

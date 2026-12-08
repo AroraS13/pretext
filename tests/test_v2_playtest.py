@@ -39,12 +39,12 @@ def test_launcher_distinguishes_accepted_replay_from_live_generation(monkeypatch
     monkeypatch.setenv("ALIBI_V2_PREGENERATED_PATH", "/tmp/accepted-case.json")
     monkeypatch.setattr(playtest, "accepted_replay_available", lambda path: True)
     launcher = client.get("/").text
-    assert 'value="replay">Accepted generated case replay · no live generation</option>' in launcher
+    assert 'value="replay">Factually verified case replay · no live generation</option>' in launcher
     assert 'value="generated"' not in launcher
 
     monkeypatch.setattr(playtest, "accepted_replay_available", lambda path: False)
     launcher = client.get("/").text
-    assert 'value="replay" disabled>Accepted generated case replay unavailable</option>' in launcher
+    assert 'value="replay" disabled>Factually verified case replay unavailable</option>' in launcher
     assert 'value="generated"' not in launcher
 
 
@@ -153,7 +153,8 @@ def test_opted_in_router_runs_injected_generation_and_labels_the_outcome(monkeyp
     client = TestClient(app)
     view = client.post(SESSIONS + "/generated").json()
     assert models.calls == ["generator", "writer", "verifier", "critic"]
-    assert view["source"] == ("generated" if success else "fallback")
+    assert view["source"] == "generated"
+    assert view["trace"][-1]["event"] == ("review_passed" if success else "timeout")
     assert view["interview_mode"] == "scripted"
     assert view["result"] is None and view["evidence"] == view["claims"] == []
     assert len(store.sessions) == 1

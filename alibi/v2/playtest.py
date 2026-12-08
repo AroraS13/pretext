@@ -69,9 +69,9 @@ def launcher_options(*, live_generation: bool) -> str:
     replay_available = accepted_replay_available(replay_path)
     if replay_configured:
         if replay_available:
-            options.append('<option value="replay">Accepted generated case replay · no live generation</option>')
+            options.append('<option value="replay">Factually verified case replay · no live generation</option>')
         else:
-            options.append('<option value="replay" disabled>Accepted generated case replay unavailable</option>')
+            options.append('<option value="replay" disabled>Factually verified case replay unavailable</option>')
     elif live_generation:
         options.append('<option value="generated">AI mystery generation · experimental (live)</option>')
     return "\n".join(options)
