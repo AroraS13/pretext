@@ -84,3 +84,43 @@ def test_unknown_usage_stays_reserved_when_transport_fails():
     assert not first["stages"]["verifier"]["calls"]
     assert report["models"]["first"]["reported_input_tokens"] is None
     assert "PRIVATE_TRANSPORT_BODY" not in json.dumps(report)
+
+
+def test_targeted_selection_keeps_fixture_order_and_scales_the_offline_budget(monkeypatch, capsys):
+    monkeypatch.setattr(release, "live_transports", unexpected_provider)
+    selection = ("crane_explicit_confrontation", "ashford_progression", "mercer_timeline")
+    args = [arg for name in selection for arg in ("--scenario", name)]
+    assert release.main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["scenarios"] == list(reversed(selection))
+    assert list(dict.fromkeys(row["scenario"] for row in report["turns"])) == report["scenarios"]
+    assert len(report["turns"]) == 12
+    assert report["budget"]["calls_started"] == report["budget"]["max_calls"] == 24
+    assert report["budget"]["max_output_tokens"] == 6528
+
+
+@pytest.mark.parametrize("scenarios", [
+    ("unknown",),
+    ("mercer_timeline", "mercer_timeline"),
+])
+def test_unknown_and_duplicate_scenarios_are_rejected(scenarios):
+    args = [arg for name in scenarios for arg in ("--scenario", name)]
+    with pytest.raises(SystemExit) as error:
+        release.main(args)
+    assert error.value.code == 2
+
+
+@pytest.mark.parametrize(("calls", "input_tokens", "output_tokens"), [
+    (5, 2 * INPUT_RESERVATION, 1088),
+    (4, 5 * INPUT_RESERVATION, 1088),
+    (4, 2 * INPUT_RESERVATION, 1089),
+])
+def test_selected_scenario_rejects_excessive_live_limits(calls, input_tokens, output_tokens, monkeypatch):
+    monkeypatch.setattr(release, "live_transports", unexpected_provider)
+    with pytest.raises(SystemExit) as error:
+        release.main([
+            "--scenario", "mercer_timeline", "--live", "--max-calls", str(calls),
+            "--max-input-tokens", str(input_tokens), "--max-output-tokens", str(output_tokens),
+            "--verifier-model", FLASH_MODEL,
+        ])
+    assert error.value.code == 2
