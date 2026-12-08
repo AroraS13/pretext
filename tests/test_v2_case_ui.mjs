@@ -165,6 +165,14 @@ async function interviewFailures() {
   assert.equal(await read(".vi-transcript summary"), "Interview record (2)");
   assert.deepEqual(await ui(() => latestView.history.at(-1).claim_ids), []);
   assert.doesNotMatch(await read(".vi-room"), /I drove guests to the landing/);
+  assert.equal(await ui(async () => {
+    const response = await realFetch("/api/v2/sessions/activity/session", {
+      headers: {"X-Alibi-Activity-Session": latestView.session_id},
+    });
+    const {events} = await response.json();
+    return events.some(event => event.stage === "wording_verifier" && event.status === "timeout" &&
+      event.kind === "mock" && event.details?.timeout_at === "provider");
+  }), true);
   assert.equal(await ui(() => document.querySelector("#vi-question").value), "");
   await question(timeout);
   await press("Ask question");
