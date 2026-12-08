@@ -343,6 +343,9 @@ def test_http_walkthrough_matches_public_mock_snapshots():
         if path == "interrogate" and "midgame" not in snapshots:
             snapshots["midgame"] = packet
     replay = json.loads((SPOILER_FIXTURE / "public_views.json").read_text())
+    replay["midgame"]["turn"]["provenance"] = "scripted"
+    for turn in replay["midgame"]["view"]["history"]:
+        turn["provenance"] = "scripted"
     for key, payload in snapshots.items():
         current = payload.get("view", payload)
         current["session_id"] = "offline-example"

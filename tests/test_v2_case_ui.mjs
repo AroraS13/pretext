@@ -151,25 +151,28 @@ async function interviewFailures() {
   await click("#vi-pick-butler");
   await question("Did you steal the ruby?");
   await press("Ask question");
-  assert.match(await read("#notice"), /could not be verified/);
-  assert.equal(await ui(() => writes.at(-1).status), 502);
-  assert.equal(await read(".vi-transcript summary"), "Interview record (0)");
+  assert.equal(await read(".vi-status"), "Canonical response recorded.");
+  assert.equal(await read(".vi-dialogue .vi-mode"), "Canonical response");
+  assert.equal(await ui(() => writes.at(-1).status), 200);
+  assert.equal(await read(".vi-transcript summary"), "Interview record (1)");
   assert.doesNotMatch(await read("#panel"), /Yes, I stole the ruby/);
-  assert.equal(await ui(() => document.querySelector("#vi-question").value), "Did you steal the ruby?");
+  assert.equal(await ui(() => document.querySelector("#vi-question").value), "");
   await question(timeout);
   await press("Ask question");
   assert.match(await read("#notice"), /timed out/);
+  assert.match(await read(".vi-status"), /timed out/);
   assert.equal(await ui(() => writes.at(-1).status), 504);
-  assert.equal(await read(".vi-transcript summary"), "Interview record (0)");
+  assert.equal(await read(".vi-transcript summary"), "Interview record (1)");
   assert.equal(await ui(() => document.querySelector("#vi-question").value), timeout);
   await press("Ask question");
   assert.equal(await ui(() => writes.at(-1).status), 200);
   assert.match(await read(".vi-room"), /I drove guests to the landing/);
-  assert.equal(await read(".vi-transcript summary"), "Interview record (1)");
+  assert.equal(await read(".vi-transcript summary"), "Interview record (2)");
+  assert.equal(await read(".vi-dialogue .vi-mode"), undefined);
   await click("#vi-pick-curator");
   assert.equal(await read(".vi-transcript summary"), "Interview record (0)");
   await click("#vi-pick-butler");
-  assert.equal(await read(".vi-transcript summary"), "Interview record (1)");
+  assert.equal(await read(".vi-transcript summary"), "Interview record (2)");
 }
 
 async function bookRoundTrip() {
@@ -223,6 +226,9 @@ async function play({wrong = false, mobile = false} = {}) {
     throw new Error("Investigation shell did not initialize");
   });
   await idle();
+  assert.equal(await ui(() => document.querySelector("#case-choice").value), "reference");
+  assert.equal(await ui(() => document.querySelector("#case-choice option:checked").textContent),
+    "The Widow's Ruby · authored investigation");
   await click("#start");
   await until("#ac-room-title");
   await until("link#alibi-case-styles");
@@ -232,6 +238,7 @@ async function play({wrong = false, mobile = false} = {}) {
     await new Promise(resolve => styles.addEventListener("load", resolve, {once: true}));
   });
   assert.match(await read("#investigation > p"), /\n\n/);
+  assert.match(await read("#investigation > small"), /The Widow's Ruby · authored investigation/);
   assert.equal(await ui(() => getComputedStyle(document.querySelector("#investigation > p")).whiteSpace), "pre-line");
   assert.equal(await ui(() => document.querySelectorAll(".ac-rooms button").length), fixtures.opening.rooms.length);
   assert.equal(await read("#ac-inspection-title"), "Look closer");
@@ -541,7 +548,7 @@ try {
   `});
   await play();
   console.log("Desktop: reference walkthrough, interviews, NPC deferral and defense, both locks, casebook, incomplete proof, correct closure and new sample");
-  if (liveMock) console.log("Mocked character SDK: unsupported wording rejected, timeout retried, histories isolated");
+  if (liveMock) console.log("Mocked character SDK: unsupported wording replaced with a canonical reply, timeout retried, histories isolated");
   await play({wrong: true, mobile: true});
   console.log("Mobile: reference walkthrough, interviews, personal alibi and challenge, both locks, casebook, wrong closure and new sample");
   await publicFixture();

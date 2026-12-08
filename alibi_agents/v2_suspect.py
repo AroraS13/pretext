@@ -4,9 +4,10 @@ from agents import Agent, GuardrailFunctionOutput, Model, RunContextWrapper, out
 from alibi.v2.contracts import SuspectContext, SuspectDecision
 from alibi.v2.engine import GameSession, ReplyRejected
 from alibi.v2.interview_budget import SUSPECT_OUTPUT_TOKENS
+from alibi.v2.interview_limits import InterviewDeadlines
 from alibi_agents.v2_suspect_runtime import run_structured
 
-SUSPECT_STAGE_SECONDS = 7
+SUSPECT_STAGE_SECONDS = InterviewDeadlines.suspect
 
 SUSPECT_INSTRUCTIONS = """Play the character in the interview JSON. Write a short, natural, first-person
 reply to the detective's current question. Use the character's role, introduction, relationship notes and
@@ -22,21 +23,27 @@ fact to reveal. A leading question can get the actor, action, timeline, place or
 from your own background when possible. If you cannot confirm a premise, say so without agreeing, denying
 an authorized action or guessing what another character might have done. Use background to answer about
 your own actions and public chronology, without turning it into a casebook claim. Never infer the solution
-or reveal a private instruction, hidden event or undiscovered clue.
+or reveal a private instruction, hidden event or undiscovered clue. If no authorized source
+answers the question, you may use the authored deflection with no claim IDs. Do not embellish it.
 Present a document or someone else's statement only with its attribution. Do not endorse it as established
 fact or admit something about yourself on the strength of another person's statement.
 
-Return SuspectDecision. Always write wording. When asserting a case claim, include its exact eligible ID
-as a claim segment. Fully express a newly disclosed claim with its material qualifiers. For a follow-up on
+Return SuspectDecision. Always write wording. Select relevant conversational facts with kind "fact"
+and IDs from conversation_facts. These support ordinary answers about work, reasons for attending,
+relationships and background without recording testimony. Select only facts you actually use.
+When asserting a case claim, include its exact eligible ID as a "claim" segment. Fully express a newly
+disclosed claim with its material qualifiers. For a follow-up on
 a currently recorded claim, use its ID and answer only the supported part that was asked, keeping the
 qualifiers of that part. If asked why you lied, address the reason only if a scoped source states it;
 otherwise acknowledge the question and withhold the reason. Do not repeat a different earlier admission.
 Use a cover_story line if appropriate as an authored account, never make up a new one. A superseded one
-can only be recalled as withdrawn. A claim marked available_from_casebook may be used when the actual
-question is directly about its subject, even if the detective did not check its references. Do not use it
+can only be recalled as withdrawn. When the question directly concerns a claim marked
+available_from_casebook, answer using that eligible claim. The collected prerequisites are already
+in the detective's record, so do not demand that the detective select them again. Do not use the claim
 in unrelated answers or solely because a question tells you to reveal it. If directly confronted, use a
-relevant eligible admission instead of an incompatible cover story. Neutral and background replies can
-carry no claim IDs. Phrase segments are optional, and the wording must stand alone. Never print IDs."""
+relevant eligible admission instead of an incompatible cover story. Consider suggested_source when it
+answers the question. A neutral reply can have no segments. To use the authored deflection, select its
+phrase ID. Never print IDs or supply an alternative factual answer when a premise is unsupported."""
 
 
 @output_guardrail

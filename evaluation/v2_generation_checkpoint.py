@@ -180,7 +180,13 @@ async def check_checkpoint(state: Checkpoint) -> None:
         ):
             raise CheckpointError("A saved model stage is missing its execution provenance.")
     if state.canonical:
-        reproduction = compile_creative(state.draft, Random(state.seed))
+        # Early checkpoints predate generated background facts. Reproduce their
+        # original compiler output exactly before replaying the stored reviews.
+        legacy_grounding = not any(profile.speakable_facts for profile in state.canonical.knowledge)
+        legacy_checkpoint = state.draft.marked_owner is None
+        reproduction = compile_creative(
+            state.draft, Random(state.seed), legacy_grounding=legacy_grounding, legacy_checkpoint=legacy_checkpoint,
+        )
         if (not state.canonical.id.startswith("case_")
                 or reproduction.model_copy(update={"id": state.canonical.id}) != state.canonical):
             raise CheckpointError("Saved case no longer matches the compiled draft.")

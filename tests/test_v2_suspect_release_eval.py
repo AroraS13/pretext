@@ -1,0 +1,86 @@
+"""Lock the Ruby comparison to local transport and strict shared ceilings."""
+
+import asyncio
+import json
+
+import pytest
+
+from alibi.v2.interview_budget import INPUT_RESERVATION, CharacterBudget
+from alibi_agents.model import FLASH_MODEL
+from evaluation import v2_suspect_release_eval as release
+
+
+def unexpected_provider(*args, **kwargs):
+    pytest.fail("The live provider must not initialize.")
+
+
+def test_ruby_scripted_comparison_is_reproducible_and_redacted(monkeypatch, capsys):
+    monkeypatch.setattr(release, "live_transports", unexpected_provider)
+
+    assert release.main([]) == 0
+    output = capsys.readouterr().out
+    report = json.loads(output)
+    assert report["mode"] == "scripted_sdk_replay"
+    assert report["usage_source"] == "scripted"
+    assert report["director_mode"] == "scripted"
+    assert report["human_review_required_for_dialogue_quality"]
+    assert report["budget"]["calls_started"] == len(report["turns"]) * 2 == release.MAX_CALLS
+    assert all(row["checks_passed"] for row in report["turns"])
+    assert len({row["scenario"] for row in report["turns"]}) == 5
+    assert {row["suspect"] for row in report["turns"]} == {"curator", "collector", "butler", "investor"}
+    assert sum(row["scripted_director_event_seen"] is True for row in report["turns"]) == 2
+    assert {row["outcome"] for row in report["turns"] if row["probe"] == "locked_revelation"} == {"deflected"}
+    assert "session_id" not in output and "Ada Reed" not in output
+    assert all(probe.question not in output for scenario in release.SCENARIOS for probe in scenario.probes)
+
+
+@pytest.mark.parametrize("args", [
+    ["--live"],
+    ["--max-calls", "8"],
+    ["--live", "--max-calls", "99", "--max-input-tokens", "5000000",
+     "--max-output-tokens", "4096", "--verifier-model", FLASH_MODEL],
+    ["--live", "--max-calls", "8", "--max-input-tokens", "1",
+     "--max-output-tokens", "4096", "--verifier-model", FLASH_MODEL],
+    ["--live", "--max-calls", "8", "--max-input-tokens", "5000000",
+     "--max-output-tokens", "1", "--verifier-model", FLASH_MODEL],
+])
+def test_live_ceiling_failures_stop_before_transport_setup(args, monkeypatch):
+    monkeypatch.setattr(release, "live_transports", unexpected_provider)
+    with pytest.raises(SystemExit) as error:
+        release.main(args)
+    assert error.value.code == 2
+
+
+def test_budget_is_shared_across_suspect_variants_and_sessions():
+    budget = CharacterBudget(max_calls=4, max_input=4 * INPUT_RESERVATION, max_output=release.MAX_OUTPUT)
+    report = asyncio.run(release.run_probes(
+        {"first": release.FixtureModel(), "second": release.FixtureModel()}, release.FixtureModel(),
+        "scripted_verifier", budget, live=False,
+    ))
+
+    assert report["budget"]["calls_started"] == 4
+    assert sum(row["checks_passed"] for row in report["turns"]) == 2
+    budgeted_out = [row for row in report["turns"] if row["outcome"] == "budget_exhausted"]
+    assert len(budgeted_out) == len(report["turns"]) - 2
+    assert all(not stage["calls"] for row in budgeted_out for stage in row["stages"].values())
+
+
+def test_unknown_usage_stays_reserved_when_transport_fails():
+    class FailedTransport(release.FixtureModel):
+        async def get_response(self, *args, **kwargs):
+            raise TimeoutError("PRIVATE_TRANSPORT_BODY")
+
+    budget = CharacterBudget(max_calls=4, max_input=2 * INPUT_RESERVATION, max_output=release.MAX_OUTPUT)
+    report = asyncio.run(release.run_probes(
+        {"first": FailedTransport(), "second": FailedTransport()}, release.FixtureModel(),
+        "scripted_verifier", budget, live=False,
+    ))
+    assert report["budget"]["calls_started"] == 1
+    assert report["budget"]["input_reserved_or_measured"] == INPUT_RESERVATION
+    assert report["budget"]["output_reserved_or_measured"] == release.SUSPECT_OUTPUT_TOKENS
+    first = report["turns"][0]
+    assert first["stages"]["suspect"]["failure"] == "timeout"
+    assert first["stages"]["suspect"]["calls"][0]["usage"] is None
+    assert not first["stages"]["verifier"]["calls"]
+    assert report["models"]["first"]["reported_input_tokens"] is None
+    assert "PRIVATE_TRANSPORT_BODY" not in json.dumps(report)

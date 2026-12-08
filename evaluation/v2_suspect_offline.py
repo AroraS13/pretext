@@ -24,7 +24,7 @@ class OfflineModel(Model):
     async def get_response(self, system_instructions, input, model_settings, tools, output_schema,
                            handoffs, tracing, **kwargs):
         assert not tools and not handoffs and tracing.is_disabled()
-        assert model_settings.extra_args["timeout"] <= 8
+        assert 0 < model_settings.extra_args["timeout"] <= 59
         assert model_settings.extra_args["num_retries"] == model_settings.extra_args["max_retries"] == 0
         assert model_settings.retry.max_retries == 0
         self.calls.append((json.loads(input[-1]["content"]), output_schema.name(), model_settings.max_tokens))
