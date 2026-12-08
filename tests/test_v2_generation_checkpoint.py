@@ -618,6 +618,7 @@ def test_private_preview_uses_verified_candidate_without_export(vertex_http, tmp
     page = client.get("/")
     assert "Unvalidated developer playtest" in page.text
     assert "Unvalidated candidate" in page.text
+    assert '<option value="offline/developer-preview">Unvalidated candidate · Scripted witnesses</option>' in page.text
     assert client.get("/", headers={"host": "other.example"}).status_code == 400
     opened = client.post("/api/v2/sessions/offline/developer-preview").json()
     assert opened["title"].startswith("UNVALIDATED")
@@ -662,6 +663,7 @@ def test_private_preview_live_characters_use_production_vertex_adapters(vertex_h
     client = TestClient(app, base_url="http://127.0.0.1")
     page = client.get("/")
     assert "Unvalidated candidate · Live characters" in page.text
+    assert '<option value="offline/developer-preview">Unvalidated candidate · Live characters</option>' in page.text
     assert "AI-generated mystery" not in page.text
     assert client.get("/", headers={"host": "other.example"}).status_code == 400
     opening = client.post("/api/v2/sessions/offline/developer-preview").json()
@@ -693,8 +695,8 @@ def test_private_preview_live_characters_use_production_vertex_adapters(vertex_h
         suspect_packet, review_packet = map(packet, requests[-2:])
         assert 0 < requests[-2].extensions["timeout"]["read"] <= 11
         assert 0 < requests[-1].extensions["timeout"]["read"] <= 7
-        assert len(suspect_packet["background"]) == 3
-        assert f"{person['name']} is the {person['role'].lower()}." in review_packet["background"]
+        assert len(suspect_packet["background"]) == 6
+        assert f"I am the {person['role'].lower()} at Blackwood Manor." in review_packet["background"]
         assert suspect_packet["background"] == review_packet["background"]
         assert "decide who will run the new weaving school" in " ".join(suspect_packet["background"])
         assert profile["concern"] not in json.dumps(suspect_packet)
