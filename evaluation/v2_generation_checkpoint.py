@@ -26,7 +26,7 @@ from alibi_agents.v2_generation import (
     generation_model, load_pregenerated, outcome_digest, replay_review, review_case, save_pregenerated, verify_presentation,
 )
 from alibi_agents.v2_generation_creative import compile_creative
-from alibi_agents.v2_generation_draft import MysteryDraft
+from alibi_agents.v2_generation_draft import DraftProblem, MysteryDraft
 from alibi_agents.v2_generation_templates import CURRENT_SETTING, LEGACY_SETTING, GenerationSetting
 from alibi_agents.v2_generation_vertex import provider_failure
 from alibi_agents.v2_generation_writer import (
@@ -356,7 +356,16 @@ async def model_phase(phase: Phase, state: Checkpoint, generator: V2Generator, s
                                 tuple(item for item in assessment.findings if item.issue != "faithful"))
         return {"verification": verdict}
 
-    review = await review_case(state.candidate, generator.model_factory, stage, prior=state.critic_investigation)
+    corrections = ()
+    if state.critic_investigation:
+        previous = next((run for run in reversed(state.runs)
+                         if run.phase in {"critic", "verifier"} and run.calls_started), None)
+        if previous and previous.reason == "critic_invalid_verdict":
+            corrections = (previous.metric.validation_issues if previous.metric else ()) or (DraftProblem(
+                "invalid_output", "verdict", "Return every required key and all six narrative notes using the saved investigation",
+            ),)
+    review = await review_case(state.candidate, generator.model_factory, stage, prior=state.critic_investigation,
+                               corrections=corrections)
     if failure := review.logical_failure or review.narrative_failure:
         raise RejectedStage(failure)
     return {"critic": CriticResult(verdict=review.verdict, batches=review.batches)}
@@ -408,8 +417,8 @@ async def execute_phase(
         fidelity_findings = error.findings
     except REJECTED_OUTPUT:
         event = "rejected"
-        reason = stage.validation_issues[0].category if stage and stage.validation_issues else (
-            stage.critic_failure if stage and stage.critic_failure else "invalid_output"
+        reason = stage.critic_failure if stage and stage.critic_failure else (
+            stage.validation_issues[0].category if stage and stage.validation_issues else "invalid_output"
         )
     except MODEL_TIMEOUT_ERRORS:
         event, reason = "unavailable", "timeout"

@@ -5,8 +5,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Annotated, Literal
 
-from agents import RunContextWrapper, function_tool
-from pydantic import Field, StringConstraints
+from agents import ModelBehaviorError, RunContextWrapper, function_tool
+from pydantic import Field, StringConstraints, ValidationError
 
 from alibi.v2.contracts import (
     ID, DialogueSegment, InterrogateRequest, Model, Question, SuspectContext, SuspectDecision, SuspectID, Theory,
@@ -14,9 +14,14 @@ from alibi.v2.contracts import (
 )
 from alibi.v2.engine import GameError, GameSession
 from alibi_agents.v2_generation_activity import investigate_observed
-from alibi_agents.v2_narrative_review import NarrativeReview
+from alibi_agents.v2_generation_draft import DraftProblem
+from alibi_agents.v2_generation_vertex import ReviewOutputSchema
+from alibi_agents.v2_narrative_review import COVERAGE_CONSTRAINT, REVISION_CONSTRAINT, NarrativeNote, NarrativeReview
 
 MAX_BATCHES = 4
+CITATION_MIN, CITATION_MAX = 1, 9
+DEDUCTION_MIN, DEDUCTION_MAX = 12, 500
+ID_CONSTRAINT = "Use a 1–48 character ID starting with a lowercase ASCII letter, followed by lowercase letters, digits or underscores"
 # Topic names are authoring metadata, not sent to the detective. Aliases let ordinary questions
 # work without the detective knowing the exact private topic label.
 TOPIC_ALIASES = {
@@ -83,8 +88,8 @@ class InvestigationSnapshot(Model):
 
 
 class Finding(Model):
-    citations: Annotated[list[ID], Field(min_length=1, max_length=9)]
-    deduction: Annotated[str, StringConstraints(strip_whitespace=True, min_length=12, max_length=500)]
+    citations: Annotated[list[ID], Field(min_length=CITATION_MIN, max_length=CITATION_MAX)]
+    deduction: Annotated[str, StringConstraints(strip_whitespace=True, min_length=DEDUCTION_MIN, max_length=DEDUCTION_MAX)]
 
 
 class CriticVerdict(Model):
@@ -97,6 +102,80 @@ class CriticVerdict(Model):
 
 class NarrativeCriticVerdict(CriticVerdict):
     narrative: NarrativeReview
+
+
+class InvalidCriticVerdict(ModelBehaviorError):
+    """The final filing failed format or public-reference validation."""
+
+
+_VERDICT_FIELDS = set().union(*(model.model_fields for model in (
+    NarrativeCriticVerdict, Theory, Finding, NarrativeReview, NarrativeNote,
+)))
+_VERDICT_CONSTRAINTS = {
+    "missing": "Include this required field",
+    "extra_forbidden": "Remove unrecognized fields from this object",
+    "string_type": "Supply a JSON string",
+    "model_type": "Supply a JSON object with the required fields",
+    "list_type": "Supply a JSON array",
+    "string_pattern_mismatch": ID_CONSTRAINT,
+}
+
+
+def critic_problems(error: ValidationError) -> tuple[DraftProblem, ...]:
+    problems = []
+    for item in error.errors(include_input=False, include_url=False)[:8]:
+        code = item["type"]
+        if code == "json_invalid":
+            problems.append(DraftProblem("schema_parsing", "verdict", "Return one complete JSON object"))
+            continue
+        location = item["loc"][:-1] if code == "extra_forbidden" else item["loc"]
+        path = ""
+        for part in location:
+            if isinstance(part, int):
+                path += f"[item {part + 1}]"
+            elif part in _VERDICT_FIELDS:
+                path += ("." if path else "") + part
+            else:
+                break
+        context = item.get("ctx", {})
+        constraint = _VERDICT_CONSTRAINTS.get(code, "Use the required schema type")
+        category = "field_constraint"
+        if code == "narrative_revision":
+            path += ".revision"
+            constraint = REVISION_CONSTRAINT
+            category = "cross_field_validation"
+        elif code == "narrative_coverage" or (path == "narrative.notes" and code in {"too_short", "too_long"}):
+            path = "narrative.notes"
+            constraint = COVERAGE_CONSTRAINT
+            category = "cross_field_validation"
+        elif code in {"too_short", "too_long"} and path.endswith(".citations"):
+            constraint = f"Supply {CITATION_MIN}–{CITATION_MAX} distinct citation IDs per finding"
+        elif code == "string_too_short":
+            constraint = f"Use at least {context['min_length']} characters after trimming"
+        elif code == "string_too_long":
+            constraint = f"Use at most {context['max_length']} characters after trimming"
+        elif code == "literal_error":
+            constraint = f"Use one of the permitted values: {context['expected']}"
+        problems.append(DraftProblem(category, path or "verdict", constraint))
+    return tuple(problems)
+
+
+class CriticOutputSchema(ReviewOutputSchema):
+    def __init__(self):
+        super().__init__(NarrativeCriticVerdict)
+        self.problems: tuple[DraftProblem, ...] = ()
+
+    def validate_json(self, json_str: str) -> NarrativeCriticVerdict:
+        try:
+            verdict = NarrativeCriticVerdict.model_validate_json(json_str, strict=True)
+        except ValidationError as error:
+            self.problems = critic_problems(error)
+        else:
+            # Five notes are readable in legacy payloads, but cannot pass a live review.
+            if len(verdict.narrative.notes) == 6:
+                return verdict
+            self.problems = (DraftProblem("cross_field_validation", "narrative.notes", COVERAGE_CONSTRAINT),)
+        raise InvalidCriticVerdict("Critic verdict failed local validation") from None
 
 
 @dataclass
