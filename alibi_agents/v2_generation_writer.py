@@ -26,8 +26,8 @@ should sound like someone remembering an encounter. Explain unfamiliar terms fro
 story. Cut forced atmosphere and filler. Leave deductions to the player.
 
 Preserve attributions, qualifiers, names, times, durations, exact quotes and evidentiary limits.
-Return each supplied key at most once. Include a substantive briefing rewrite, with changes to
-wording and flow beyond formatting. Omit any other passage unless the edit helps the player.
+Return each supplied key at most once. Prefer a clear, concise briefing. Keep the compiler's
+wording where it already works. Return edits=[] if no change would help the player.
 Do not add quotations or edit passages absent from the packets."""
 
 DRAFT_AUDIT_INSTRUCTIONS = """Also review the architect's typed fragments against the supplied
@@ -54,7 +54,7 @@ class PresentationEdit(Model):
 
 
 class PresentationOverlay(Model):
-    edits: Annotated[list[PresentationEdit], Field(min_length=1, max_length=16)]
+    edits: Annotated[list[PresentationEdit], Field(max_length=16)]
 
 
 class FactPacket(Model):
@@ -139,7 +139,7 @@ def apply_overlay(case: CaseDefinition, overlay: PresentationOverlay, *, legacy:
         raise OverlayError("overlay_duplicate_key", "Use each authorized presentation ID at most once")
     if not proposed.keys() <= sources.keys():
         raise OverlayError("overlay_unknown_key", "Use only an authorized presentation ID from the supplied packets")
-    if "briefing" not in proposed:
+    if legacy and "briefing" not in proposed:
         raise OverlayError("overlay_missing_briefing", "Include a rewritten briefing")
 
     evidence = indexed(case.evidence)
@@ -148,8 +148,8 @@ def apply_overlay(case: CaseDefinition, overlay: PresentationOverlay, *, legacy:
     reasons: Counter[str] = Counter()
     edits = {}
     review_chars = 0
-    # Reserve review space for the required briefing before considering optional edits.
-    for key in ("briefing", *(key for key in proposed if key != "briefing")):
+    # Review a proposed briefing before spending the remaining review space.
+    for key in sorted(proposed, key=lambda key: key != "briefing"):
         source, text = sources[key], proposed[key]
         reason = None
         if (text is None or not text.strip() or len(text) > 2000
@@ -168,7 +168,7 @@ def apply_overlay(case: CaseDefinition, overlay: PresentationOverlay, *, legacy:
             reason = "review_size"
 
         if reason:
-            if key == "briefing":
+            if legacy and key == "briefing":
                 raise OverlayError(f"overlay_briefing_{reason}", "Rewrite the briefing using its facts and any exact quotes")
             reasons[reason] += 1
             continue
@@ -180,7 +180,7 @@ def apply_overlay(case: CaseDefinition, overlay: PresentationOverlay, *, legacy:
         return item if value is None else item.model_copy(update={field: value})
 
     candidate = case.model_copy(update={
-        "briefing": edits["briefing"],
+        "briefing": edits.get("briefing", case.briefing),
         "rooms": tuple(update(room, "room", "description") for room in case.rooms),
         "characters": tuple(update(person, "suspect", "introduction") for person in case.characters),
         "evidence": tuple(update(item, "evidence", "text") for item in case.evidence),

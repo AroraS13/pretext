@@ -25,6 +25,7 @@ from alibi_agents.v2_suspect import run_suspect
 from alibi_agents.v2_suspect_verifier import verify_wording
 from evaluation.v2_suspect_gold import GOLD_REVIEWS, score_verifier
 from evaluation.v2_suspect_offline import OfflineModel
+from vertex_mock import vertex_http
 
 
 def propose(wording, *claims, attitude="neutral"):
@@ -102,7 +103,7 @@ def test_identity_relationship_followup_and_guarded_voices_use_scoped_memory():
     assert verifier.calls[1][0]["prior_questions"] == [replies[0][1]]
     assert verifier.calls[3][0]["prior_questions"] == []
     for data, schema, limit in verifier.calls:
-        assert schema == "WordingVerdict" and limit < 200
+        assert schema == "WordingVerdict" and limit == 320
         assert set(data) == {
             "wording", "character", "acquaintances", "relationships", "question", "prior_questions",
             "selected_claims", "own_claims", "presented_evidence", "presented_claims",
@@ -110,7 +111,7 @@ def test_identity_relationship_followup_and_guarded_voices_use_scoped_memory():
         }
         assert "wage petition" not in json.dumps(data)
     for data, schema, limit in suspect.calls:
-        assert schema == "SuspectDecision" and limit < 400
+        assert schema == "SuspectDecision" and limit == 768
         assert "concern" not in data and "ledger" not in data and "crime" not in data
         assert not data["presented_claims"] and not data["presented_evidence"]
 
@@ -292,7 +293,7 @@ def test_director_single_call_only_at_authored_checkpoint(selection, event_count
     assert discover(client, base, "prop_opening_plate")["events"] == view["events"]
     assert len(model.calls) == 1
     snapshot, schema, limit = model.calls[0]
-    assert schema == "DirectorDecision" and limit < 100
+    assert schema == "DirectorDecision" and limit == 192
     assert set(snapshot) == {"options", "evidence", "claims", "suspicion"}
     assert [option["id"] for option in snapshot["options"]] == ["envelope_doubt"]
     assert "private transport error" not in caplog.text
@@ -521,7 +522,7 @@ def test_unreported_timed_out_call_retains_budget_and_leaves_interview_unchanged
     timeout = interview(client, base, "Who took it?")
     assert timeout.status_code == 504 and "suspect" in timeout.text
     assert "stage=suspect code=timeout" in caplog.text
-    assert (budget.calls, budget.input, budget.output) == (1, INPUT_RESERVATION, 384)
+    assert (budget.calls, budget.input, budget.output) == (1, INPUT_RESERVATION, 768)
     assert interview(client, base, "Who took it?").status_code == 429
     assert client.get(base).json() == before
     assert len(suspect.calls) == 1 and not verifier.calls
@@ -726,3 +727,31 @@ def test_live_model_roles_can_use_independent_ids(monkeypatch):
     suspect, _ = model_for("v2_suspect")
     verifier, _ = model_for("v2_verifier")
     assert suspect.model == FLASH_LITE_MODEL and verifier.model == FLASH_MODEL
+
+
+def test_vertex_roles_have_independent_model_and_thinking_defaults_and_overrides(monkeypatch, vertex_http):
+    from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, MODEL_PROFILES, model_for
+
+    for env, _, _, fallback in MODEL_PROFILES.values():
+        monkeypatch.delenv(f"ALIBI_V2_{env}_MODEL", raising=False)
+        monkeypatch.delenv(f"ALIBI_V2_{env}_THINKING_LEVEL", raising=False)
+        if fallback:
+            monkeypatch.delenv(fallback, raising=False)
+    expected = {
+        "generator": (FLASH_MODEL, "MEDIUM"), "writer": (FLASH_MODEL, "MEDIUM"),
+        "factual_verifier": (FLASH_MODEL, "LOW"), "critic": (FLASH_MODEL, "MEDIUM"),
+        "v2_suspect": (FLASH_MODEL, "MINIMAL"), "v2_verifier": (FLASH_MODEL, "MINIMAL"),
+        "director": (FLASH_LITE_MODEL, "MINIMAL"),
+    }
+
+    def configured(role):
+        model, settings = model_for(role)
+        return model.model, settings.extra_args["extra_body"]["generationConfig"]["thinkingConfig"]["thinkingLevel"]
+
+    assert {role: configured(role) for role in expected} == expected
+    monkeypatch.setenv("ALIBI_V2_FACTUAL_VERIFIER_MODEL", FLASH_LITE_MODEL)
+    monkeypatch.setenv("ALIBI_V2_INTERVIEW_VERIFIER_THINKING_LEVEL", " high ")
+    monkeypatch.setenv("ALIBI_V2_DIRECTOR_THINKING_LEVEL", "low")
+    assert configured("factual_verifier") == (FLASH_LITE_MODEL, "LOW")
+    assert configured("v2_verifier") == (FLASH_MODEL, "HIGH")
+    assert configured("director") == (FLASH_LITE_MODEL, "LOW")

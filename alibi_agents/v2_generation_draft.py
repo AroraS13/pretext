@@ -314,9 +314,9 @@ def cast(draft: MysteryDraft):
 ARCHITECT_INSTRUCTIONS = f"""Invent a new, compact theft mystery set at {CURRENT_SETTING.venue}. Create
 the reason this particular object matters, why four guests have been drawn together, what the
 player stands to lose and why a past decision has come back to trouble the house. Use concrete
-human consequences, in everyday words. {CURRENT_SETTING.reference_title} is an editorial standard for stakes
-and clarity. Invent an unrelated plot with an original title. Use each guest ID exactly once in
-guests (curator, collector, butler, investor).
+human consequences in everyday words. Prefer one familiar object, one ownership dispute and one direct
+consequence. Keep guest backgrounds simple. Invent an original plot and title. Use each guest ID
+exactly once in guests (curator, collector, butler, investor).
 
 The Python mechanism is fixed: an exhibit authentic at first bell is stolen at second bell
 through a display's rear sliding shelf. Before the end of the evening the assembled guests must

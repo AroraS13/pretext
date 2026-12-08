@@ -5,7 +5,7 @@ from alibi.v2.contracts import DirectorContext, DirectorDecision
 from alibi_agents.v2_suspect_runtime import run_structured
 
 DIRECTOR_STAGE_SECONDS = 8
-DIRECTOR_OUTPUT_TOKENS = 96
+DIRECTOR_OUTPUT_TOKENS = 192
 
 DIRECTOR_INSTRUCTIONS = """Choose at most one authored option from the public checkpoint JSON,
 or return option_id=null and let the investigation proceed. Judge the reaction as the named

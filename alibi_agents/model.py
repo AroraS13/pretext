@@ -14,17 +14,29 @@ MODEL_TIMEOUT_ERRORS = (TimeoutError, asyncio.TimeoutError, ModelTimeoutError, A
 FLASH_MODEL = "vertex_ai/gemini-3.5-flash"
 FLASH_LITE_MODEL = "vertex_ai/gemini-3.5-flash-lite"
 VERTEX_GEMINI_35_MODELS = frozenset({FLASH_MODEL, FLASH_LITE_MODEL})
+THINKING_LEVELS = frozenset({"MINIMAL", "LOW", "MEDIUM", "HIGH"})
+MODEL_PROFILES = {
+    "generator": ("GENERATOR", FLASH_MODEL, "MEDIUM", None),
+    "writer": ("WRITER", FLASH_MODEL, "MEDIUM", None),
+    "factual_verifier": ("FACTUAL_VERIFIER", FLASH_MODEL, "LOW", "ALIBI_V2_VERIFIER_MODEL"),
+    "critic": ("CRITIC", FLASH_MODEL, "MEDIUM", "ALIBI_CRITIC_MODEL"),
+    "v2_suspect": ("SUSPECT", FLASH_MODEL, "MINIMAL", "ALIBI_MODEL"),
+    "v2_verifier": ("INTERVIEW_VERIFIER", FLASH_MODEL, "MINIMAL", "ALIBI_V2_VERIFIER_MODEL"),
+    "director": ("DIRECTOR", FLASH_LITE_MODEL, "MINIMAL", "ALIBI_MODEL"),
+}
 
 
-def model_for(role: str, *, model: Model | None = None) -> tuple[Model, ModelSettings]:
-    if role == "critic":
-        name = os.getenv("ALIBI_CRITIC_MODEL", FLASH_MODEL)
-    else:
-        name = os.getenv("ALIBI_MODEL", FLASH_LITE_MODEL)
-    if role in {"v2_suspect", "v2_verifier"}:
-        env = "ALIBI_V2_SUSPECT_MODEL" if role == "v2_suspect" else "ALIBI_V2_VERIFIER_MODEL"
-        injected_name = getattr(model, "model", None)
-        name = injected_name if isinstance(injected_name, str) and injected_name else os.getenv(env) or name
+def model_for(role: str, *, model: Model | None = None, override: str | None = None) -> tuple[Model, ModelSettings]:
+    env, default_model, default_thinking, legacy_env = MODEL_PROFILES[role]
+    legacy_name = os.getenv(legacy_env) if legacy_env else None
+    if role == "v2_verifier":
+        legacy_name = legacy_name or os.getenv("ALIBI_MODEL")
+    injected_name = getattr(model, "model", None)
+    name = (override or (injected_name if isinstance(injected_name, str) else None)
+            or os.getenv(f"ALIBI_V2_{env}_MODEL") or legacy_name or default_model)
+    thinking_level = os.getenv(f"ALIBI_V2_{env}_THINKING_LEVEL", default_thinking).strip().upper()
+    if thinking_level not in THINKING_LEVELS:
+        raise ValueError(f"ALIBI_V2_{env}_THINKING_LEVEL must be MINIMAL, LOW, MEDIUM or HIGH")
     if model is None:
         os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
         import litellm
@@ -35,19 +47,18 @@ def model_for(role: str, *, model: Model | None = None) -> tuple[Model, ModelSet
         model = LitellmModel(model=name, api_key="unused")
 
     extra_args: dict[str, Any] = {
-        "vertex_location": os.getenv("ALIBI_VERTEX_LOCATION") or os.getenv("VERTEXAI_LOCATION") or "global",
-        "timeout": 12 if role in {"suspect", "v2_suspect", "v2_verifier"} else 25,
+        "timeout": 12 if role in {"director", "v2_suspect", "v2_verifier"} else 25,
         "num_retries": 0,
         "max_retries": 0,
         "no-log": True,
         "caching": False,
     }
     if name.startswith("vertex_ai/"):
+        extra_args["vertex_location"] = os.getenv("ALIBI_VERTEX_LOCATION") or os.getenv("VERTEXAI_LOCATION") or "global"
         project = os.getenv("VERTEXAI_PROJECT") or os.getenv("GOOGLE_CLOUD_PROJECT")
         if project:
             extra_args["vertex_project"] = project
 
-    thinking_level = "LOW" if role == "critic" else "MINIMAL"
     if name in VERTEX_GEMINI_35_MODELS:
         # LiteLLM 1.83.0 lacks these models in its bundled capability catalog.
         # The SDK forwards extra_args with tracing off, and LiteLLM merges the

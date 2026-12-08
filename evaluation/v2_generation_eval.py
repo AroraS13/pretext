@@ -92,7 +92,7 @@ async def offline_eval(*, timeouts=SYNCHRONOUS_TIMEOUTS):
         checks[label] = (outcome.source == "generated" and outcome.case.crime.theory == walkthrough(premise).verdict().theory
                          and [event.requests for event in outcome.trace] == [1, 1, 1, 4]
                          and all(getattr(report.attempts[0], axis) == "pass"
-                                 for axis in ("compilation", "fidelity", "logic", "narrative")))
+                                 for axis in ("compilation", "fidelity", "logic")))
 
     first, second = DRAFTS
     outcome, report = await run("unearned_proof_then_timeout", drafts=[first, second],

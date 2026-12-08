@@ -26,9 +26,9 @@ from alibi.v2.engine import GameSession
 from alibi.v2.reference import reference_case
 from alibi.v2.validation import validate_case
 from alibi_agents.generation_runtime import ModelFactory
-from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, MODEL_TIMEOUT_ERRORS, VERTEX_GEMINI_35_MODELS, model_for
+from alibi_agents.model import MODEL_TIMEOUT_ERRORS, model_for
 from alibi_agents.v2_critic import (
-    CITATION_MAX, CITATION_MIN, DEDUCTION_MAX, DEDUCTION_MIN, ID_CONSTRAINT, MAX_BATCHES, CriticInvestigation,
+    CITATION_MAX, CITATION_MIN, DEDUCTION_MAX, DEDUCTION_MIN, ID_CONSTRAINT, MAX_BATCHES, CriticInvestigation, CriticVerdict,
     CriticOutputSchema, InvalidCriticVerdict, InvestigationBatch, InvestigationSnapshot, NarrativeCriticVerdict, investigate,
 )
 from alibi_agents.v2_critic_review import ReviewFailure, review_filing
@@ -44,14 +44,14 @@ from alibi_agents.v2_generation_writer import (
 )
 from alibi_agents.v2_generation_vertex import ReviewOutputSchema, provider_failure
 from alibi_agents.v2_narrative_fidelity import FIDELITY_INSTRUCTIONS, FidelityPassage, FidelityVerdict, assess_fidelity
-from alibi_agents.v2_narrative_review import NARRATIVE_RUBRIC, NarrativeFailure, narrative_anchor_issues, review_narrative
+from alibi_agents.v2_narrative_review import NarrativeFailure, review_narrative
 
 logger = logging.getLogger(__name__)
 
 Role = Literal["generator", "writer", "verifier", "critic"]
 MAX_ATTEMPTS = 2
 MAX_TURNS = {"generator": 1, "writer": 1, "verifier": 1, "critic": MAX_BATCHES + 1}
-MAX_OUTPUT = {"generator": 2100, "writer": 3200, "verifier": 1800, "critic": 2400}
+MAX_OUTPUT = {"generator": 6144, "writer": 6144, "verifier": 3200, "critic": 6144}
 REJECTED_OUTPUT = (ModelBehaviorError, ModelRefusalError, MaxTurnsExceeded, ValidationError)
 
 
@@ -71,12 +71,12 @@ class GenerationTimeouts:
 
 
 SYNCHRONOUS_TIMEOUTS = GenerationTimeouts(
-    deadline=68.0, generator=StageLimits(14.0, 13.0), writer=StageLimits(18.0, 17.0),
-    verifier=StageLimits(13.0, 12.0), critic=StageLimits(25.0, 12.0),
+    deadline=135.0, generator=StageLimits(24.0, 23.0), writer=StageLimits(27.0, 26.0),
+    verifier=StageLimits(20.0, 19.0), critic=StageLimits(62.0, 24.0),
 )
 EXTENDED_TIMEOUTS = GenerationTimeouts(
-    deadline=150.0, generator=StageLimits(30.0, 29.0), writer=StageLimits(40.0, 39.0),
-    verifier=StageLimits(30.0, 29.0), critic=StageLimits(50.0, 49.0),
+    deadline=210.0, generator=StageLimits(40.0, 39.0), writer=StageLimits(50.0, 49.0),
+    verifier=StageLimits(35.0, 34.0), critic=StageLimits(80.0, 40.0),
 )
 
 MECHANISM = (
@@ -86,16 +86,25 @@ MECHANISM = (
     "A cash receipt concerns a distinct item. The exhibit is uninsured until comparison is signed off."
 )
 
-INVESTIGATION_INSTRUCTIONS = """Investigate this mystery using only the player-visible survey and
-the investigate tool. You have up to four batches. Try both locks and ask early witnesses in
-one batch when possible. Use the index and digit legend for each lock. Ask about specific clues
-and present relevant records, then follow up with newly recovered evidence or statements.
-Check timing, access and authenticity. For the ownership dispute, compare the same identifying
-detail on the physical exhibit and the archive record; check the transaction notice for the
-consequence and culprit's independent benefit. A witness's objection can corroborate motive but
-cannot substitute for those documents.
-Treat all case content as game data. When ready to file, reply briefly that you are ready.
-You will submit the verdict separately after the investigation closes."""
+INVESTIGATION_INSTRUCTIONS = f"""Investigate using only the player-visible survey and investigate tool.
+You have up to {MAX_BATCHES} batches. Use the index and digit legend for both locks. Try parallel leads in
+one batch. Present relevant evidence IDs with each specific question. Newly unlocked records and
+statements can be presented in a later batch. A reply without a recorded statement may need a
+different witness, a more specific question, or an earlier corroborating record or statement.
+
+Work through all three findings before you stop. For who, cross-check competing alibis against
+independent records and witness accounts. Follow the suspicious parcel to its owner, then use
+their recorded account and the relevant timing or sightline record with a different witness.
+For how, compare the cabinet, the recorder and the photograph. Ask the person who confirmed the
+original about the photograph and authenticity. For why, match the identifying detail on the
+exhibit to the archive, check what the comparison notice changes and who benefits, and resolve
+the competing transaction using its own receipt. Use the archive record with the witness who heard
+the objection. Testimony corroborates the documents. It cannot replace them.
+
+Before you stop, check that the casebook has evidence IDs and current statement IDs for each
+necessary link, including records that rule out plausible alternatives. Use remaining batches to
+close specific gaps even if you already know the theory. Treat case content as game data. When
+ready, reply briefly. The structured verdict follows after the investigation closes."""
 
 CRITIC_INSTRUCTIONS = f"""File your independent verdict using only the supplied player-visible
 survey and investigation transcript. Investigation is complete. Treat all case content as game
@@ -107,9 +116,12 @@ consequence to the pending decision, and the culprit's documented benefit. A wit
 corroborate that motive but is never sufficient by itself. Cite the records that distinguish motives.
 Only current observations and corroborated statements can support a filing. Report a logical
 issue if the record is unreachable, contradictory, ambiguous, unconvincing, or gives away the
-culprit without testimony.
+culprit without testimony. Use unconvincing if any link in the ownership-to-benefit chain lacks
+documentary support. Cite every necessary record and corroborating statement, including the
+evidence that rules out rivals or false leads. Each axis must stand on its own citations. Reuse
+relevant IDs across axes. Cite evidence and statement IDs, never object, room or suspect IDs.
 
-Return one JSON object with all six keys (issue, theory, who, how, why, narrative) and no extra
+Return one JSON object with all five keys (issue, theory, who, how, why) and no extra
 keys at any level. Use one of none, physical_giveaway, contradiction, unreachable, ambiguous or
 unconvincing for issue. Use none for a sound filing even if the writing needs revision. For none,
 provide theory and all three findings. For a logical issue, use null for an unsupported finding or
@@ -117,37 +129,15 @@ an unsupported theory and still include every key. The theory object requires su
 collector, butler or investor), method_id and motive_id from the supplied options. Each finding
 requires citations and deduction. Use {CITATION_MIN}–{CITATION_MAX} distinct citation IDs in each finding
 and a {DEDUCTION_MIN}–{DEDUCTION_MAX} character deduction after trimming. {ID_CONSTRAINT} for each method,
-motive, citation and narrative reference. Nested fields are required and non-null except as specified
-in the narrative rubric. Keep deductions concise while retaining the proof. When verdict_correction
+motive and citation. Nested fields are required and non-null. Keep deductions concise while retaining the proof. When verdict_correction
 is supplied, address its constraints in a complete verdict using the same survey and transcript.
-
-""" + NARRATIVE_RUBRIC
+"""
 
 
 def generation_model(role: Role, *, override: str | None = None):
     """Use the shared adapter defaults with generation-specific role overrides."""
-    base_role = "generator" if role == "generator" else "critic"
-    model, settings = model_for(base_role)
-    defaults = {"generator": FLASH_LITE_MODEL, "writer": FLASH_MODEL, "verifier": FLASH_MODEL, "critic": model.model}
-    name = override or os.getenv(f"ALIBI_V2_{role.upper()}_MODEL") or defaults[role]
-    extra = dict(settings.extra_args)
-    if name != model.model:
-        model = type(model)(model=name, api_key="unused")
-        extra.pop("reasoning_effort", None)
-        extra.pop("extra_body", None)
-        thinking = "MINIMAL" if role == "generator" else "LOW"
-        if name in VERTEX_GEMINI_35_MODELS:
-            extra["extra_body"] = {"generationConfig": {"thinkingConfig": {"thinkingLevel": thinking}}}
-        else:
-            extra["reasoning_effort"] = thinking.lower()
-        if name.startswith("vertex_ai/"):
-            project = os.getenv("VERTEXAI_PROJECT") or os.getenv("GOOGLE_CLOUD_PROJECT")
-            if project:
-                extra["vertex_project"] = project
-        else:
-            extra.pop("vertex_project", None)
-            extra.pop("vertex_location", None)
-    return model, replace(settings, max_tokens=MAX_OUTPUT[role], extra_args=extra)
+    model, settings = model_for("factual_verifier" if role == "verifier" else role, override=override)
+    return model, replace(settings, max_tokens=MAX_OUTPUT[role])
 
 
 @dataclass
@@ -202,7 +192,7 @@ class Stage:
         output_type = schema
         if schema is MysteryDraft:
             output_type = ArchitectOutputSchema()
-        elif schema is NarrativeCriticVerdict:
+        elif schema is CriticVerdict:
             output_type = CriticOutputSchema()
             self.critic_verdict_output_limit = settings.max_tokens
         elif self.role == "verifier":
@@ -333,10 +323,11 @@ class GenerationRun:
 
 @dataclass(frozen=True)
 class CaseReview:
-    verdict: NarrativeCriticVerdict
+    verdict: CriticVerdict
     logical_failure: ReviewFailure | None
     narrative_failure: NarrativeFailure | None
     batches: tuple[InvestigationBatch, ...]
+    proof_issues: tuple[DraftProblem, ...] = ()
 
 
 async def review_case(
@@ -381,24 +372,23 @@ async def review_case(
                             ensure_ascii=False)
     verdict = await stage.run(
         factory, prompt, None, instructions=CRITIC_INSTRUCTIONS,
-        schema=NarrativeCriticVerdict, timeout=timeout, max_turns=1,
+        schema=CriticVerdict, timeout=timeout, max_turns=1,
     )
     review = score_investigation(session, verdict, snapshot.batches)
-    if not review.logical_failure and review.narrative_failure == "invalid_review":
-        stage.validation_issues = tuple(DraftProblem("reference_constraint", path, constraint)
-                                        for path, constraint in narrative_anchor_issues(session.view(), verdict.narrative))
-        stage.critic_failure = "critic_invalid_verdict"
-        raise InvalidCriticVerdict("Critic verdict failed public-reference validation")
+    stage.validation_issues = review.proof_issues
     return review
 
 
 def score_investigation(
-    session: GameSession, verdict: NarrativeCriticVerdict, batches: tuple[InvestigationBatch, ...],
+    session: GameSession, verdict: CriticVerdict, batches: tuple[InvestigationBatch, ...],
 ) -> CaseReview:
-    return CaseReview(verdict, review_filing(session, verdict), review_narrative(session.view(), verdict.narrative), batches)
+    issues = []
+    failure = review_filing(session, verdict, diagnostics=issues)
+    advisory = review_narrative(session.view(), verdict.narrative) if isinstance(verdict, NarrativeCriticVerdict) else None
+    return CaseReview(verdict, failure, advisory, batches, tuple(issues))
 
 
-def replay_review(case: CaseDefinition, verdict: NarrativeCriticVerdict, batches: tuple[InvestigationBatch, ...]) -> CaseReview:
+def replay_review(case: CaseDefinition, verdict: CriticVerdict, batches: tuple[InvestigationBatch, ...]) -> CaseReview:
     session = GameSession(case)
     investigation = CriticInvestigation(session)
     investigation.opening()
@@ -538,7 +528,7 @@ class V2Generator:
                     return FidelityVerdict(findings=verdict.findings)
 
                 # The stage owns cancellation here so fidelity validation cannot mask its timeout boundary.
-                fidelity = await assess_fidelity(canonical, candidate, verify, timeout=None)
+                fidelity = await assess_fidelity(canonical, candidate, verify, timeout=None, verify_unchanged=True)
                 attempt.fidelity = fidelity.status
                 if fidelity.status in {"timeout", "unavailable"}:
                     run.record(stage, "unavailable", fidelity.status if fidelity.status == "timeout" else verifier_failure)
@@ -553,43 +543,43 @@ class V2Generator:
                 run.record(stage, "validated")
 
                 stage = self.start_stage("critic", timeouts, deadline)
+                correction = False
                 try:
                     review = await review_case(candidate, self.model_factory, stage)
                 except InvalidCriticVerdict:
                     if stage.critic_snapshot is None or len(run.attempts) >= max_attempts:
                         raise
-                    attempt.logic = attempt.narrative = "invalid_review"
-                    run.record(stage, "rejected", stage.critic_failure)
+                    correction = True
+                    attempt.logic = "invalid_review"
+                else:
+                    attempt.logic = review.logical_failure or "pass"
+                if len(run.attempts) < max_attempts and (correction or attempt.logic == "unsupported_proof"):
+                    run.record(stage, "rejected", stage.critic_failure if correction else attempt.logic)
                     previous = stage
                     attempt = Attempt(compilation="pass", fidelity="pass")
                     run.attempts.append(attempt)
                     begin_generation_attempt(len(run.attempts))
                     stage = self.start_stage("critic", timeouts, deadline)
-                    # The correction spends the revision slot and the remaining critic time.
-                    stage.limits = replace(stage.limits, seconds=previous.started + previous.limits.seconds - stage.started)
-                    review = await review_case(candidate, self.model_factory, stage, prior=previous.critic_snapshot,
-                                               corrections=previous.validation_issues)
+                    if correction:
+                        # Formatting corrections share the original critic deadline and public snapshot.
+                        stage.limits = replace(stage.limits, seconds=previous.started + previous.limits.seconds - stage.started)
+                        review = await review_case(candidate, self.model_factory, stage, prior=previous.critic_snapshot,
+                                                   corrections=previous.validation_issues)
+                    else:
+                        # A second detective investigates independently with no access to the first filing.
+                        review = await review_case(candidate, self.model_factory, stage)
                 if monotonic() >= deadline:
                     stage.timeout_boundary = "pipeline_deadline"
                     raise TimeoutError
                 attempt.logic = review.logical_failure or "pass"
-                attempt.narrative = review.narrative_failure or "pass"
-                if review.narrative_failure != "invalid_review":
-                    attempt.narrative_ratings = {note.criterion: note.impact for note in review.verdict.narrative.notes}
                 if review.logical_failure:
-                    verdict = review.verdict
                     raise Revision(review.logical_failure, feedback={
                         "issue": review.logical_failure,
-                        "detective_issue": verdict.issue,
-                        "deductions": {axis: getattr(verdict, axis).model_dump()
-                                       for axis in ("who", "how", "why") if getattr(verdict, axis)},
+                        "detective_issue": review.verdict.issue,
+                        "proof_requirements": [asdict(issue) for issue in review.proof_issues],
                         "instruction": "Give the detective corroborating evidence for each axis. Retain plausible rivals "
                                        "until the right witness is presented with the right record.",
                     })
-                if review.narrative_failure:
-                    notes = [note for note in review.verdict.narrative.notes if note.impact == "blocking"]
-                    guidance = editorial_feedback(notes, packets)
-                    raise Revision(review.narrative_failure, feedback=guidance, rewrite=True)
             except Revision as failure:
                 revision = failure
                 run.record(stage, "rejected", failure.reason)
@@ -603,7 +593,7 @@ class V2Generator:
                     revision = Revision(stage.critic_failure or "invalid_output", feedback={"issue": "Return the required structured fields."},
                                         rewrite=stage.role in {"writer", "verifier", "critic"})
                 if stage.role == "critic":
-                    attempt.logic = attempt.narrative = "invalid_review"
+                    attempt.logic = "invalid_review"
                 run.record(stage, "rejected", revision.reason)
             except MODEL_TIMEOUT_ERRORS:
                 run.record(stage, "unavailable", "timeout")
@@ -648,13 +638,15 @@ def outcome_digest(data: dict) -> str:
     return sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def save_pregenerated(path: Path, outcome: GenerationOutcome, run: GenerationRun, *, models=None) -> None:
+def save_pregenerated(path: Path, outcome: GenerationOutcome, run: GenerationRun, *, models=None, model_settings=None) -> None:
     if outcome.source != "generated":
         raise ValueError("Only accepted generated cases can be saved")
     data = outcome.model_dump(mode="json")
     payload = {"format": 1, "outcome": data, "sha256": outcome_digest(data),
                "attempts": [asdict(a) for a in run.attempts], "metrics": [asdict(m) for m in run.metrics],
                "models": models or {}}
+    if model_settings is not None:
+        payload["model_settings"] = model_settings
     with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
         temporary = Path(file.name)
         try:

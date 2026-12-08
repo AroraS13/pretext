@@ -27,7 +27,7 @@ from alibi_agents.v2_activity import character_stage
 
 logger = logging.getLogger(__name__)
 DIRECTOR_TIMEOUT = 10
-GENERATOR_TIMEOUT = 75
+GENERATOR_TIMEOUT = 142
 RECOVERABLE_INTERVIEW_FAILURES = {"timeout", "unavailable", "invalid_output", "guardrail_rejected", "turn_limit",
                                   "selection", "contradiction", "claim_mismatch"}
 CHARACTER_LIMIT_DETAIL = "This case has reached its live character limit. Keep investigating or start a new case."

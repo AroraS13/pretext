@@ -11,7 +11,7 @@ from agents import ModelBehaviorError
 
 from alibi.v2.engine import GameSession
 from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL
-from alibi_agents.v2_critic import CriticInvestigation, NarrativeCriticVerdict
+from alibi_agents.v2_critic import CriticInvestigation, CriticVerdict
 from alibi_agents.v2_generation import EXTENDED_TIMEOUTS, MAX_OUTPUT, SYNCHRONOUS_TIMEOUTS
 from alibi_agents.v2_generation_creative import compile_creative
 from alibi_agents.v2_generation_draft import MysteryDraft
@@ -22,7 +22,7 @@ from alibi_agents.v2_generation_writer import (
 from evaluation.live_budget import INPUT_TOKEN_RESERVATION, BudgetedModel, LiveBudget
 from evaluation.v2_generation_creative_fixtures import DRAFTS, mock_fidelity, mock_writer_edits, walkthrough
 from evaluation.v2_generation_eval import compare_writers, live_eval, main, verifier_probe
-from evaluation.v2_narrative_fixtures import mock_narrative_verdict, review_steps
+from evaluation.v2_narrative_fixtures import review_steps
 from vertex_mock import vertex_http, vertex_reply
 
 
@@ -32,7 +32,7 @@ def replies_for(case, premise):
     candidate = apply_overlay(case, PresentationOverlay(edits=edits)).case
     survey = json.loads(CriticInvestigation(GameSession(candidate)).opening())
     gold = walkthrough(premise)
-    steps = review_steps(gold, survey, mock_narrative_verdict(gold.verdict(), survey))
+    steps = review_steps(gold, survey, gold.verdict())
     return [json.dumps({"edits": edits}), json.dumps(mock_fidelity(edits)), *steps]
 
 
@@ -52,8 +52,8 @@ def assert_compact_wire_schema(schema):
 
 
 @pytest.mark.parametrize(("critic_model", "timeouts", "stage_seconds", "provider_seconds"), [
-    (FLASH_MODEL, SYNCHRONOUS_TIMEOUTS, (14, 18, 13, 25), (13, 17, 12, 12)),
-    (FLASH_LITE_MODEL, EXTENDED_TIMEOUTS, (30, 40, 30, 50), (29, 39, 29, 49)),
+    (FLASH_MODEL, SYNCHRONOUS_TIMEOUTS, (24, 27, 20, 62), (23, 26, 19, 24)),
+    (FLASH_LITE_MODEL, EXTENDED_TIMEOUTS, (40, 50, 35, 80), (39, 49, 34, 40)),
 ])
 def test_v2_structured_generation_and_batched_critic_use_verified_vertex_route(
     monkeypatch, vertex_http, critic_model, timeouts, stage_seconds, provider_seconds,
@@ -61,7 +61,7 @@ def test_v2_structured_generation_and_batched_critic_use_verified_vertex_route(
     requests, auth_providers, replies = vertex_http
     monkeypatch.setenv("ALIBI_V2_CRITIC_MODEL", critic_model)
     monkeypatch.setenv("ALIBI_V2_WRITER_MODEL", FLASH_LITE_MODEL)
-    monkeypatch.setenv("ALIBI_V2_VERIFIER_MODEL", FLASH_MODEL)
+    monkeypatch.setenv("ALIBI_V2_FACTUAL_VERIFIER_MODEL", FLASH_MODEL)
     monkeypatch.setenv("ALIBI_V2_GENERATOR_MODEL", FLASH_MODEL)
     monkeypatch.setattr("alibi_agents.v2_generation.SystemRandom", lambda: Random(9))
     premise = DRAFTS[0]
@@ -76,7 +76,7 @@ def test_v2_structured_generation_and_batched_critic_use_verified_vertex_route(
         return await original_response(self, system_instructions, input, model_settings, *args, **kwargs)
 
     monkeypatch.setattr(BudgetedModel, "get_response", capture_settings)
-    report = asyncio.run(live_eval(1, LiveBudget(7, INPUT_TOKEN_RESERVATION + 5000), timeouts=timeouts))
+    report = asyncio.run(live_eval(1, LiveBudget(7, INPUT_TOKEN_RESERVATION + 7000), timeouts=timeouts))
     assert report["generated"] == 1 and report["budget"]["calls_started"] == len(requests) == 7
     assert report["budget"]["input_tokens_reserved_or_spent"] == 91
     assert report["budget"]["output_tokens_reserved_or_spent"] == 49
@@ -88,14 +88,14 @@ def test_v2_structured_generation_and_batched_critic_use_verified_vertex_route(
         assert seconds - 0.5 < metric["sdk_timeout_seconds"] <= seconds
         assert metric["provider_timeout_seconds"] == provider
         assert metric["timeout_boundary"] is None
-    assert all(report["runs"][0]["attempts"][0][key] == "pass" for key in ("fidelity", "logic", "narrative"))
+    assert all(report["runs"][0]["attempts"][0][key] == "pass" for key in ("fidelity", "logic"))
 
     expected = [
         ("generator", FLASH_MODEL, MysteryDraft),
         ("writer", FLASH_LITE_MODEL, PresentationOverlay),
         ("verifier", FLASH_MODEL, GenerationFidelityVerdict),
         *(("critic", critic_model, None),) * 3,
-        ("critic", critic_model, NarrativeCriticVerdict),
+        ("critic", critic_model, CriticVerdict),
     ]
     for index, (request, (role, model, schema)) in enumerate(zip(requests, expected, strict=True)):
         assert request.url.host == "aiplatform.googleapis.com"
@@ -114,7 +114,7 @@ def test_v2_structured_generation_and_batched_critic_use_verified_vertex_route(
         else:
             assert wire_schema is None
         assert config["max_output_tokens"] == MAX_OUTPUT[role]
-        assert config["thinkingConfig"] == {"thinkingLevel": "MINIMAL" if role == "generator" else "LOW"}
+        assert config["thinkingConfig"] == {"thinkingLevel": "LOW" if role == "verifier" else "MEDIUM"}
         payload = json.dumps(body["contents"], ensure_ascii=False)
         assert case.crime.reconstruction not in payload
         if role == "critic" and schema:
@@ -128,8 +128,7 @@ def test_v2_structured_generation_and_batched_critic_use_verified_vertex_route(
                 finding, nullable = properties[axis]["anyOf"]
                 assert finding["properties"]["citations"] == {"type": "array", "items": {"type": "string"}}
                 assert set(finding["required"]) == {"citations", "deduction"} and nullable == {"type": "null"}
-            note = properties["narrative"]["properties"]["notes"]["items"]
-            assert set(note["required"]) == {"criterion", "impact", "reference", "excerpt", "observation", "revision"}
+            assert set(properties) == {"issue", "theory", "who", "how", "why"}
             assert "objection_account" in payload and "transcript" in payload
         if role == "critic" and not schema:
             declaration, = [item for tool in body["tools"] for item in tool["function_declarations"]]
@@ -178,7 +177,7 @@ def test_writer_comparison_reuses_identical_authorized_payload(vertex_http, tmp_
     case = compile_creative(premise, Random(36))
     steps = replies_for(case, premise)
     replies.extend(map(vertex_reply, [premise.model_dump_json(), *steps, *steps]))
-    report = asyncio.run(compare_writers(LiveBudget(15, INPUT_TOKEN_RESERVATION + 6000),
+    report = asyncio.run(compare_writers(LiveBudget(15, INPUT_TOKEN_RESERVATION + 7000),
                                          timeouts=EXTENDED_TIMEOUTS, output_dir=tmp_path,
                                          rates={FLASH_LITE_MODEL: [1, 3], FLASH_MODEL: [2, 4]}))
     assert report["budget"]["calls_started"] == len(requests) == 13
@@ -210,7 +209,7 @@ def test_extended_architect_timeout_preserves_unsettled_reservation(monkeypatch,
     report = json.loads(capsys.readouterr().out)
     run = report["runs"][0]
     assert run["source"] == "fallback" and run["calls_started"] == len(requests) == 1
-    assert requests[0].extensions["timeout"]["read"] == 29
+    assert requests[0].extensions["timeout"]["read"] == 39
     assert run["attempts"][0]["compilation"] == "not_run"
     assert report["budget"]["input_tokens_reserved_or_spent"] == INPUT_TOKEN_RESERVATION
     assert report["budget"]["output_tokens_reserved_or_spent"] == MAX_OUTPUT["generator"]
@@ -256,7 +255,7 @@ def test_redacted_vertex_bad_request_classification(monkeypatch, vertex_http, ca
 
 def test_simplified_response_schema_keeps_strict_pydantic_validation():
     verifier = ReviewOutputSchema(GenerationFidelityVerdict)
-    critic = ReviewOutputSchema(NarrativeCriticVerdict)
+    critic = ReviewOutputSchema(CriticVerdict)
     with pytest.raises(ModelBehaviorError):
         verifier.validate_json(json.dumps({"findings": [], "draft_issue": None}))
     with pytest.raises(ModelBehaviorError):
@@ -271,7 +270,7 @@ def test_simplified_response_schema_keeps_strict_pydantic_validation():
     with pytest.raises(ModelBehaviorError):
         critic.validate_json(json.dumps({
             "issue": "none", "theory": None, "who": {"deduction": "The cited evidence proves it.", "citations": []},
-            "how": None, "why": None, "narrative": {"notes": []},
+            "how": None, "why": None,
         }))
 
 
@@ -289,7 +288,7 @@ def test_verifier_only_cli_uses_one_synthetic_request(monkeypatch, vertex_http, 
     replies.append(vertex_reply(json.dumps({"findings": findings, "draft_issue": None})))
     monkeypatch.setattr("sys.argv", [
         "v2_generation_eval", "--live", "--verifier-only", "--samples", "1", "--max-calls", "1",
-        "--max-tokens", "1051000", "--timeout-profile", "extended", "--deadline", "30",
+        "--max-tokens", "1056000", "--timeout-profile", "extended", "--deadline", "30",
     ])
     assert main() == (0 if alteration == "accepted" else 1)
     report = json.loads(capsys.readouterr().out)
