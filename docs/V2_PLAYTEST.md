@@ -1,6 +1,6 @@
 # Pretext V2 local playtest
 
-Run these commands from `work/v2-integration`. The V2 game is at `http://127.0.0.1:8878/`.
+Run these commands from the repository root. The V2 game is at `http://127.0.0.1:8878/`.
 Stop the first server before switching modes on that port. A server restart clears its in-memory games.
 
 ## Offline mode
@@ -11,7 +11,7 @@ ALIBI_V2_LIVE_CHARACTERS=0 ALIBI_V2_LIVE_GENERATION=0 \
 ```
 
 Choose **The Queen's Fare · authored investigation** or choose one of the three **Offline sample** entries.
-The samples are compiled from the generator's existing templates. The V2 routes use scripted interviews and guest reactions in this mode and make zero model requests. Try questions about specific people, events or records, and present collected references when you have them. The legacy `/v1` game has its own model-backed routes. Use `/` throughout the V2 playtest.
+The samples are compiled from the generator's existing templates. The routes use scripted interviews and guest reactions in this mode and make zero model requests. Try questions about specific people, events or records, and present collected references when you have them.
 
 ## Live character mode
 
@@ -29,7 +29,7 @@ uvicorn.run("app:app", host="127.0.0.1", port=8878, access_log=False)
 PY
 ```
 
-Choose **The Queen's Fare · authored investigation**. The game serves the authored mystery and marks the session **Live characters**. This process-wide switch enables character model calls in the template samples too. The sample cases themselves still compile locally. `ALIBI_V2_LIVE_GENERATION=1` is a separate opt-in that adds **AI-generated mystery** to the launcher. Leave it at `0` for the character playtest.
+Choose **The Queen's Fare · authored investigation**. The game serves the authored mystery and marks the session **Live characters**. This process-wide switch enables character model calls in the template samples too. The sample cases themselves still compile locally. `ALIBI_V2_LIVE_GENERATION=1` is a separate opt-in that adds **AI mystery generation · experimental (live)** to the launcher when no replay path is configured. Leave it at `0` for the character playtest.
 
 The app injects `run_suspect`, `verify_wording` and `run_director` into the V2 router. Each uses one SDK turn and zero automatic retries. The initial suspect, verifier and overall interview deadlines are 12, 8 and 22 seconds. Override them in seconds with `ALIBI_V2_SUSPECT_TIMEOUT`, `ALIBI_V2_VERIFIER_TIMEOUT` and `ALIBI_V2_INTERVIEW_TIMEOUT`. Stage settings need at least two seconds each, and the overall setting must exceed their sum by at least two seconds, up to 60 seconds. Provider deadlines are one second shorter than their stage deadlines. The director has an 8-second stage deadline and at most the time remaining in the interview window if it runs after a reply. Output caps are 384, 160 and 96 tokens.
 
@@ -75,3 +75,17 @@ ALIBI_UI_URL=http://127.0.0.1:8879 ALIBI_UI_LIVE_MOCK=1 node tests/test_v2_case_
 Run `uv run --offline --frozen python -m evaluation.v2_suspect_release_eval` for a scripted pass through five scenarios from *The Queen’s Fare*. Both arms use the real SDK and API with local fixture responses. The report separates authored recovery, deflection, verified dialogue, and safety failures. Automated checks cover claim eligibility and continuity. Use human review for conversational quality.
 
 The optional live comparison uses the same reference case and prompts for Flash-Lite and Flash, with a fixed independently selected verifier. Run it only with owner approval, existing Vertex credentials and explicit `--live`, `--max-calls`, `--max-input-tokens`, `--max-output-tokens`, and `--verifier-model` values. The call and token limits are shared across both arms. The director stays scripted for the comparison. A call without measured usage keeps its reservation and has no reported token cost. Keep the report's mode and failure counts with any published summary.
+
+## Historical human playtest
+
+A live playthrough of the authored case at `272c440` (editorial revision `b75997d`, then titled *The Widow’s Ruby*) took about an hour, including note-taking, retries and stress testing. Some actions failed and then succeeded on retry. The run did not capture per-turn timing, usage, or the causes of individual retries.
+
+<details>
+<summary>Observed dialogue and challenge failures (contains spoilers)</summary>
+
+- The curator denied taking the 9:06 photo and noticing the clasp, then repeated his replica account when asked why he had lied.
+- The investor accepted the study as his location instead of the music room, said he had faced the list instead of the study door, and suggested unsupported movement by the curator.
+- The butler denied handing over the envelope. The collector gave a vague alibi.
+- A challenge using the telephone slip alone did not communicate why the reference was insufficient.
+
+</details>

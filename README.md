@@ -11,7 +11,7 @@ uv sync --locked
 uv run uvicorn app:app --port 8000
 ```
 
-Open http://127.0.0.1:8000 for the V2 reference investigation. Open http://127.0.0.1:8000/v1 for the earlier game. Both handcrafted cases run without model credentials. V2 defaults to scripted interviews and director reactions; opt-in live character mode is available. See [V2 playtest setup](docs/V2_PLAYTEST.md). See [the handoff](docs/HANDOFF.md) and [the API contracts](docs/CONTRACTS.md) for the development and testing setup.
+Open http://127.0.0.1:8000 for the reference investigation. The game defaults to scripted interviews and director reactions and runs without model credentials. See the [playtest setup](docs/V2_PLAYTEST.md) and [API contracts](docs/V2_CONTRACTS.md).
 
 **Grader URL** · Pending the verified Cloud Run deployment and authorized Columbia access. Follow [deployment issue #12](https://github.com/AroraS13/alibi/issues/12).
 
@@ -27,9 +27,9 @@ ALIBI_V2_LIVE_CHARACTERS=0 ALIBI_V2_LIVE_GENERATION=0 uv run uvicorn app:app --p
 2. **Answer an accusation and confront a witness.** Start a new reference investigation. In the gallery, examine **Display cabinet**, **Lantern cue sheet**, **Opening photograph**, and **Jeweller’s invoice slip**. Open **Interview**. In **Guest accusations**, Beatrice Vale's account is labeled unverified. Select **Defer**, open **Your personal alibi**, and select **Offer personal alibi**. The accusation moves to the resolved record. Select Edwin Saye, enter “Who had access to the glass copy on this invoice?”, open **Present evidence**, select the invoice, and choose **Confront with selected references**. In scripted mode, Saye records an account of ordering the copy. Check that his interview record has one entry and that Fenn's record is empty.
 3. **Open an offline sample and keep a casebook note.** Start **Offline sample · The Wren Clock**. Confirm the title and the **Offline sample** label. In **Explore**, select any unlocked gallery object and **Examine object**. Open **Casebook**, pin the collected record, write “Check how this record fits the opening,” and save the note. Switch to **Explore** and back. The pin and note should persist. This sample is compiled locally from an existing template. It demonstrates the case loop without model requests.
 
-With an explicitly approved live generation setup, the launcher also offers **AI-generated mystery**. A case that passes generation and review is labeled **Generated case**. If generation fails, the playable reference case opens with an **Authored fallback · The Queen's Fare** label and an explanatory notice. The response from `POST /api/v2/sessions/generated` contains the redacted trace fields for approved grading checks.
+With an explicitly approved live generation setup, the launcher also offers **AI mystery generation · experimental (live)**. A case that passes generation and review is labeled **Live generation · experimental**. If generation fails, the playable reference case opens with an **Authored fallback · The Queen's Fare** label and an explanatory notice. The response from `POST /api/v2/sessions/generated` contains the redacted trace fields for approved grading checks.
 
-All three walkthroughs passed in local Chromium against the real routes at `4bb784b`, with the reference director and interviews scripted. Automated times were **1.03 s**, **0.81 s**, and **0.40 s** respectively. The offline generation endpoint also returned the labeled reference fallback. Confirm grader access and time three human walkthroughs on the deployed build before submission. A separate full human playtest took about an hour with notes, retries, and stress testing. [Final sprint observations](docs/V2_FINAL_SPRINT.md)
+All three walkthroughs passed in local Chromium against the real routes at `4bb784b`, with the reference director and interviews scripted. Automated times were **1.03 s**, **0.81 s**, and **0.40 s** respectively. The offline generation endpoint also returned the labeled reference fallback. Confirm grader access and time three human walkthroughs on the deployed build before submission. A separate full human playtest took about an hour with notes, retries, and stress testing. [Historical observations](docs/V2_PLAYTEST.md#historical-human-playtest)
 
 ## Course concepts in V2
 
@@ -60,8 +60,8 @@ On the combined gameplay, generation, interview and character implementation, PR
 ### Live observations
 
 - **V2 generation.** The first bounded run started one architect request and reached its deadline after 14.003 seconds. It returned the authored fallback without usage. The second run compiled and revised a case, then Vertex rejected a verifier request with HTTP 400. A later critic run reported invalid output. The reports do not provide a verified accepted live case or enough billing data to calculate cost. [First trial](https://github.com/AroraS13/alibi/pull/42) · [Second trial](https://github.com/AroraS13/alibi/pull/43) · [Critic follow-up](https://github.com/AroraS13/alibi/pull/47)
-- **V2 characters.** A human completed the reference case with live characters and reported unsupported dialogue, slow requests and intermittent retry failures. Per-turn timings and usage were not captured. [Final sprint observations](docs/V2_FINAL_SPRINT.md)
-- **Historical V1.** One live generation evaluation succeeded, another playtest request timed out, and 5 of 6 suspect scenarios passed. Those results describe the archived V1 build. [V1 integration PR](https://github.com/AroraS13/alibi/pull/21) · [V1 archive](https://github.com/AroraS13/alibi/tree/archive/v1-verified)
+- **V2 characters.** A human completed the reference case with live characters and reported unsupported dialogue, slow requests and intermittent retry failures. Per-turn timings and usage were not captured. [Historical observations](docs/V2_PLAYTEST.md#historical-human-playtest)
+- **Historical V1.** The first live generation probe stopped during local parameter validation. One later live generation evaluation succeeded, another playtest request timed out, and 5 of 6 suspect scenarios passed. Those results describe the archived V1 build. [V1 integration PR](https://github.com/AroraS13/alibi/pull/21) · [V1 archive](https://github.com/AroraS13/alibi/tree/archive/v1-verified)
 
 For the release run, use the exact configured model ID and collect latency, outcomes, and actual usage for each role under an approved budget. Compute cost separately for uncached input, cached input and output where those counts are available. Report calls that returned no usage separately. [V2 generation evaluation runbook](evaluation/v2_generation_notes.md)
 
@@ -72,4 +72,4 @@ For the default global standard models, the published USD rates checked December
 | Gemini 3.5 Flash-Lite | $0.30 | $0.03 | $2.50 |
 | Gemini 3.5 Flash | $1.50 | $0.15 | $9.00 |
 
-The student-authored `DESIGN.md` and the real `submission.json` are separate submission requirements. The example JSON contains placeholders.
+The student-authored `DESIGN.md` and the real `submission.json` are separate submission requirements. The example JSON contains placeholders. [Submission issue #14](https://github.com/AroraS13/alibi/issues/14)

@@ -2,7 +2,7 @@
 
 The online architect invents the exhibit, the gathering and the player's stake, the historical dispute, the guests' relationships and secrets, and the reason the culprit wants to stop the comparison. The compiler assigns the timeline, rear-shelf theft, access, alibis, lock codes, interview gates and proof. The current mechanism uses four suspects, five existing rooms, 14 clues and two locks. Four statements are essential to the full who, how and why proof. A false lead resolves through an unrelated delivery, a cash receipt identifies a separate transaction, and the archive and witness account expose the motive behind the theft. The three existing offline samples and the authored *The Queen’s Fare* fallback remain available through the same launcher.
 
-The writer gets stable presentation IDs and local fact packets. It must rewrite the opening substantively. Additional edits are optional. Quoted optional passages are omitted from the writer packets. The overlay rejects duplicate and out-of-scope keys, and drops individual optional edits that violate local text, quotation, or lock-code checks. The verifier sees every edit retained in the candidate. The overlay preserves puzzle instructions, exact quotes, private ledger and proof. The archive letter, recorder trace and final motive statement remain compiler-rendered. The factual verifier audits the architect's fragments as well as proposed edits. The independent detective sees the surveys, lock hints and observations available through a fresh player session. The harness checks its actual citations against all three hypothesis axes and the canonical proof groups, independently of the player filing flow in issue #38. The detective's five narrative ratings are evaluated separately from factual fidelity and logical support.
+The writer gets stable presentation IDs and local fact packets. It must rewrite the opening substantively. Additional edits are optional. Quoted optional passages are omitted from the writer packets. The overlay rejects duplicate and out-of-scope keys, and drops individual optional edits that violate local text, quotation, or lock-code checks. The verifier sees every edit retained in the candidate. The overlay preserves puzzle instructions, exact quotes, private ledger and proof. The archive letter, recorder trace and final motive statement remain compiler-rendered. The factual verifier audits the architect's fragments as well as proposed edits. The independent detective sees the surveys, lock hints and observations available through a fresh player session. The harness checks its actual citations against all three hypothesis axes and the canonical proof groups, independently of the player filing flow. The detective's six narrative criteria are evaluated separately from factual fidelity and logical support.
 
 An attempt can trigger one revision. Writer revisions reuse the same compiled case and receive slot-specific feedback. Draft or logical failures can request a new architecture. The production deadline is 68 seconds inside the route's 75-second timeout. Each architect, writer and verifier stage has a one-turn cap. The detective gets up to four tool batches and a final verdict. Provider retries are disabled. The public trace uses the existing generator and critic labels. Local logs and evaluation reports distinguish the four stages and include elapsed time, reported usage and redacted failures.
 
@@ -30,6 +30,8 @@ The synchronous launcher uses the 68-second profile inside its 75-second route l
 
 
 ## Vertex review diagnostics
+
+A historical live candidate, *The Glassmaker’s Ledger*, passed factual review without earning independent detective acceptance. Its title promised a ledger, but the identifying clue was on a sextant. The Admiralty commission and private workshop engraving did not establish the investor’s lack of title to the unspecified collateral. This observation motivated checking documentary support for the motive independently of factual fidelity. [Critic follow-up](https://github.com/AroraS13/alibi/pull/47)
 
 The second live attempt reached the factual verifier and received HTTP 400. The redacted report gives the status and stage. The original provider explanation was unavailable for this investigation.
 
@@ -178,7 +180,7 @@ uv run python -m evaluation.v2_generation_eval --live --samples 1 \
   --save-case "$alibi_eval_dir/case.json" > "$alibi_eval_dir/generation.json"
 ```
 
-Use `--rates /path/to/approved-vertex-rates.json` to include estimated USD per stage. That file maps exact model IDs to `[input USD per million, output USD per million]` for the billing tier and date. Estimates use reported input and output counts. Use the provider billing record for requests with unknown usage or charges outside those figures. The report contains elapsed time, actual model IDs, stage outcomes, token counts, whether proof and fidelity passed, and the five narrative ratings.
+Use `--rates /path/to/approved-vertex-rates.json` to include estimated USD per stage. That file maps exact model IDs to `[input USD per million, output USD per million]` for the billing tier and date. Estimates use reported input and output counts. Use the provider billing record for requests with unknown usage or charges outside those figures. The report contains elapsed time, actual model IDs, stage outcomes, token counts, whether proof and fidelity passed, and the narrative ratings.
 
 Use the observed stage times to assess whether synchronous generation fits the 68-second budget. Keep the resulting case JSON private. It contains the full solution and must live outside the frontend and git. Its stored digest checks for accidental edits. Loading is intended for trusted evaluator artifacts.
 
@@ -188,7 +190,7 @@ ALIBI_V2_LIVE_GENERATION=1 ALIBI_V2_LIVE_CHARACTERS=0 \
   uv run uvicorn app:app --host 127.0.0.1 --port 8878
 ```
 
-In this configuration **AI-generated mystery** opens a new session from the already reviewed case, retaining its generated source and trace with zero generation requests. A missing or invalid configured artifact loads the labeled reference fallback.
+In this configuration **Accepted generated case replay · no live generation** opens a new session from the already reviewed case, retaining its generated source and trace with zero generation requests. If the configured artifact is missing or invalid, the replay option is disabled. A direct generation request in that state returns the labeled reference fallback.
 
 ## Paired writer pilot, after separate budget approval
 

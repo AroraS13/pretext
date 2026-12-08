@@ -28,7 +28,7 @@ from evaluation.v2_generation_creative_fixtures import (
     DRAFTS, CreativeModels, MockDetective, mock_fidelity, mock_writer_edits, walkthrough,
 )
 from evaluation.v2_narrative_fixtures import mock_narrative_verdict, review_steps
-from test_generation_vertex import vertex_http, vertex_reply
+from vertex_mock import vertex_http, vertex_reply
 from test_v2_generation_vertex import replies_for
 
 
