@@ -172,17 +172,31 @@ def test_creative_grounding_rejects_missing_background_and_open_disclosures():
     assert not any("switchboard slip" in fact for fact in other.background)
 
 
-@pytest.mark.parametrize(("change", "category", "field"), [
-    (lambda draft: "Output is not JSON", "schema_parsing", "draft"),
-    (lambda draft: json.dumps(draft | {"history": 1897}), "field_constraint", "history"),
-    (lambda draft: json.dumps(draft | {"history": "z" * 181}), "field_constraint", "history"),
-    (lambda draft: json.dumps(draft | {"history": "It started at 8:30 am"}), "field_constraint", "history"),
-    (lambda draft: json.dumps(draft | {"guests": draft["guests"][:1] * 4}), "cross_field_validation", "guests"),
+@pytest.mark.parametrize(("change", "category", "field", "constraint"), [
+    (lambda draft: "Output is not JSON", "schema_parsing", "draft", "Return a valid JSON object"),
+    (lambda draft: json.dumps(draft | {"history": 1897}), "field_constraint", "history", "Supply a JSON string"),
+    (lambda draft: json.dumps(draft | {"archive_record": "z" * 71}), "field_constraint", "archive_record",
+     "Use at most 70 characters for this field"),
+    (lambda draft: json.dumps(draft | {"history": "z" * 181}), "field_constraint", "history",
+     "Use at most 180 characters for this field"),
+    (lambda draft: json.dumps(draft | {"history": "It started at 8:30 am"}), "field_constraint", "history",
+     "Leave clock times to the compiler"),
+    (lambda draft: json.dumps(draft | {"culprit_benefit": "exclusive appraisal rights",
+                                      "exposure": "cost me my sole right to appraise the exhibit"}),
+     "cross_field_validation", "culprit_benefit,exposure",
+     "Repeat the full culprit_benefit text verbatim as a contiguous substring within exposure. "
+     "Explain in first person how the comparison would cost the culprit that benefit"),
+    (lambda draft: json.dumps(draft | {"guests": draft["guests"][:3]}), "field_constraint", "guests",
+     "Supply exactly four guest records"),
+    (lambda draft: json.dumps(draft | {"guests": draft["guests"][:1] * 4}), "cross_field_validation", "guests",
+     "Use the four distinct guest IDs once each"),
     (lambda draft: json.dumps(draft | {"commercial_item": draft["object_name"]}),
-     "cross_field_validation", "object_name,rival_parcel,commercial_item"),
-    (lambda draft: json.dumps(draft | {"PRIVATE_UNRECOGNIZED_KEY": "PRIVATE_RAW_VALUE"}), "field_constraint", "draft"),
+     "cross_field_validation", "object_name,rival_parcel,commercial_item",
+     "Use three distinct objects for the exhibit, parcel and transaction"),
+    (lambda draft: json.dumps(draft | {"PRIVATE_UNRECOGNIZED_KEY": "PRIVATE_RAW_VALUE"}), "field_constraint", "draft",
+     "Remove the unrecognized field from this object"),
 ])
-def test_architect_retry_receives_safe_actionable_diagnostics(change, category, field):
+def test_architect_retry_receives_safe_actionable_diagnostics(change, category, field, constraint):
     premise = DRAFTS[0]
     first = ScriptedModel([change(premise.model_dump())])
     second = ScriptedModel([premise.model_dump_json()])
@@ -193,11 +207,29 @@ def test_architect_retry_receives_safe_actionable_diagnostics(change, category, 
     assert outcome.source == "generated"
     assert run.attempts[0].compilation == "not_run" and run.metrics[0].reason == category
     issue, = run.metrics[0].validation_issues
-    assert issue.field == field and issue.constraint
+    assert issue.field == field and issue.constraint == constraint
     retry = json.loads(second.requests[0][1][0]["content"])
     correction, = retry["revision_feedback"]["corrections"]
     assert correction["field"] == field and correction["constraint"] == issue.constraint
     assert "PRIVATE_" not in json.dumps(retry) and "PRIVATE_" not in str(run.metrics)
+
+
+@pytest.mark.parametrize(("field", "count", "constraint"), [
+    ("other_relationships", 1, "Supply exactly two relationship records"),
+    ("public_background", 5, "Supply three or four distinct public background facts"),
+])
+def test_architect_reports_nested_list_limits(field, count, constraint):
+    payload = DRAFTS[0].model_dump()
+    guest = payload["guests"][0]
+    guest[field] = (guest[field] * count)[:count]
+    schema = ArchitectOutputSchema()
+
+    with pytest.raises(ModelBehaviorError):
+        schema.validate_json(json.dumps(payload))
+
+    issue, = schema.problems
+    assert issue.field == f"guests[item 1].{field}"
+    assert issue.constraint == constraint
 
 
 @pytest.mark.parametrize(("failure", "expected"), [

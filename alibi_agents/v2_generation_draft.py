@@ -220,7 +220,10 @@ _CROSS_FIELD = {
     "missing_causal_fields": "Supply the complete ownership, archive and consequence fields",
     "title_unrelated": "Name the exhibit in the title",
     "owner_conflict": "Give the artifact mark and archive record different owners",
-    "benefit_not_exposed": "Connect the culprit's named benefit to the exposure caused by the comparison",
+    "benefit_not_exposed": (
+        "Repeat the full culprit_benefit text verbatim as a contiguous substring within exposure. "
+        "Explain in first person how the comparison would cost the culprit that benefit"
+    ),
     "reference_title": "Choose an original title",
 }
 _FIELD_CONSTRAINTS = {
@@ -230,13 +233,16 @@ _FIELD_CONSTRAINTS = {
     "model_type": "Supply a JSON object with the required fields",
     "list_type": "Supply a JSON array",
     "literal_error": "Use a value listed for this field in the schema",
-    "too_short": "Supply exactly four guest records",
-    "too_long": "Supply exactly four guest records",
     "string_too_short": "Supply a meaningful fragment of at least three characters",
     "string_too_long": f"Keep labels within {LABEL_MAX} characters and other fragments within {FRAGMENT_MAX}",
     "invisible_character": "Remove invisible control or formatting characters",
     "clock_time": "Leave clock times to the compiler",
     "cast_name": "Reference guests through their typed IDs and omit their names from prose fragments",
+}
+_LIST_CONSTRAINTS = {
+    "guests": "Supply exactly four guest records",
+    "other_relationships": "Supply exactly two relationship records",
+    "public_background": "Supply three or four distinct public background facts",
 }
 _FIELDS = (set(ArchitectResponse.model_fields) | set(GuestResponse.model_fields)
            | set(GuestRelationshipResponse.model_fields) | set(HistoricalResponse.model_fields))
@@ -265,6 +271,8 @@ def draft_problems(error: ValidationError) -> tuple[DraftProblem, ...]:
         limit = item.get("ctx", {}).get("max_length")
         if code == "string_too_long" and limit in (LABEL_MAX, FRAGMENT_MAX):
             constraint = f"Use at most {limit} characters for this field"
+        elif code in ("too_short", "too_long"):
+            constraint = _LIST_CONSTRAINTS.get(path.rsplit(".", 1)[-1], constraint)
         problems.append(DraftProblem("field_constraint" if path or code == "extra_forbidden" else "schema_parsing",
                                      path or "draft", constraint))
     return tuple(problems)
@@ -307,7 +315,8 @@ ARCHITECT_INSTRUCTIONS = f"""Invent a new, compact theft mystery set at {CURRENT
 the reason this particular object matters, why four guests have been drawn together, what the
 player stands to lose and why a past decision has come back to trouble the house. Use concrete
 human consequences, in everyday words. {CURRENT_SETTING.reference_title} is an editorial standard for stakes
-and clarity. Invent an unrelated plot. The four role IDs match existing character art.
+and clarity. Invent an unrelated plot with an original title. Use each guest ID exactly once in
+guests (curator, collector, butler, investor).
 
 The Python mechanism is fixed: an exhibit authentic at first bell is stolen at second bell
 through a display's rear sliding shelf. Before the end of the evening the assembled guests must
@@ -317,12 +326,16 @@ prevent that comparison. A suspicious parcel carried by the rival is unrelated, 
 transaction tied to a third object. Insurance has not begun. Do not put times, rooms, alibis,
 the theft mechanics or disclosures into any prose field.
 
-Use compact labels and short fragments. Ordinary punctuation, dates in the historical background,
-and descriptive quantities are fine. Leave clock times and combination codes to the compiler.
-Omit guest names from fragments and use no leading articles on object, parcel and commercial item labels. The exhibit should be
-portable and its identifying detail (a noun phrase such as 'a recessed copper tally') visible
-through glass. Public significance explains why it mattered before tonight without revealing the
-disputed entry. Write gathering as a purpose beginning with a verb ('settle ...'), player_role as
+Use 3–{LABEL_MAX} characters for each label (title, object_name, historical_person.name, marked_owner,
+recorded_owner, archive_record, culprit_benefit, rival_parcel and commercial_item). Use 3–{FRAGMENT_MAX}
+characters for each other free-text fragment. Ordinary punctuation, historical dates and
+descriptive quantities are fine. Omit invisible control and formatting characters. Leave clock
+times and combination codes to the compiler. Refer to guests by ID in identity fields and omit
+their first and last names from prose. Use three distinct items for object_name, rival_parcel and
+commercial_item, with no leading articles on those labels. The exhibit should be portable and its
+identifying detail (a noun phrase such as 'a recessed copper tally') visible through glass. Public
+significance explains why it mattered before tonight without revealing the disputed entry.
+Write gathering as a purpose beginning with a verb ('settle ...'), player_role as
 a noun phrase beginning with an article, and player_stakes as an actionable consequence starting
 with 'you' ('you must ...'). History is an attributed archive fact written as a complete clause.
 Use at most one named historical person and describe that person's role as a noun phrase. The
@@ -332,27 +345,32 @@ the comparison would do to the culprit, starting with a verb ('expose ...', 'cos
 in the culprit's own first-person perspective without naming who they are. Rival errand is a
 first-person clause explaining the innocent parcel and why the rival kept it quiet.
 
-For each guest, role_at_gathering starts with a verb in third person ('represents ...'). Give
-each guest a concrete responsibility that explains why they are attending and that they can
-describe openly. relationship and other_relationships are first-person verb phrases that follow
+For each guest, role_at_gathering starts with a verb in third person ('represents ...'). Write at
+least two words each for gathering and role_at_gathering. Give each guest a concrete responsibility
+that explains why they are attending and that they can describe openly. relationship and the
+relationship in each other_relationships entry are first-person verb phrases that follow
 'I' in the compiled sentence ('have worked with'); the compiler supplies each target's name.
-Give a relationship or attributed opinion the speaker can acknowledge. relationship_opinion is a
-first-person opinion about relationship_to. Private concern starts with a verb and is private authoring context. Public fields cannot hint at who actually took
-the exhibit, where it is, the result of the comparison, or what the unrelated parcel contains.
-For every guest, write a short voice instruction that describes style only, plus three distinct
-first-person public_background facts about harmless personal history, work or preferences. These
-facts become authorized canonical background; do not include private_concern, hidden evidence,
-secret actions, the culprit's solution or the result of the archive comparison. relationship_opinion
-belongs to relationship_to. other_relationships must cover each of the other two guests not named
-by relationship_to exactly once, with a first-person verb phrase and attributed opinion. Do not write
-factual observations about tonight's events; the compiler derives
-those from the canonical ledger and gates them on their evidence or recorded statements.
+Give a relationship or attributed opinion the speaker can acknowledge. Use another guest's ID for
+relationship_to and give a first-person relationship_opinion about that guest. Private concern starts
+with a verb and stays out of voice, relationships and public facts. Public fields cannot hint at
+who actually took the exhibit, where it is, the result of the comparison, or what the unrelated
+parcel contains. For every guest, write a short voice instruction that describes style only, plus
+three or four distinct first-person public_background facts about harmless personal history, work
+or preferences. These facts become authorized canonical background. Keep private_concern, hidden
+evidence, secret actions, the culprit's solution and the result of the archive comparison out of
+them. other_relationships must cover each of the other two guests exactly once, with a first-person
+verb phrase and attributed opinion. Leave factual observations about tonight's events to the
+compiler, which derives them from the canonical ledger and gates them on evidence or recorded
+statements.
 
-For this schema, the title must name the exhibit. identifying_detail is a unique visible inventory
-mark shared by the photograph and archive_record. marked_owner is the owner named by that physical
-mark; recorded_owner is the different owner named by archive_record. decision_consequence states
-what happens if that discrepancy is established. culprit_benefit is granted only if the decision
-proceeds, and exposure must explain in first person how comparison costs the culprit that benefit.
+Name the exhibit in the title using at least one word from object_name other than 'the', 'a' or 'an'.
+identifying_detail is a unique visible inventory mark shared by the photograph and archive_record.
+marked_owner is the owner named by that physical mark. recorded_owner is the different owner named
+by archive_record. decision_consequence states what happens if that discrepancy is established.
+culprit_benefit is granted only if the decision proceeds. exposure must explain in first person how
+comparison costs the culprit that benefit and
+must repeat the full culprit_benefit text verbatim as a contiguous substring. For example, use
+culprit_benefit = "exclusive appraisal rights" and exposure = "cost me my exclusive appraisal rights".
 The compiled photograph, archive record and transaction notice must independently support this chain;
 never make an incriminating witness statement its only evidence. A revision must address the feedback
 while retaining any parts that still work."""
