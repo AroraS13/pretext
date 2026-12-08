@@ -1,8 +1,9 @@
 """Compare two suspect models on The Widow's Ruby through the local V2 router.
 
-Run without arguments for scripted SDK regression checks. Live Vertex traffic
-requires owner approval and --live with an explicit verifier ID and call, input
-token and output token ceilings. No deployed endpoint is contacted. The NPC
+Run without arguments for all scripted SDK regression checks. Repeat --scenario
+to select a smaller comparison. Live Vertex traffic requires owner approval and
+--live with an explicit verifier ID and call, input token and output token ceilings.
+No deployed endpoint is contacted. The NPC
 director uses the authored script in both modes. Reports omit all dialogue,
 case notes, session IDs, and provider error bodies.
 """
@@ -104,9 +105,14 @@ SCENARIOS = (
               collect=(("gallery", "opening_plate"), ("gallery", "display_case"), ("gallery", "replica_invoice"))),
     )),
 )
-_COMPARISON_TURNS = 2 * sum(len(scenario.probes) for scenario in SCENARIOS)
-MAX_CALLS = 2 * _COMPARISON_TURNS
-MAX_OUTPUT = _TURN_OUTPUT * _COMPARISON_TURNS
+
+
+def comparison_limits(scenarios: tuple[Scenario, ...]) -> tuple[int, int]:
+    turns = len(_MODELS) * sum(len(scenario.probes) for scenario in scenarios)
+    return 2 * turns, _TURN_OUTPUT * turns
+
+
+MAX_CALLS, MAX_OUTPUT = comparison_limits(SCENARIOS)
 
 
 def grounding_ids(probe: Probe, context: SuspectContext) -> set[str]:
@@ -300,11 +306,12 @@ def summarize(rows: list[dict]) -> dict:
 
 
 async def run_probes(models: dict[str, Model], verifier: Model, verifier_name: str,
-                     budget: CharacterBudget, *, live: bool) -> dict:
+                     budget: CharacterBudget, *, live: bool,
+                     scenarios: tuple[Scenario, ...] = SCENARIOS) -> dict:
     entries = []
     store = SessionStore()
     observers = {name: EvaluatedInterview(model, verifier) for name, model in models.items()}
-    for scenario in SCENARIOS:
+    for scenario in scenarios:
         for name, observed in observers.items():
             async with AsyncClient(
                 transport=ASGITransport(app=build_app(store, observed)), base_url="http://ruby-eval.local",
@@ -335,6 +342,7 @@ async def run_probes(models: dict[str, Model], verifier: Model, verifier_name: s
                     })
     return {
         "case": "The Widow's Ruby",
+        "scenarios": [scenario.name for scenario in scenarios],
         "mode": "live_vertex" if live else "scripted_sdk_replay",
         "usage_source": "provider_reported" if live else "scripted",
         "verifier_model": verifier_name,
@@ -367,31 +375,39 @@ def live_transports(verifier_name: str) -> tuple[dict[str, Model], Model]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--live", action="store_true", help="Opt in to billable requests after owner approval.")
+    parser.add_argument("--scenario", action="append", choices=[scenario.name for scenario in SCENARIOS],
+                        help="Select one scenario. Repeat to select several. Defaults to all scenarios.")
     parser.add_argument("--max-calls", type=int, help=f"Combined call cap, 4–{MAX_CALLS}.")
     parser.add_argument("--max-input-tokens", type=int, help="Combined input budget, with a full context reservation per started call.")
     parser.add_argument("--max-output-tokens", type=int, help=f"Combined output budget, {_TURN_OUTPUT}–{MAX_OUTPUT}.")
     parser.add_argument("--verifier-model", choices=sorted(VERTEX_GEMINI_35_MODELS), help="Model for the independent verifier.")
     args = parser.parse_args(argv)
+    selected = set(args.scenario or ())
+    if args.scenario and len(selected) != len(args.scenario):
+        parser.error("Each --scenario may be selected only once.")
+    scenarios = tuple(scenario for scenario in SCENARIOS if not selected or scenario.name in selected)
+    max_calls, max_output = comparison_limits(scenarios)
     controls = (args.max_calls, args.max_input_tokens, args.max_output_tokens, args.verifier_model)
     if args.live:
         if any(value is None for value in controls):
             parser.error("Live evaluation requires all three budget ceilings and --verifier-model.")
-        if not (4 <= args.max_calls <= MAX_CALLS
-                and 2 * INPUT_RESERVATION <= args.max_input_tokens <= MAX_CALLS * INPUT_RESERVATION
-                and _TURN_OUTPUT <= args.max_output_tokens <= MAX_OUTPUT):
-            parser.error("Live budget ceilings are outside the allowed range for this comparison.")
+        if not (4 <= args.max_calls <= max_calls
+                and 2 * INPUT_RESERVATION <= args.max_input_tokens <= max_calls * INPUT_RESERVATION
+                and _TURN_OUTPUT <= args.max_output_tokens <= max_output):
+            parser.error(f"Live budget ceilings must fit the selected scenarios (up to {max_calls} calls, "
+                         f"{max_calls * INPUT_RESERVATION} input tokens, and {max_output} output tokens).")
         budget = CharacterBudget(args.max_calls, args.max_input_tokens, args.max_output_tokens)
         verifier_name = args.verifier_model
         models, verifier = live_transports(verifier_name)
     else:
         if any(value is not None for value in controls):
             parser.error("Budget and verifier arguments require --live.")
-        budget = CharacterBudget(MAX_CALLS, MAX_CALLS * INPUT_RESERVATION, MAX_OUTPUT)
+        budget = CharacterBudget(max_calls, max_calls * INPUT_RESERVATION, max_output)
         verifier_name = "scripted_verifier"
         models = {name: FixtureModel() for name in _SCRIPTED_MODELS}
         verifier = FixtureModel()
 
-    report = asyncio.run(run_probes(models, verifier, verifier_name, budget, live=args.live))
+    report = asyncio.run(run_probes(models, verifier, verifier_name, budget, live=args.live, scenarios=scenarios))
     print(json.dumps(report, indent=2))
     return int(not all(row["checks_passed"] for row in report["turns"]))
 
