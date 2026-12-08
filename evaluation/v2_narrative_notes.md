@@ -15,9 +15,9 @@ An optional editorial review can return one grounded note per row. Each note inc
 
 ## Acceptance and editorial review
 
-- **Logical solvability.** The compiler and engine validate reachability, ambiguity before testimony and unique proof. The detective files who, how and why from a fresh player-scoped session. The harness checks the theory against private truth and verifies admissible support for each finding and a complete proof path. The filing must account for the documentary ownership conflict and its consequence.
+- **Logical solvability.** The compiler and engine validate reachability, ambiguity before testimony and unique proof. The detective files who, how and why from a fresh player-scoped session. The deterministic validator establishes a complete proof path. The harness compares the critic’s three IDs against private truth and records the result as advisory.
 - **Factual fidelity.** The verifier audits the draft and compares retained writer edits to their authorized sources. An ambiguous or rejected finding blocks the rewrite. The factual audit also runs when the writer keeps all compiler wording.
-- **Editorial quality.** Prose, atmosphere, character depth and revision suggestions are advisory. The mandatory critic files a proof-only verdict. Keep any optional editorial notes in private evaluation material.
+- **Editorial quality.** Prose, atmosphere, character depth and revision suggestions are advisory. The runtime critic returns only the three solution IDs. Keep any optional editorial notes in private evaluation material.
 
 ## Writer integration
 

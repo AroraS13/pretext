@@ -35,7 +35,7 @@ The app injects `run_suspect`, `verify_wording` and `run_director` into the V2 r
 
 On a rejected or failed model reply, the live V2 route can record a labeled canonical response drawn from the question and currently eligible sources, or use the suspect’s authored deflection. The rejected wording and its selected IDs do not supply the recovery source. There is no second model request for recovery. Stale state, a spent budget and cases with no safe recovery leave the interview untouched and display a retry or limit message. Redacted logs distinguish verified wording from deterministic recovery and track stage usage, timing, attempt IDs, and provider, stage and route timeout boundaries. The command above disables SDK tracing and HTTP access logs.
 
-Generated cases require an independent, cited verdict as well as factual verification. The narrative rubric is advisory and remains available for editorial evaluation. The reference case uses its reviewed authored presentation.
+Generated cases require deterministic proof and factual verification. An independent critic tries once to solve who, how and why. Its result is advisory and appears in Agent View and on launch if the solve fails or times out. The reference case uses its reviewed authored presentation.
 
 ## Spoiler-free first play
 

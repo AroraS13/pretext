@@ -7,7 +7,7 @@ _CHECKS = {
     "generator": (Stage.GENERATION_CHECK, Reason.DRAFT_REJECTED),
     "writer": (Stage.OVERLAY_VALIDATION, Reason.PRESENTATION_REJECTED),
     "verifier": (Stage.FIDELITY_VALIDATION, Reason.FACTUAL_REVIEW),
-    "critic": (Stage.CRITIC_VALIDATION, Reason.CRITIC_PROOF),
+    "critic": (Stage.CRITIC_VALIDATION, Reason.INVALID_OUTPUT),
 }
 _PROVIDER_REASONS = {
     "provider_rate_limit": Reason.PROVIDER_RATE_LIMIT,
@@ -16,6 +16,7 @@ _PROVIDER_REASONS = {
     "critic_invalid_verdict": Reason.INVALID_OUTPUT,
     "critic_tool_arguments": Reason.INVALID_OUTPUT,
     "invalid_review": Reason.INVALID_OUTPUT,
+    "wrong_theory": Reason.CRITIC_MISMATCH,
 }
 
 

@@ -94,12 +94,11 @@ async def offline_eval(*, timeouts=SYNCHRONOUS_TIMEOUTS):
                          and all(getattr(report.attempts[0], axis) == "pass"
                                  for axis in ("compilation", "fidelity", "logic")))
 
-    first, second = DRAFTS
-    outcome, report = await run("unearned_proof_then_timeout", drafts=[first, second],
-                                critics=[MockDetective(first, investigate=False), ScriptedModel([TimeoutError()])])
-    checks["unearned_proof_then_timeout"] = (
-        outcome.source == "fallback" and outcome.case.id == "meridian_at_blackwood"
-        and report.attempts[0].logic == "unsupported_proof" and report.metrics[-1].reason == "timeout"
+    first = DRAFTS[0]
+    outcome, report = await run("advisory_critic_timeout", drafts=[first], critics=[ScriptedModel([TimeoutError()])])
+    checks["advisory_critic_timeout"] = (
+        outcome.source == "generated" and outcome.case.title == first.title
+        and report.attempts[0].fidelity == "pass" and outcome.trace[-1].event == "timeout"
     )
     outcome, report = await run("fidelity_revision", drafts=[first], critics=[MockDetective(first)],
                                 verifiers=[MockVerifier("unsupported_detail"), MockVerifier()])
@@ -274,7 +273,7 @@ def main() -> int:
     modes.add_argument("--compare-writers", action="store_true")
     modes.add_argument("--verifier-only", action="store_true",
                        help="Send one synthetic, case-free request through the factual verifier.")
-    parser.add_argument("--save-case", type=Path, help="New private path for one accepted generated case.")
+    parser.add_argument("--save-case", type=Path, help="New private path for one factually verified generated case.")
     parser.add_argument("--save-arms", type=Path, help="Existing private directory for accepted comparison arms.")
     parser.add_argument("--rates", type=Path, help="JSON keyed by exact model ID, with [input, output] USD per million.")
     args = parser.parse_args()

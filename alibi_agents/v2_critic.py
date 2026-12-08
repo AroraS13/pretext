@@ -108,7 +108,7 @@ class InvalidCriticVerdict(ModelBehaviorError):
     """The final filing failed format validation."""
 
 
-_VERDICT_FIELDS = set().union(*(model.model_fields for model in (CriticVerdict, Theory, Finding)))
+_VERDICT_FIELDS = set(Theory.model_fields)
 _VERDICT_CONSTRAINTS = {
     "missing": "Include this required field",
     "extra_forbidden": "Remove unrecognized fields from this object",
@@ -137,13 +137,7 @@ def critic_problems(error: ValidationError) -> tuple[DraftProblem, ...]:
                 break
         context = item.get("ctx", {})
         constraint = _VERDICT_CONSTRAINTS.get(code, "Use the required schema type")
-        if code in {"too_short", "too_long"} and path.endswith(".citations"):
-            constraint = f"Supply {CITATION_MIN}–{CITATION_MAX} distinct citation IDs per finding"
-        elif code == "string_too_short":
-            constraint = f"Use at least {context['min_length']} characters after trimming"
-        elif code == "string_too_long":
-            constraint = f"Use at most {context['max_length']} characters after trimming"
-        elif code == "literal_error":
+        if code == "literal_error":
             constraint = f"Use one of the permitted values: {context['expected']}"
         problems.append(DraftProblem("field_constraint", path or "verdict", constraint))
     return tuple(problems)
@@ -151,20 +145,12 @@ def critic_problems(error: ValidationError) -> tuple[DraftProblem, ...]:
 
 class CriticOutputSchema(ReviewOutputSchema):
     def __init__(self):
-        super().__init__(CriticVerdict)
+        super().__init__(Theory)
         self.problems: tuple[DraftProblem, ...] = ()
 
-    def validate_json(self, json_str: str) -> CriticVerdict:
+    def validate_json(self, json_str: str) -> Theory:
         try:
-            verdict = json.loads(json_str)
-        except (ValueError, RecursionError):
-            self.problems = (DraftProblem("schema_parsing", "verdict", "Return one complete JSON object"),)
-            raise InvalidCriticVerdict("Critic verdict failed local validation") from None
-        # Older callers may attach an editorial review. Its contents cannot affect filing validation.
-        if isinstance(verdict, dict):
-            verdict.pop("narrative", None)
-        try:
-            return CriticVerdict.model_validate(verdict, strict=True)
+            return Theory.model_validate_json(json_str, strict=True)
         except ValidationError as error:
             self.problems = critic_problems(error)
         raise InvalidCriticVerdict("Critic verdict failed local validation") from None

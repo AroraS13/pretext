@@ -125,15 +125,15 @@ def test_public_investigation_enforces_locks_gates_and_supersession():
 @pytest.mark.parametrize("bad_axis,wrong_value", [
     ("suspect_id", "investor"), ("method_id", "glass_lid"), ("motive_id", "insurance"),
 ])
-def test_critic_must_match_each_axis(bad_axis, wrong_value):
-    first, second = DRAFTS
+def test_critic_compares_each_axis_once_and_a_mismatch_is_advisory(bad_axis, wrong_value):
+    first, _ = DRAFTS
     verdict = walkthrough(first).verdict()
     wrong = verdict.theory.model_copy(update={bad_axis: wrong_value})
-    models = CreativeModels(drafts=DRAFTS, critics=[MockDetective(first, theory=wrong), MockDetective(second)])
+    models = CreativeModels(drafts=[first], critics=[MockDetective(first, theory=wrong)])
     outcome, run = asyncio.run(V2Generator(models).generate())
-    assert outcome.source == "generated" and outcome.case.title == second.title
-    assert run.attempts[0].logic == "wrong_theory"
-    assert run.attempts[1].logic == "pass"
+    assert outcome.source == "generated" and outcome.case.title == first.title
+    assert len(run.attempts) == 1 and run.attempts[0].logic == "wrong_theory"
+    assert outcome.trace[-1].event == "rejected" and models.calls.count("critic") == 1
 
 
 def test_proof_must_be_obtained_current_and_grouped_by_deduction():
@@ -168,8 +168,8 @@ def test_stage_timeout_cancels_and_preserves_completed_usage(caplog):
     critic = StallingCritic([("investigate", {"interviews": [], "locks": []})])
     models = CreativeModels(drafts=[DRAFTS[0]], critics=[critic])
     outcome = asyncio.run(V2Generator(models, critic_timeout=0.1)())
-    assert outcome.source == "fallback" and models.calls == ["generator", "writer", "verifier", "critic"]
-    assert outcome.trace[-1].event == "unavailable" and outcome.trace[-1].requests == 1
+    assert outcome.source == "generated" and models.calls == ["generator", "writer", "verifier", "critic"]
+    assert outcome.trace[-1].event == "timeout" and outcome.trace[-1].requests == 1
     assert "reason=timeout" in caplog.text and "timeout_boundary=stage_deadline" in caplog.text
 
 
@@ -178,8 +178,8 @@ def test_extended_pipeline_deadline_interrupts_critic_and_preserves_completed_us
     critic = StallingCritic([("investigate", {"interviews": [], "locks": []})])
     models = CreativeModels(drafts=[DRAFTS[0]], critics=[critic])
     outcome, run = asyncio.run(V2Generator(models).generate(timeouts=EXTENDED_TIMEOUTS, deadline_seconds=0.3))
-    assert outcome.source == "fallback" and models.calls == ["generator", "writer", "verifier", "critic"]
-    assert run.attempts[0].fidelity == "pass" and run.attempts[0].logic == "not_run"
+    assert outcome.source == "generated" and models.calls == ["generator", "writer", "verifier", "critic"]
+    assert run.attempts[0].fidelity == "pass" and run.attempts[0].logic == "timeout"
     timeout = run.metrics[-1]
     assert timeout.reason == "timeout" and timeout.timeout_boundary == "pipeline_deadline"
     assert 0 < timeout.provider_timeout_seconds <= timeout.sdk_timeout_seconds <= timeout.timeout_seconds <= 0.3
@@ -446,7 +446,7 @@ def test_draft_audit_rejection_returns_specific_revision_to_architect():
     assert models.calls.count("critic") == 1
 
 
-def test_critic_requires_proof_even_if_player_can_file_without_support(monkeypatch):
+def test_legacy_proof_review_requires_proof_even_if_player_can_file_without_support(monkeypatch):
     premise = DRAFTS[0]
     case = compile_creative(premise, Random(5))
     session = GameSession(case)
@@ -492,6 +492,6 @@ def test_critic_model_refusal_has_a_distinct_diagnostic():
     secret = "PRIVATE_REFUSAL"
     models = CreativeModels(drafts=[DRAFTS[0]], critics=[ScriptedModel(["Ready to file.", ModelRefusalError(secret)])])
     outcome, run = asyncio.run(V2Generator(models).generate(max_attempts=1))
-    assert outcome.source == "fallback"
+    assert outcome.source == "generated" and outcome.trace[-1].event == "rejected"
     assert run.metrics[-1].reason == "critic_model_refusal"
     assert secret not in repr(run.metrics)

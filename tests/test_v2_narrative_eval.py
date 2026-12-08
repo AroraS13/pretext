@@ -164,7 +164,7 @@ def test_narrative_criticism_is_independent_of_a_supported_filing(case, impact, 
     review = asyncio.run(review_case(case, models, Stage("critic"), timeout=1.0))
     assert review.logical_failure is None and review.narrative_failure is None
     survey = json.loads(CriticInvestigation(GameSession(case)).opening())
-    advisory = mock_narrative_verdict(review.verdict, survey, opening=note)
+    advisory = mock_narrative_verdict(GOLD[SCENARIO].verdict(), survey, opening=note)
     replay = replay_review(case, advisory, review.batches)
     assert replay.logical_failure is None and replay.narrative_failure == failure
     assert models.calls == ["critic"] and len(detective.requests) == 4
@@ -281,17 +281,17 @@ def test_advisory_narrative_blocker_does_not_trigger_a_generation_revision(caplo
     outcome, run = asyncio.run(V2Generator(models, rng=Random(10)).generate())
     assert models.calls == ["generator", "writer", "verifier", "critic"]
     assert outcome.source == "generated"
-    assert run.attempts[0].logic == "pass" and run.attempts[0].narrative == "not_run"
+    assert run.attempts[0].logic == "critic_invalid_verdict" and run.attempts[0].narrative == "not_run"
     assert secret not in outcome.model_dump_json() and secret not in caplog.text
 
 
 def test_missing_mandatory_filing_field_is_a_rejected_structured_output(caplog):
     caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
     premise = DRAFTS[0]
-    detective = ScriptedModel(["Ready to file.", json.dumps(walkthrough(premise).verdict().model_dump(exclude={"why"}))])
-    models = CreativeModels(drafts=[premise], critics=[detective, ScriptedModel([TimeoutError()])])
+    detective = ScriptedModel(["Ready to file.", walkthrough(premise).verdict().theory.model_dump_json(exclude={"motive_id"})])
+    models = CreativeModels(drafts=[premise], critics=[detective])
     outcome, run = asyncio.run(V2Generator(models).generate())
-    assert outcome.source == "fallback"
-    assert run.attempts[0].logic == "invalid_review" and run.attempts[0].narrative == "not_run"
-    assert run.metrics[-1].reason == "timeout"
+    assert outcome.source == "generated" and outcome.trace[-1].event == "rejected"
+    assert run.metrics[-1].reason == "critic_invalid_verdict"
+    assert len(run.attempts) == 1 and models.calls.count("critic") == 1
     assert "reason=critic_invalid_verdict" in caplog.text

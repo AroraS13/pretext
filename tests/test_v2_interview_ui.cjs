@@ -38,6 +38,13 @@ async function play(browser, viewport) {
       view.events.push({...view.events[0], id: "other_guest", target_id: view.characters[1].id});
       return route.fulfill({json: view});
     }
+    if (url.pathname.startsWith("/api/v2/sessions/activity/")) {
+      return route.fulfill({json: {launch_id: "mock-launch", events: []}});
+    }
+    if (url.pathname === "/api/v2/sessions/generated") {
+      return route.fulfill({json: {...fixtures.opening, session_id: "generated-example", source: "generated",
+        trace: [{role: "critic", event: "timeout"}]}});
+    }
     if (url.pathname.endsWith("/interrogate")) {
       turns.push(request.postDataJSON());
       const gate = new Promise(resolve => { release = resolve; });
@@ -62,8 +69,10 @@ async function play(browser, viewport) {
       return route.fulfill({json: view});
     }
     const file = url.pathname === "/" ? "v2.html" : url.pathname.replace(/^\/static\//, "");
+    const body = await fs.readFile(path.join(frontend, file));
     return route.fulfill({
-      body: await fs.readFile(path.join(frontend, file)),
+      body: file === "v2.html" ? body.toString().replace("<!-- playtest options -->",
+        '<option value="generated">Live generation</option>') : body,
       contentType: mime.get(path.extname(file)),
     });
   });
@@ -185,6 +194,10 @@ async function play(browser, viewport) {
     await closed();
     assert.equal(await textbox.count(), 0);
     assert.ok(await page.getByText(/Case closed/).isVisible());
+    await page.locator("#case-choice").selectOption("generated");
+    await page.locator("#start").click();
+    await page.getByRole("status").filter({hasText: "The advisory critic check timed out."}).waitFor();
+    assert.ok(await button("Explore").isEnabled());
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     assert.deepEqual(errors, []);
     assert.deepEqual(observed, []);

@@ -184,7 +184,7 @@ class MockDetective(ScriptedModel):
             filing = self.walkthrough.verdict()
             if self.theory:
                 filing = filing.model_copy(update={"theory": self.theory})
-            verdict = mock_narrative_verdict(filing, survey, opening=self.opening) if self.opening else filing
+            verdict = mock_narrative_verdict(filing, survey, opening=self.opening) if self.opening else filing.theory
             self.steps.extend(review_steps(self.walkthrough, survey, verdict, investigate=self.investigate))
         return await super().get_response(system_instructions, input, *args, **kwargs)
 
