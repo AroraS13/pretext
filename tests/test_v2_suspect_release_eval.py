@@ -1,4 +1,4 @@
-"""Lock the Ruby comparison to local transport and strict shared ceilings."""
+"""Lock the reference case comparison to local transport and strict shared ceilings."""
 
 import asyncio
 import json
@@ -14,12 +14,13 @@ def unexpected_provider(*args, **kwargs):
     pytest.fail("The live provider must not initialize.")
 
 
-def test_ruby_scripted_comparison_is_reproducible_and_redacted(monkeypatch, capsys):
+def test_reference_scripted_comparison_is_reproducible_and_redacted(monkeypatch, capsys):
     monkeypatch.setattr(release, "live_transports", unexpected_provider)
 
     assert release.main([]) == 0
     output = capsys.readouterr().out
     report = json.loads(output)
+    assert report["case"] == "The Queen's Fare"
     assert report["mode"] == "scripted_sdk_replay"
     assert report["usage_source"] == "scripted"
     assert report["director_mode"] == "scripted"
@@ -30,7 +31,7 @@ def test_ruby_scripted_comparison_is_reproducible_and_redacted(monkeypatch, caps
     assert {row["suspect"] for row in report["turns"]} == {"curator", "collector", "butler", "investor"}
     assert sum(row["scripted_director_event_seen"] is True for row in report["turns"]) == 2
     assert {row["outcome"] for row in report["turns"] if row["probe"] == "locked_revelation"} == {"deflected"}
-    assert "session_id" not in output and "Ada Reed" not in output
+    assert "session_id" not in output and "Ida Lark" not in output
     assert all(probe.question not in output for scenario in release.SCENARIOS for probe in scenario.probes)
 
 

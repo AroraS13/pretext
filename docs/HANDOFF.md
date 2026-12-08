@@ -1,4 +1,4 @@
-# Alibi parallel build handoff
+# Pretext parallel build handoff
 
 Objective: a playable point-and-click mystery, with an independent generator/critic loop and stateful suspect agents. Artifact theft, one mansion, four suspects, one safe puzzle, evidence and final accusation. Finish in 1–2 days, do not add a game engine, RAG, voice, Firestore, NPC movement, procedural maps or unrelated integrations. The actual agents are the core; the UI should feel like a game rather than an API demo.
 

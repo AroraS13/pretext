@@ -15,12 +15,39 @@ Scenario = Literal["wren_clock", "greyhaven_seal", "winter_prism"]
 Sitting = Literal["early", "late"]
 Lead = Literal["artifact", "guests"]
 
-CHARACTERS = (
-    ("curator", "Edward Crane", "Curator"),
-    ("collector", "Evelyn Ashford", "Collector"),
-    ("butler", "Thomas Wells", "Butler"),
-    ("investor", "Julian Mercer", "Investor"),
+
+@dataclass(frozen=True)
+class GenerationSetting:
+    venue: str
+    document_heading: str
+    reference_title: str
+    characters: tuple[tuple[SuspectID, str, str], ...]
+
+
+CURRENT_SETTING = GenerationSetting(
+    venue="The Lorn Estate",
+    document_heading="THE LORN ESTATE",
+    reference_title="The Queen's Fare",
+    characters=(
+        ("curator", "Edwin Saye", "Curator"),
+        ("collector", "Beatrice Vale", "Collector"),
+        ("butler", "Martin Fenn", "Butler"),
+        ("investor", "Hugh Kersey", "Investor"),
+    ),
 )
+# Version 1 checkpoints must reproduce the story that their reviews signed off on.
+LEGACY_SETTING = GenerationSetting(
+    venue="Blackwood Manor",
+    document_heading="BLACKWOOD",
+    reference_title="The Widow's Ruby",
+    characters=(
+        ("curator", "Edward Crane", "Curator"),
+        ("collector", "Evelyn Ashford", "Collector"),
+        ("butler", "Thomas Wells", "Butler"),
+        ("investor", "Julian Mercer", "Investor"),
+    ),
+)
+CHARACTERS = CURRENT_SETTING.characters
 DEFLECTIONS = (
     "Ask me about something I can put on the record.",
     "What is it you think I was doing?",
@@ -105,7 +132,7 @@ class Ledger:
         self.puzzles.append(Puzzle(id=ident, hint=hint, requires=(index_id, legend_id),
                                    digits=tuple((legend_id, name) for name in order)))
 
-    def compile(self, story: Story, lead: Lead, rng: Random) -> CaseDefinition:
+    def compile(self, story: Story, lead: Lead, rng: Random, *, setting: GenerationSetting = CURRENT_SETTING) -> CaseDefinition:
         methods = [Choice(id=ident, label=label) for ident, label in story.methods]
         motives = [Choice(id=ident, label=label) for ident, label in story.motives]
         rng.shuffle(methods)
@@ -115,7 +142,7 @@ class Ledger:
             briefing=f"{story.opening} {story.leads[lead == 'guests']}", player_alibi=story.alibi,
             start_room_id="gallery", rooms=tuple(Room(id=i, name=n, description=d) for i, n, d in story.rooms),
             characters=tuple(Character(id=i, name=n, role=r, introduction=description)
-                             for (i, n, r), description in zip(CHARACTERS, story.introductions)),
+                             for (i, n, r), description in zip(setting.characters, story.introductions)),
             methods=tuple(methods), motives=tuple(motives), evidence=tuple(self.evidence),
             puzzles=tuple(self.puzzles), ledger=tuple(sorted(self.events, key=lambda event: event.minute)),
             crime=story.crime, knowledge=story.knowledge, rules=story.rules, proof=story.proof,

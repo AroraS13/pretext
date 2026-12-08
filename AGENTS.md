@@ -1,4 +1,4 @@
-# Alibi coding-agent rules
+# Pretext coding-agent rules
 
 Read `docs/HANDOFF.md`, `docs/CONTRACTS.md`, the assigned issue(s), and the cited course reference files before changing anything. This is a small course project: finish the essential workflow, not a general game framework.
 

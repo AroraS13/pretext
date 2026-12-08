@@ -7,23 +7,23 @@ from alibi_agents.v2_generation_templates import Ledger, Story, profile, proof
 def greyhaven_seal(log: Ledger) -> Story:
     start, end = log.clock(), log.clock(2)
     removal = log.event("rail_diversion", "security", 0, 2, ("collector",),
-                        "Ashford used the broad peg to switch the outgoing seal basket to the east hold. "
+                        "Vale used the broad peg to switch the outgoing seal basket to the east hold. "
                         "She planned to retrieve the affidavit before it could be read.")
     call = log.event("condition_call", "library", 0, 2, ("player", "curator"),
-                     "Crane and the player read the seal condition checklist over the fixed telephone.")
+                     "Saye and the player read the seal condition checklist over the fixed telephone.")
     keys = log.event("peg_fitting", "security", -5, -5, ("butler", "investor", "collector"),
-                     "Wells fitted Mercer with red and Mercer fitted Wells with ivory under the two-person rule. "
-                     "Ashford took blue. The pegs remained captive in closed cuffs until the end bell.")
+                     "Fenn fitted Kersey with red and Kersey fitted Fenn with ivory under the two-person rule. "
+                     "Vale took blue. The pegs remained captive in closed cuffs until the end bell.")
     delivery = log.event("coat_request", "study", -25, -25, ("butler",),
-                         "Wells requested a private side gate delivery for his sister’s coat.")
+                         "Fenn requested a private side gate delivery for his sister’s coat.")
     debt = log.event("cash_note", "study", -12, -12, ("investor",),
-                     "Mercer put an overdue promissory note in a red document bag.")
+                     "Kersey put an overdue promissory note in a red document bag.")
     request = log.event("affidavit_request", "gallery", -21, -21, ("collector", "butler"),
-                        "Ashford asked Wells to burn the original Ashford affidavit. Wells refused.")
+                        "Vale asked Fenn to burn the original Vale affidavit. Fenn refused.")
     intake = log.event("seal_intake", "gallery", -2, -2, ("curator",),
-                       "Crane read the chipped eagle on the authentic seal and closed the dispatch basket.")
+                       "Saye read the chipped eagle on the authentic seal and closed the dispatch basket.")
     log.record("dispatch_card", "gallery", "Intake card",
-               f"At {log.clock(-2)}, Crane checked the chip across the eagle on the original Greyhaven Seal. "
+               f"At {log.clock(-2)}, Saye checked the chip across the eagle on the original Greyhaven Seal. "
                "The seal went into a one-use dispatch basket. Nobody opened the basket before the run.", intake, at=-2)
     log.record("return_basket", "gallery", "Basket at the receiving table",
                "An empty basket with the same destination card. Its one-use clasp is unbroken and its chain is iron. "
@@ -35,19 +35,19 @@ def greyhaven_seal(log: Ledger) -> Story:
                f"Red, ivory and blue were fitted before {start} and returned with their cuffs intact after {end}. "
                "Each peg is riveted to its cuff. The fitting slips record colours only. The bell releases the cuffs.", keys)
     log.record("call_cylinder", "library", "Telephone cylinder",
-               f"The fixed library telephone recorded you and Crane alternating condition codes throughout "
+               f"The fixed library telephone recorded you and Saye alternating condition codes throughout "
                f"{start}–{end}. If either reader stopped, the operator had to restart the checklist.", call)
     log.record("coat_tag", "study", "Gate delivery tag",
-               "T. Wells requested the side gate for a basket with a lavender coat. "
+               "M. Fenn requested the side gate for a basket with a lavender coat. "
                "His note asks that it be delivered without the household inventory clerk.", delivery, at=-25)
     log.record("coat_label", "gallery", "Lavender lining at the hat stand",
                "A coat from the staff wardrobe is torn and labelled for mending, not export. The attached "
-               "work ticket is in Wells’s sister’s name. The tag number matches the private gate request.", delivery)
+               "work ticket is in Fenn’s sister’s name. The tag number matches the private gate request.", delivery)
     log.record("red_receipt", "study", "Red dispatch receipt",
-               "J. Mercer booked a red document bag for the cashier. It is marked as a personal enclosure, "
+               "H. Kersey booked a red document bag for the cashier. It is marked as a personal enclosure, "
                "with a single sheet and no declared metal fittings.", debt, at=-12)
     log.record("cancelled_note", "library", "Cashier’s cancellation counterfoil",
-               "The cashier wrote ‘overdue note received, paid in full’. The red bag reference matches Mercer’s receipt.",
+               "The cashier wrote ‘overdue note received, paid in full’. The red bag reference matches Kersey’s receipt.",
                debt)
     log.record("reissue_notice", "library", "Trustee’s replacement notice",
                "The trustees can make a new ceremonial seal in the event of loss. The trust’s handover date "
@@ -75,7 +75,7 @@ def greyhaven_seal(log: Ledger) -> Story:
              hint="Use the old accession order in the library, with the folder numbers from this key.")
     log.record("affidavit_copy", "study", "Assize reading instructions",
                "At tomorrow’s transfer the trustee will break the seal’s hollow handle and read the original "
-               "Ashford affidavit. It says the family’s founder bought the charter seal after the hearing "
+               "Vale affidavit. It says the family’s founder bought the charter seal after the hearing "
                "and never held the office claimed on their crest. A summary without the signed original "
                "cannot be entered in the register.", request, lock="charter_safe")
 
@@ -85,7 +85,7 @@ def greyhaven_seal(log: Ledger) -> Story:
                 "receiving table. The trustees need an account before their morning handover.",
         leads=("The chipped eagle was checked going in. The clasp on the empty basket is still intact.",
                "Two guests insist their private deliveries have nothing to do with the dispatch."),
-        alibi="You were on the fixed library telephone with Crane, reading the condition checklist to the operator.",
+        alibi="You were on the fixed library telephone with Saye, reading the condition checklist to the operator.",
         rooms=(
             ("gallery", "Exhibition Gallery", "An iron-chain basket sits alone on the receiving table."),
             ("library", "Library", "The fixed telephone is beside the archive register."),
@@ -104,15 +104,15 @@ def greyhaven_seal(log: Ledger) -> Story:
                  ("halt_handover", "Stop the trust’s handover")),
         crime=Crime(theory=Theory(suspect_id="collector", method_id="divert_track", motive_id="bury_affidavit"),
                     event_id=removal, reconstruction=(
-                        "Ashford had the blue peg. Wells fitted Mercer with red, and Mercer fitted Wells "
-                        "with ivory. Crane was on the telephone with you. The routing strip records the "
+                        "Vale had the blue peg. Fenn fitted Kersey with red, and Kersey fitted Fenn "
+                        "with ivory. Saye was on the telephone with you. The routing strip records the "
                         "broad peg pushing the original copper-chain basket east and the later iron basket "
-                        "arriving intact. Ashford wanted the original affidavit before the trustee could "
+                        "arriving intact. Vale wanted the original affidavit before the trustee could "
                         "read it aloud and put the history of her family’s crest into the public record."
                     )),
         knowledge=(
             profile("curator", "Treat provenance as a matter of record. Explain the documented handling steps.",
-                    "Crane feared the trustees would blame him for leaving the bench to finish the checklist.",
+                    "Saye feared the trustees would blame him for leaving the bench to finish the checklist.",
                     Claim(id="phone_account", topic="alibi", kind="observation", ledger_ids=(call,),
                           text="You gave the numbers and I gave the condition words at the library telephone. "
                                "The operator would have restarted if either of us left."),
@@ -120,7 +120,7 @@ def greyhaven_seal(log: Ledger) -> Story:
                           text="I checked the chip in the eagle before I clasped the copper chain. "
                                "The damage is on the real seal, not the plaster impression.")),
             profile("collector", "Be formal. Treat the family’s reputation as separate from the handling of the exhibit.",
-                    "Ashford wants to destroy the signed affidavit before its public reading.",
+                    "Vale wants to destroy the signed affidavit before its public reading.",
                     Claim(id="bench_account", topic="alibi", kind="cover_story", ledger_ids=(keys,),
                           text="I waited by the receiving table. I didn’t ask anyone to change the route."),
                     Claim(id="cast_account", topic="dealer", kind="observation", ledger_ids=("record_casting_offer",),
@@ -128,7 +128,7 @@ def greyhaven_seal(log: Ledger) -> Story:
                           gates=(Gate(present=("casting_offer",)),)),
                     relationships={"butler": "He is a longstanding employee. You expect discretion from him."}),
             profile("butler", "Distinguish personal deliveries from house business. Keep staff errands discreet.",
-                    "Wells wanted to get his sister’s coat repaired without the inventory clerk tracing it.",
+                    "Fenn wanted to get his sister’s coat repaired without the inventory clerk tracing it.",
                     Claim(id="route_account", topic="alibi", kind="cover_story", ledger_ids=(delivery,),
                           text="There was no private gate delivery arranged by me."),
                     Claim(id="mending_account", topic="coat", kind="admission", ledger_ids=(delivery,),
@@ -137,16 +137,16 @@ def greyhaven_seal(log: Ledger) -> Story:
                           gates=(Gate(present=("coat_tag",)), Gate(present=("coat_label",))),
                           supersedes=("route_account",)),
                     Claim(id="fitting_account", topic="cuff_peg", kind="observation", ledger_ids=(keys,),
-                          text="I fitted Mercer’s cuff myself. The red peg was riveted to it. I tested its closure "
+                          text="I fitted Kersey’s cuff myself. The red peg was riveted to it. I tested its closure "
                                "before the run. He couldn’t change colours before the bell.",
                           gates=(Gate(present=("cuff_test",), recorded=("mending_account",)),)),
                     Claim(id="burn_account", topic="affidavit_crest", kind="observation", ledger_ids=(request,),
-                          text="Ashford asked me to take the original affidavit from the handle and burn it before "
+                          text="Vale asked me to take the original affidavit from the handle and burn it before "
                                "the reading. She said they could make more seals, but there was only one signature.",
                           gates=(Gate(present=("affidavit_copy",)),)),
                     relationships={"collector": "You know her expectations about formal service."}),
             profile("investor", "Keep private debts private. Answer direct questions about dispatch hardware.",
-                    "Mercer used a personal channel to pay an overdue note and fears talk about liquidity.",
+                    "Kersey used a personal channel to pay an overdue note and fears talk about liquidity.",
                     Claim(id="bank_account", topic="alibi", kind="cover_story", ledger_ids=(debt,),
                           text="I had no personal business at the dispatch bench."),
                     Claim(id="paper_account", topic="cashier_receipt_debt", kind="admission", ledger_ids=(debt,),
@@ -154,7 +154,7 @@ def greyhaven_seal(log: Ledger) -> Story:
                           gates=(Gate(present=("red_receipt",)), Gate(present=("cancelled_note",))),
                           supersedes=("bank_account",)),
                     Claim(id="ivory_account", topic="cuff_peg", kind="observation", ledger_ids=(keys,),
-                          text="The fitting was reciprocal. I fastened the ivory cuff on Wells and pulled on it to "
+                          text="The fitting was reciprocal. I fastened the ivory cuff on Fenn and pulled on it to "
                                "test the lock. It did not come off until after the dispatch.",
                           gates=(Gate(present=("cuff_test",), recorded=("paper_account",)),))),
         ),
@@ -181,7 +181,7 @@ def greyhaven_seal(log: Ledger) -> Story:
             ),)),
             Checkpoint(at=8, options=(EventOption(
                 id="private_delivery", actor_id="investor", target_id="butler",
-                claim="Wells arranged an unofficial delivery. Did he have a reason to put it through another gate?",
+                claim="Fenn arranged an unofficial delivery. Did he have a reason to put it through another gate?",
                 requires=("coat_tag",), counterproof=(("coat_label", "mending_account"),),
             ),)),
         ),

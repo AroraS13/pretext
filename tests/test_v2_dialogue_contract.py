@@ -61,8 +61,8 @@ def test_verified_conversation_uses_scoped_profile_and_memory_without_filing_cla
     session = SessionStore().create()
     initial = session.view()
     exchanges = (
-        ("Who are you and what do you do?", "Thomas Wells. I’m the butler here."),
-        ("How do you know Edward Crane?", "Crane works on the exhibition. I help him find things in the old records."),
+        ("Who are you and what do you do?", "Martin Fenn. I’m the butler here."),
+        ("How do you know Edwin Saye?", "Saye works on the exhibition. I help him find things in the old records."),
         ("You said you work here. Are you in charge of the rooms?", "Yes, I look after the house."),
     )
     for i, (question, wording) in enumerate(exchanges):
@@ -71,7 +71,7 @@ def test_verified_conversation_uses_scoped_profile_and_memory_without_filing_cla
         assert [turn.question for turn in context.history] == [past[0] for past in exchanges[:i]]
         assert context.character.role == "Butler"
         assert {person.id for person in context.acquaintances} == {"collector", "curator"}
-        assert "Ada Reed" not in context.model_dump_json()
+        assert "Ida Lark" not in context.model_dump_json()
 
         async def verify(candidate):
             assert candidate.wording == wording
@@ -102,9 +102,9 @@ def test_reviewed_paraphrase_records_canonical_admission_and_retracts_old_claim(
     record_opening(session)
     session.move("study")
     session.inspect("prop_call_slip")
-    inquiry = request("collector", "This call slip is from tonight. Who is Miss Reed?", "call_slip")
+    inquiry = request("collector", "This call slip is from tonight. Who is Miss Lark?", "call_slip")
     wording = (
-        "Miss Reed is my sister. She’s still alive. I rang her from the study while the slides were on. "
+        "Miss Lark is my sister. She’s still alive. I rang her from the study while the slides were on. "
         "She asked me to let people believe she was gone, and I’ve done so for seventeen years."
     )
 
@@ -147,7 +147,7 @@ def test_preflight_rejects_unpresented_or_foreign_claims_before_calling_verifier
 
 @pytest.mark.parametrize("wording,code", [
     ("I work for the king as his locksmith.", "unsupported_assertion"),
-    ("The combination is printed in Elinor’s letter.", "unauthorized_disclosure"),
+    ("The combination is printed in Esther’s letter.", "unauthorized_disclosure"),
     ("I stayed in the gallery. I never called anyone.", "contradiction"),
     ("I'll admit it. I took the ruby.", "false_admission"),
     ("Words chosen to evade a clear interpretation.", "uncertain"),
@@ -252,7 +252,7 @@ def test_http_verifier_uses_retry_after_failure_and_logs_only_safe_metadata(capl
     private = "private prompt / secret tool args / provider response"
 
     async def suspect(_):
-        return proposed("My name is Thomas Wells. I look after the manor.")
+        return proposed("My name is Martin Fenn. I look after the manor.")
 
     async def verify(candidate):
         nonlocal calls
@@ -299,7 +299,7 @@ def test_malformed_verdict_is_rejected_without_logging_verifier_text(caplog):
     private = "private validator response"
 
     async def suspect(_):
-        return proposed("Thomas Wells, at your service.")
+        return proposed("Martin Fenn, at your service.")
 
     async def verify(_):
         return {"rejection": private, "expressed_claim_ids": []}

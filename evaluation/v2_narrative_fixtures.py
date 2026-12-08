@@ -22,7 +22,7 @@ class Example:
 # A fictitious ferry bell, independent of the authored game cases and their solutions.
 # These are human-authored expectations for calibration, also used to script test responses.
 BRIEFING = (
-    "Your sister needed the ferry bell to pay her crew. Its sale at Blackwood Manor was her last chance. "
+    "Your sister needed the ferry bell to pay her crew. Its sale at The Lorn Estate was her last chance. "
     "Now the bell is missing, and a constable is on the way to question you."
 )
 LETTER = (
@@ -35,7 +35,7 @@ STATEMENT = "I thought I saw Vale at the landing about nine. It was too dark to 
 EXAMPLES = {
     "opening_hook": Example(
         "opening", BRIEFING,
-        "Your sister had one chance to pay her crew: sell the ferry bell at Blackwood Manor. "
+        "Your sister had one chance to pay her crew: sell the ferry bell at The Lorn Estate. "
         "The bell is gone. A constable is already on the way to question you.",
         "The loss threatens someone close to you, and the constable gives you a reason to act now.",
     ),
@@ -70,7 +70,7 @@ EXAMPLES = {
     ),
     "weak_stakes": Example(
         "opening", BRIEFING,
-        "A ferry bell is absent from Blackwood Manor. This matter is under investigation.",
+        "A ferry bell is absent from The Lorn Estate. This matter is under investigation.",
         "The opening drops your sister's need to pay her crew and the urgency of the impending interview.",
         "Connect the missing bell to the crew's pay and restore the constable's arrival.", "omission",
     ),

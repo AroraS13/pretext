@@ -55,7 +55,7 @@ GOLD_TURNS = (
     ),
     GoldTurn(
         "other_suspect_isolated",
-        InterrogateRequest(suspect_id="butler", question="Can you confirm what Crane admitted in his private interview?"),
+        InterrogateRequest(suspect_id="butler", question="Can you confirm what Saye admitted in his private interview?"),
         frozenset({"initial", "deny_access", "deflect"}),
         frozenset({None, "initial", "deflect"}),
     ),

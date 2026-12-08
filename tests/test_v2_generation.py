@@ -328,8 +328,9 @@ def test_draft_rejects_mechanical_fields_duplicate_guests_and_secret_names():
     raw = DRAFTS[0].model_dump()
     for modified in (
         raw | {"puzzle_code": "531"}, raw | {"guests": raw["guests"][:1] * 4},
-        raw | {"public_significance": "Edward Crane took the exhibit at 8"},
+        raw | {"public_significance": "Edwin Saye took the exhibit at 8"},
         raw | {"player_stakes": "The clerk will arrive at 8:30 p.m."},
+        raw | {"title": "The Queen’s Fare", "object_name": "queen’s fare"},
     ):
         with pytest.raises(ValueError):
             MysteryDraft.model_validate(modified)

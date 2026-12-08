@@ -10,13 +10,13 @@ from alibi.v2.reference import reference_case
 TOPICS = {
     "alibi": {"alibi", "where", "blackout", "slides", "seat", "aisle", "lights", "prices", "recording"},
     "replica": {"replica", "copy", "invoice", "jeweller", "glass", "fake", "counterfeit", "sitting"},
-    "departure": {"sister", "elinor", "departed", "vanished", "missing", "disappeared", "train", "quarrel", "boat"},
-    "call": {"reed", "ada", "dover", "alive", "sister", "elinor", "called", "telephone", "phone", "reached", "slip"},
-    "company": {"crane", "edward", "else", "with", "receiver", "catalogue", "beside", "chair"},
-    "sighting": {"see", "saw", "seen", "evelyn", "ashford", "phone", "telephone", "sighting", "door", "watch"},
+    "departure": {"sister", "esther", "departed", "vanished", "missing", "disappeared", "train", "quarrel", "boat"},
+    "call": {"lark", "ida", "dover", "alive", "sister", "esther", "called", "telephone", "phone", "reached", "slip"},
+    "company": {"saye", "edwin", "else", "with", "receiver", "catalogue", "beside", "chair"},
+    "sighting": {"see", "saw", "seen", "beatrice", "vale", "phone", "telephone", "sighting", "door", "watch"},
     "passage": {"ticket", "tickets", "fares", "sailed", "coat", "landing", "passenger", "girl", "photograph", "boat"},
     "envelope": {"envelope", "handed", "carbon", "copy"},
-    "buyer": {"buyer", "sale", "voss", "letter", "address", "telegram", "claim", "file", "handover", "papers"},
+    "buyer": {"buyer", "sale", "dacre", "letter", "address", "telegram", "claim", "file", "handover", "papers"},
 }
 
 

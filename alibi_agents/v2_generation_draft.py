@@ -6,17 +6,23 @@ from unicodedata import category, normalize
 from typing import Annotated, Literal
 
 from agents import AgentOutputSchema, ModelBehaviorError
-from pydantic import AfterValidator, BeforeValidator, Field, StringConstraints, ValidationError, model_validator
+from pydantic import AfterValidator, BeforeValidator, Field, StringConstraints, ValidationError, ValidationInfo, model_validator
 from pydantic_core import PydanticCustomError
 
 from alibi.v2.contracts import Model, SuspectID
-from alibi_agents.v2_generation_templates import CHARACTERS
+from alibi_agents.v2_generation_templates import CHARACTERS, CURRENT_SETTING, LEGACY_SETTING, GenerationSetting
 
 LABEL_MAX = 70
 FRAGMENT_MAX = 180
-CAST_NAMES = tuple(name for _, name, _ in CHARACTERS)
-CAST_ALIASES = re.compile(r"\b(?:" + "|".join(re.escape(word) for name in CAST_NAMES for word in name.split()) + r")\b")
+CAST_NAMES = {setting: tuple(name for _, name, _ in setting.characters)
+              for setting in (CURRENT_SETTING, LEGACY_SETTING)}
+CAST_ALIASES = {setting: re.compile(r"\b(?:" + "|".join(re.escape(word) for name in names for word in name.split()) + r")\b")
+                for setting, names in CAST_NAMES.items()}
 CLOCK = re.compile(r"\b(?:[01]?\d|2[0-3]):[0-5]\d\b|\b\d{1,2}\s*[ap]\.?m\.?\b", re.I)
+
+
+def draft_setting(info: ValidationInfo) -> GenerationSetting:
+    return (info.context or {}).get("generation_setting", CURRENT_SETTING)
 
 
 def normalize_fragment(value):
@@ -27,10 +33,11 @@ def normalize_fragment(value):
     return " ".join(normalize("NFC", value).split()).rstrip(".!?").rstrip()
 
 
-def check_fragment(value: str) -> str:
+def check_fragment(value: str, info: ValidationInfo) -> str:
     if CLOCK.search(value):
         raise PydanticCustomError("clock_time", "Leave clock times to the compiler")
-    if CAST_ALIASES.search(value) or any(name.casefold() in value.casefold() for name in CAST_NAMES):
+    setting = draft_setting(info)
+    if CAST_ALIASES[setting].search(value) or any(name.casefold() in value.casefold() for name in CAST_NAMES[setting]):
         raise PydanticCustomError("cast_name", "Use the assigned guest IDs for identities and omit cast names from fragments")
     return value
 
@@ -136,7 +143,7 @@ class MysteryDraft(ArchitectResponse):
     guests: Annotated[list[GuestDraft], Field(min_length=4, max_length=4)]
 
     @model_validator(mode="after")
-    def check_consistency(self):
+    def check_consistency(self, info: ValidationInfo):
         if len({guest.id for guest in self.guests}) != 4:
             raise PydanticCustomError("duplicate_guest", "Use each of the four guest IDs once", {"field": "guests"})
         guest_ids = {guest.id for guest in self.guests}
@@ -190,7 +197,7 @@ class MysteryDraft(ArchitectResponse):
             if self.culprit_benefit.casefold() not in self.exposure.casefold():
                 raise PydanticCustomError("benefit_not_exposed", "Explain how discovering the dispute costs the culprit the named benefit",
                                           {"field": "culprit_benefit,exposure"})
-        if self.title.casefold().replace("’", "'") == "the widow's ruby":
+        if self.title.casefold().replace("’", "'") == draft_setting(info).reference_title.casefold():
             raise PydanticCustomError("reference_title", "Choose an original title", {"field": "title"})
         return self
 
@@ -296,10 +303,10 @@ def cast(draft: MysteryDraft):
     return tuple(ids[index:] + ids[:index])
 
 
-ARCHITECT_INSTRUCTIONS = """Invent a new, compact theft mystery set at Blackwood Manor. Create
+ARCHITECT_INSTRUCTIONS = f"""Invent a new, compact theft mystery set at {CURRENT_SETTING.venue}. Create
 the reason this particular object matters, why four guests have been drawn together, what the
 player stands to lose and why a past decision has come back to trouble the house. Use concrete
-human consequences, in everyday words. The Widow's Ruby is an editorial standard for stakes
+human consequences, in everyday words. {CURRENT_SETTING.reference_title} is an editorial standard for stakes
 and clarity. Invent an unrelated plot. The four role IDs match existing character art.
 
 The Python mechanism is fixed: an exhibit authentic at first bell is stolen at second bell

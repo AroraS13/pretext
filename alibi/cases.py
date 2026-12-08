@@ -9,10 +9,10 @@ ROOMS = [
     Room(id="study", name="Private Study", description="A locked safe holds a sealed witness report.", objects=["safe"]),
 ]
 CHARACTERS = [
-    Character(id="curator", name="Edward Crane", role="Curator", personality="Formal and protective of his reputation"),
-    Character(id="collector", name="Evelyn Ashford", role="Collector", personality="Witty and guarded"),
-    Character(id="butler", name="Thomas Wells", role="Butler", personality="Reserved and observant"),
-    Character(id="investor", name="Julian Mercer", role="Investor", personality="Charming and evasive"),
+    Character(id="curator", name="Edwin Saye", role="Curator", personality="Formal and protective of his reputation"),
+    Character(id="collector", name="Beatrice Vale", role="Collector", personality="Witty and guarded"),
+    Character(id="butler", name="Martin Fenn", role="Butler", personality="Reserved and observant"),
+    Character(id="investor", name="Hugh Kersey", role="Investor", personality="Charming and evasive"),
 ]
 NAMES = {c.id: c.name for c in CHARACTERS}
 MOTIVES = {"debt": "to cover a debt", "revenge": "to embarrass the exhibition's patron", "private_collection": "to keep it in a private collection", "career": "to conceal a professional scandal"}
@@ -47,7 +47,7 @@ def compile_case(draft: CaseDraft, case_id: str | None = None) -> CaseDefinition
         if c.id == draft.red_herring_id:
             options += [TestimonyOption(id="secret", text=f"Very well. I was hiding {SECRETS[draft.red_herring_secret]}, but that has nothing to do with this theft.", requires_evidence=["red_herring"], supersedes=["initial"])]
         knowledge.append(CharacterKnowledge(suspect_id=c.id, objective="Protect your reputation; acknowledge credible evidence when pressed.", options=options))
-    return CaseDefinition(id=case_id or str(uuid4()), title="The Blackwood Incident", briefing="An artifact disappeared at Blackwood Manor. Inspect the rooms, examine the register and corridor report, and determine who took it.", rooms=ROOMS, characters=CHARACTERS, evidence=evidence, knowledge=knowledge, culprit_id=draft.culprit_id, motive=draft.motive, safe_code=draft.safe_code, required_evidence=["crime_scene", "access_log", "witness_report"], reconstruction=f"{NAMES[draft.culprit_id]} took the artifact {MOTIVES[draft.motive]}. The credential register and corridor report intersect on only this suspect.")
+    return CaseDefinition(id=case_id or str(uuid4()), title="The Lorn Incident", briefing="An artifact disappeared at the Lorn Estate. Inspect the rooms, examine the register and corridor report, and determine who took it.", rooms=ROOMS, characters=CHARACTERS, evidence=evidence, knowledge=knowledge, culprit_id=draft.culprit_id, motive=draft.motive, safe_code=draft.safe_code, required_evidence=["crime_scene", "access_log", "witness_report"], reconstruction=f"{NAMES[draft.culprit_id]} took the artifact {MOTIVES[draft.motive]}. The credential register and corridor report intersect on only this suspect.")
 
 def starter_case() -> CaseDefinition:
     return compile_case(STARTER, "blackwood-starter")

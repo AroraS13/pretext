@@ -15,6 +15,7 @@ from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL
 from alibi_agents.v2_generation import V2Generator, load_pregenerated, outcome_digest
 from alibi_agents.v2_generation_creative import CHARACTER_OBJECTIVE, compile_creative, validate_creative_grounding
 from alibi_agents.v2_generation_draft import ArchitectOutputSchema, MysteryDraft
+from alibi_agents.v2_generation_templates import LEGACY_SETTING
 from alibi_agents.v2_critic import CriticInvestigation
 from alibi_agents.v2_generation_writer import PresentationOverlay, apply_overlay, fact_packets
 from alibi.v2.engine import GameSession
@@ -125,9 +126,9 @@ def test_generated_dossiers_have_authored_shape_and_keep_private_concerns_privat
         assert guest.private_concern not in context.model_dump_json()
     butler = profiles["butler"]
     investor = profiles["investor"]
-    assert butler.relationships["curator"].startswith("I have watched Edward Crane.")
-    assert butler.relationships["investor"].startswith("I have worked with Julian Mercer.")
-    assert investor.relationships["curator"].startswith("I have recommended Edward Crane.")
+    assert butler.relationships["curator"].startswith("I have watched Edwin Saye.")
+    assert butler.relationships["investor"].startswith("I have worked with Hugh Kersey.")
+    assert investor.relationships["curator"].startswith("I have recommended Edwin Saye.")
 
 
 def test_creative_grounding_rejects_missing_background_and_open_disclosures():
@@ -261,12 +262,47 @@ def test_checkpoint_resume_preserves_stages_and_only_exports_after_acceptance(ve
     assert report["cumulative_usage"]["output_tokens"] == 49
     assert premise.title not in json.dumps(report)
     state = load_payload(directory)
+    assert state["version"] == 2
+    assert "at The Lorn Estate" in state["canonical"]["briefing"]
+    assert [person["name"] for person in state["canonical"]["characters"]] == [
+        "Edwin Saye", "Beatrice Vale", "Martin Fenn", "Hugh Kersey",
+    ]
     assert len(state["critic"]["batches"]) == 2
     assert state["runs"][0]["model"]["name"] == FLASH_LITE_MODEL
     assert (directory / CHECKPOINT_FILE).stat().st_mode & 0o777 == 0o600
     exported = load_pregenerated(directory / ARTIFACT_FILE)
     assert exported.source == "generated" and exported.case.title == premise.title
     assert run_stage(directory, "export", expected_live=False)["exported"] and len(requests) == 7
+
+
+def test_version_one_checkpoint_keeps_original_identity_when_resumed(vertex_http, tmp_path):
+    directory = private_fixture(tmp_path)
+    requests, _, responses = vertex_http
+    raw = DRAFTS[0].model_dump(mode="json")
+    responses.append(vertex_reply(json.dumps(raw)))
+    assert run_stage(directory, "architect", seed=36)["passed"]
+
+    # This surname was valid when the original cast was in use.
+    raw["historical_person"]["name"] = "Nora Vale"
+    raw["guests"][2]["public_background"][0] = "I have worked at Blackwood long enough to remember how the rooms are used."
+    payload = load_payload(directory) | {"version": 1, "draft": raw}
+    path = directory / CHECKPOINT_FILE
+    path.write_text(json.dumps({"checkpoint": payload, "sha256": outcome_digest(payload)}))
+    premise = MysteryDraft.model_validate(raw, context={"generation_setting": LEGACY_SETTING})
+    canonical = compile_creative(premise, Random(36), setting=LEGACY_SETTING)
+    responses.extend(map(vertex_reply, replies_for(canonical, premise)))
+
+    assert run_stage(directory, "resume", export=True)["exported"]
+    state = load_payload(directory)
+    assert state["version"] == 1
+    assert "at Blackwood Manor" in state["canonical"]["briefing"]
+    artifact = directory / ARTIFACT_FILE
+    original = artifact.read_bytes()
+    accepted = load_pregenerated(artifact)
+    assert accepted.case.characters[0].name == "Edward Crane"
+    assert "Nora Vale" in indexed(accepted.case.evidence)["archive_letter"].text
+    assert accepted.trace[-1].event == "review_passed"
+    assert artifact.read_bytes() == original and len(requests) == 7
 
 
 def test_provider_failure_retains_prior_stages_and_usage_on_resume(vertex_http, tmp_path):
@@ -708,13 +744,13 @@ def test_private_preview_live_characters_use_production_vertex_adapters(vertex_h
              "attitude": "neutral"},
             {"expressed_claim_ids": [], "rejection": None},
         ))
-        reply = post("interrogate", {"suspect_id": person["id"], "question": "What brings you to Blackwood Manor?"})
+        reply = post("interrogate", {"suspect_id": person["id"], "question": "What brings you to The Lorn Estate?"})
         assert reply.status_code == 200 and reply.json()["turn"]["claim_ids"] == []
         suspect_packet, review_packet = map(packet, requests[-2:])
         assert 0 < requests[-2].extensions["timeout"]["read"] <= 11
         assert 0 < requests[-1].extensions["timeout"]["read"] <= 7
         assert len(suspect_packet["background"]) == 6
-        assert f"I am the {person['role'].lower()} at Blackwood Manor." in review_packet["background"]
+        assert f"I am the {person['role'].lower()} at The Lorn Estate." in review_packet["background"]
         assert suspect_packet["background"] == review_packet["background"]
         assert "decide who will run the new weaving school" in " ".join(suspect_packet["background"])
         assert profile["concern"] not in json.dumps(suspect_packet)
@@ -775,7 +811,7 @@ def test_ledger_playtest_questions_use_facts_and_gated_canonical_testimony(verte
 
     directory = private_fixture(tmp_path)
     requests, _, responses = vertex_http
-    # The Ledger cast has Crane as the parcel witness and Wells as the photographer.
+    # The Ledger cast has Saye as the parcel witness and Fenn as the photographer.
     premise = DRAFTS[0].model_copy(update={"culprit": "investor"})
     verified_checkpoint(directory, responses, premise)
     saved = (directory / CHECKPOINT_FILE).read_bytes()
@@ -803,16 +839,16 @@ def test_ledger_playtest_questions_use_facts_and_gated_canonical_testimony(verte
     def deflect(who):
         return next(phrase["text"] for phrase in profiles[who]["phrases"] if phrase["id"] == "deflect")
 
-    role_question = "What brings you to Blackwood Manor tonight, and what are you responsible for?"
-    crane = ask("curator", role_question, "I keep the records for the committee.", segment=("fact", "background_1"))
-    assert crane["turn"]["provenance"] == "verified" and crane["view"]["claims"] == []
-    wells = ask("butler", role_question, "I arranged for the records to be brought out.",
+    role_question = "What brings you to The Lorn Estate tonight, and what are you responsible for?"
+    saye = ask("curator", role_question, "I keep the records for the committee.", segment=("fact", "background_1"))
+    assert saye["turn"]["provenance"] == "verified" and saye["view"]["claims"] == []
+    fenn = ask("butler", role_question, "I arranged for the records to be brought out.",
                 segment=("fact", "background_1"))
-    assert wells["turn"]["provenance"] == "verified" and wells["view"]["claims"] == []
+    assert fenn["turn"]["provenance"] == "verified" and fenn["view"]["claims"] == []
 
     for _ in range(2):
-        wrong = ask("curator", "Were you with Mercer in the kitchen at the second bell?",
-                    "Yes, I was with Mercer in the kitchen.", rejection="unsupported_assertion")
+        wrong = ask("curator", "Were you with Kersey in the kitchen at the second bell?",
+                    "Yes, I was with Kersey in the kitchen.", rejection="unsupported_assertion")
         assert wrong["turn"]["provenance"] == "deterministic_recovery" and wrong["turn"]["reply"] == deflect("curator")
         assert wrong["view"]["claims"] == []
 
@@ -822,10 +858,10 @@ def test_ledger_playtest_questions_use_facts_and_gated_canonical_testimony(verte
         early = ask(who, question, deflect(who), segment=("phrase", "deflect"))
         assert early["turn"]["reply"] == deflect(who) and early["view"]["claims"] == []
 
-    mercer = ask("butler", "What do you make of Mercer?", "I’d rather discuss something I can put on the record.")
-    assert mercer["turn"]["reply"] == profiles["butler"]["relationships"]["investor"]
-    assert mercer["turn"]["provenance"] == "deterministic_recovery" and mercer["view"]["claims"] == []
-    relationship = ask("butler", "What do you think of Evelyn Ashford?", deflect("butler"),
+    kersey = ask("butler", "What do you make of Kersey?", "I’d rather discuss something I can put on the record.")
+    assert kersey["turn"]["reply"] == profiles["butler"]["relationships"]["investor"]
+    assert kersey["turn"]["provenance"] == "deterministic_recovery" and kersey["view"]["claims"] == []
+    relationship = ask("butler", "What do you think of Beatrice Vale?", deflect("butler"),
                        segment=("phrase", "deflect"))
     assert relationship["turn"]["reply"] == profiles["butler"]["relationships"]["collector"]
     assert relationship["view"]["claims"] == []
@@ -839,7 +875,7 @@ def test_ledger_playtest_questions_use_facts_and_gated_canonical_testimony(verte
     assert client.post(base + "/inspect", json={"object_id": "prop_mount_photo"}).status_code == 200
     assert client.post(base + "/move", json={"room_id": "library"}).status_code == 200
     assert client.post(base + "/inspect", json={"object_id": "prop_parcel_receipt"}).status_code == 200
-    unrelated = ask("curator", "Did you bring a parcel to the hatch? Who is Mercer?", deflect("curator"),
+    unrelated = ask("curator", "Did you bring a parcel to the hatch? Who is Kersey?", deflect("curator"),
                     segment=("phrase", "deflect"))
     assert unrelated["view"]["claims"] == []
 
@@ -864,7 +900,7 @@ def test_ledger_playtest_questions_use_facts_and_gated_canonical_testimony(verte
     assert client.post(base + "/unlock", json={"puzzle_id": safe.id,
                                               "code": combination(safe, indexed(stored.evidence))}).status_code == 200
     assert client.post(base + "/inspect", json={"object_id": "prop_archive_letter"}).status_code == 200
-    still_unrelated = ask("butler", "What do you make of Mercer?", deflect("butler"), segment=("phrase", "deflect"))
+    still_unrelated = ask("butler", "What do you make of Kersey?", deflect("butler"), segment=("phrase", "deflect"))
     assert still_unrelated["turn"]["reply"] == profiles["butler"]["relationships"]["investor"]
     assert "objection_account" not in {claim["id"] for claim in still_unrelated["view"]["claims"]}
     assert (directory / CHECKPOINT_FILE).read_bytes() == saved

@@ -1,4 +1,4 @@
-"""The Ruby dossiers add conversation without changing what counts as proof."""
+"""The Queen’s Fare dossiers add conversation without changing what counts as proof."""
 
 import pytest
 
@@ -16,7 +16,7 @@ def scope(session, suspect_id, question="What brings you here?"):
 
 @pytest.mark.parametrize(("suspect_id", "ordinary_source", "restricted_source", "initial_claims"), [
     ("curator", "wrote the catalogue", "9:06 p.m.", {"curator_alibi"}),
-    ("collector", "younger sister", "Ada Reed", {"collector_alibi", "collector_departure"}),
+    ("collector", "younger sister", "Ida Lark", {"collector_alibi", "collector_departure"}),
     ("butler", "used to work with your father", "shelf behind the gallery screen", {"butler_alibi", "butler_departure"}),
     ("investor", "ran the boats", "transit insurance starts", {"investor_alibi"}),
 ])
@@ -34,7 +34,7 @@ def test_each_dossier_has_grounded_opening_material_and_unchanged_initial_claims
     assert session.view().claims == ()
 
 
-def test_crane_photo_and_sealing_require_their_own_evidence():
+def test_saye_photo_and_sealing_require_their_own_evidence():
     session = GameSession(reference_case())
     session.inspect("prop_opening_plate")
     photo_context = scope(session, "curator", "Did you take the opening photograph?")
@@ -49,7 +49,7 @@ def test_crane_photo_and_sealing_require_their_own_evidence():
     assert "9:06 p.m." not in " ".join(scope(session, "butler").background)
 
 
-def test_wells_shelf_observation_follows_recorded_testimony_and_stays_off_casebook():
+def test_fenn_shelf_observation_follows_recorded_testimony_and_stays_off_casebook():
     session = GameSession(reference_case())
     session.inspect("prop_replica_invoice")
     _, initial = session.suspect_context(InterrogateRequest(suspect_id="butler", question="Where was the copy?"))
@@ -63,7 +63,7 @@ def test_wells_shelf_observation_follows_recorded_testimony_and_stays_off_casebo
     session.apply_decision(
         request, SuspectDecision(segments=(DialogueSegment(kind="claim", id="curator_copy"),)), revision,
     )
-    request = InterrogateRequest(suspect_id="butler", question="Did you see where Crane left the copy?")
+    request = InterrogateRequest(suspect_id="butler", question="Did you see where Saye left the copy?")
     revision, context = session.suspect_context(request)
     source = next(fact for fact in context.conversation_facts if "shelf behind the gallery screen" in fact.text)
     turn = session.apply_decision(
@@ -80,12 +80,12 @@ def test_documentary_background_unlocks_with_its_sources_and_preserves_attributi
     session.inspect("prop_press_clipping")
     collector = scope(session, "collector")
     assert any(fact.startswith("The newspaper reported that the shipping office said") for fact in collector.background)
-    assert "Ada Reed" not in " ".join(collector.background)
+    assert "Ida Lark" not in " ".join(collector.background)
     assert "transit insurance" not in " ".join(scope(session, "investor").background)
 
     session.inspect("prop_sale_notice")
-    mercer = scope(session, "investor")
-    assert any(fact.startswith("The sale notice sets collection for ten") for fact in mercer.background)
-    assert any(fact.startswith("The written terms say transit insurance") for fact in mercer.background)
-    assert any("mine faced the study door" in fact for fact in mercer.background)
-    assert not any(line.id in {"investor_sighting", "investor_buyer"} for line in mercer.allowed_claims)
+    kersey = scope(session, "investor")
+    assert any(fact.startswith("The sale notice sets collection for ten") for fact in kersey.background)
+    assert any(fact.startswith("The written terms say transit insurance") for fact in kersey.background)
+    assert any("mine faced the study door" in fact for fact in kersey.background)
+    assert not any(line.id in {"investor_sighting", "investor_buyer"} for line in kersey.allowed_claims)

@@ -41,7 +41,7 @@ GUESTS = [
          {"target_id": "investor", "relationship": "have worked with", "opinion": "I keep my dealings with him proper and brief."},
      ], "voice": "Speak plainly, patiently, and with practical precision.",
      "public_background": [
-         "I have worked at Blackwood long enough to remember how the rooms are used.",
+         "I have worked at The Lorn Estate long enough to remember how the rooms are used.",
          "I keep practical notes so anyone can find what the household needs.",
          "I have looked after the guest book through several changes of staff.",
      ], "private_concern": "leave your own affairs out of the meeting"},

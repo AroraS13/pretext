@@ -13,8 +13,8 @@ assert V2_LIVE_CHARACTERS and not V2_LIVE_GENERATION
 
 UNSUPPORTED_QUESTION = "Did you steal the ruby?"
 UNSUPPORTED_REPLY = "Yes, I stole the ruby."
-TIMEOUT_QUESTION = "Could you tell me what you did for Blackwood?"
-IDENTITY_REPLY = "I drove guests to the landing when Blackwood took in exiles."
+TIMEOUT_QUESTION = "Could you tell me what you did for the Lorn Estate?"
+IDENTITY_REPLY = "I drove guests to the landing when the Lorn Estate took in exiles."
 
 
 class BrowserModel(OfflineModel):

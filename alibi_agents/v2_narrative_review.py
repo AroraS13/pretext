@@ -10,7 +10,7 @@ Criterion = Literal["opening", "characters", "prose", "investigation", "fairness
 
 NARRATIVE_RUBRIC = """Separately review the presentation under each of these six criteria:
 - opening: The briefing makes the crime and the player's stake clear, gives a reason to act now,
-  and puts Blackwood Manor's atmosphere and history to work in the present mystery.
+  and puts the estate's atmosphere and history to work in the present mystery.
 - characters: Distinct voices, believable relationships, personal stakes, and secrets give at least
   two people credible motives. Innocent red herrings have understandable causes and resolutions.
 - prose: Clear, connected sentences and paragraphs explain unfamiliar objects and terms where needed.

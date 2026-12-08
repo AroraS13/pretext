@@ -39,12 +39,12 @@ GOLD = {
             ("investor", "Who sent the instruction on the casting invoice?", ("restoration_order",)),
         ),
         (
-            ("Wells reads the roll and sees Ashford writing. She sees Mercer at the pedal. "
-             "Only Crane could turn the crank.",
+            ("Fenn reads the roll and sees Vale writing. She sees Kersey at the pedal. "
+             "Only Saye could turn the crank.",
              ("rehearsal_roll", "rigging_plan", "reflected_account", "mirror_diagram", "lamp_account", "pedal_trace")),
             ("The plate places the clock on the dais. The lift carried it without disturbing the floor.",
              ("press_plate", "lift_strip", "empty_dais")),
-            ("The deed stands and the bid was for the centerpiece. Mercer saw Crane sign the false "
+            ("The deed stands and the bid was for the centerpiece. Kersey saw Saye sign the false "
              "repair instruction. The missing clock postpones the audit.",
              ("transfer_deed", "offer_card", "restoration_order", "sender_account")),
         ),
@@ -60,15 +60,15 @@ GOLD = {
         (
             ("butler", "Who was fitted with the red cuff?", ("cuff_test",)),
             ("investor", "Whose cuff had the ivory peg?", ("cuff_test",)),
-            ("butler", "Why did Ashford want the affidavit from the handle?", ("affidavit_copy",)),
+            ("butler", "Why did Vale want the affidavit from the handle?", ("affidavit_copy",)),
         ),
         (
-            ("Crane was on the phone. The red and ivory pegs were captive on Mercer and Wells. "
-             "Only Ashford could use the blue peg.",
+            ("Saye was on the phone. The red and ivory pegs were captive on Kersey and Fenn. "
+             "Only Vale could use the blue peg.",
              ("call_cylinder", "route_plate", "cuff_test", "fitting_account", "ivory_account")),
             ("The original was in the copper basket that diverted east. The empty iron basket followed intact.",
              ("dispatch_card", "return_basket", "rail_record")),
-            ("The payment was for plaster and the handover stands. Wells heard Ashford ask to destroy "
+            ("The payment was for plaster and the handover stands. Fenn heard Vale ask to destroy "
              "the signed affidavit before it could be read.",
              ("reissue_notice", "casting_offer", "affidavit_copy", "burn_account")),
         ),
@@ -83,13 +83,13 @@ GOLD = {
             ("investor", "Whose appointment was with the parish clerk?", ("parish_letter",)),
         ),
         (
-            ("Mercer was at the microphone. Ashford rubbed the front and watched Crane hold the shutter. "
-             "Wells was the only other person taught the rear release.",
+            ("Kersey was at the microphone. Vale rubbed the front and watched Saye hold the shutter. "
+             "Fenn was the only other person taught the rear release.",
              ("mic_record", "bay_gauge", "cutaway", "aperture_photo", "release_account",
               "shutter_account", "spring_strip")),
             ("The authentic cradle was present at sealing. The trace records its drop and the slide entering.",
              ("pin_register", "frosted_pane", "lens_trace")),
-            ("The print was paid for and the reserve needs visible damage. Mercer heard Wells pledge "
+            ("The print was paid for and the reserve needs visible damage. Kersey heard Fenn pledge "
              "to bring the original mount, which the clerk needed to stay evictions.",
              ("sale_terms", "frame_order", "parish_letter", "appointment_account")),
         ),

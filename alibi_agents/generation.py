@@ -1,4 +1,4 @@
-"""Generate a structured draft using the fixed Blackwood world template."""
+"""Generate a structured draft using the fixed Lorn Estate world template."""
 
 import json
 from dataclasses import dataclass
@@ -11,7 +11,7 @@ from alibi.contracts import CaseDefinition, CaseDraft, PublicTrace
 from alibi_agents.generation_runtime import ModelFactory, RunUsage, run_agent
 
 GENERATOR_MAX_TURNS = 3
-INSTRUCTIONS = """Generate a Blackwood Manor artifact theft case.
+INSTRUCTIONS = """Generate an artifact theft case at The Lorn Estate.
 First call read_world_template. Then return only the structured CaseDraft.
 Select two distinct candidate sets of two to three unique suspects apiece.
 Their only shared suspect must be the culprit. The red herring must be innocent.
@@ -34,7 +34,7 @@ async def read_world_template(ctx: RunContextWrapper[GenerationContext]) -> str:
     """Read the fixed world and the allowed case selections."""
     ctx.context.template_read = True
     return json.dumps({
-        "premise": "One suspect stole an artifact at Blackwood Manor at 9:12 PM.",
+        "premise": "One suspect stole an artifact at The Lorn Estate at 9:12 PM.",
         "suspects": [{"id": c.id, "name": c.name, "role": c.role} for c in CHARACTERS],
         "rooms": [{"name": r.name, "objects": r.objects} for r in ROOMS],
         "motives": MOTIVES,

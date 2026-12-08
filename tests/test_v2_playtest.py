@@ -23,7 +23,8 @@ def test_launcher_only_offers_ai_generation_when_enabled(monkeypatch):
     monkeypatch.setattr(application, "V2_LIVE_GENERATION", False)
     launcher = client.get("/").text
     assert 'value="reference"' in launcher
-    assert "The Widow's Ruby · authored investigation" in launcher
+    assert "<title>Pretext · The Lorn Estate</title>" in launcher
+    assert "The Queen's Fare · authored investigation" in launcher
     assert all(f'value="offline/{item}"' in launcher for item in GOLD)
     assert 'value="generated"' not in launcher
     monkeypatch.setattr(application, "V2_LIVE_GENERATION", True)
@@ -57,7 +58,7 @@ def test_offline_router_never_constructs_live_generator(monkeypatch):
     client = TestClient(app)
     fallback = client.post(SESSIONS + "/generated").json()
     assert fallback["source"] == "fallback"
-    assert fallback["case_id"] == "meridian_at_blackwood"
+    assert fallback["case_id"] == "meridian_at_blackwood" and fallback["title"] == "The Queen’s Fare"
     assert client.post(SESSIONS + "/offline/unknown").status_code == 404
 
 

@@ -280,7 +280,7 @@ def test_activity_labels_timeout_and_real_canonical_recovery():
 def test_recording_joins_only_to_public_testimony_and_counts_actual_inputs():
     opening = "I stayed by the aisle in the gallery for all three slides."
     follow_up = (
-        "Ada Reed is Elinor, and she’s still alive. I rang her from the study during the slides. "
+        "Ida Lark is Esther, and she’s still alive. I rang her from the study during the slides. "
         "She asked me seventeen years ago to let people think she was gone, and I kept that promise."
     )
     answers = [

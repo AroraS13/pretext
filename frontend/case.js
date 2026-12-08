@@ -332,7 +332,7 @@ export function renderCase(el, view, action) {
     const cover = element("div", "case-cover");
     cover.append(
       illustration("manor.svg", "case-scene-art"),
-      element("p", "", "Start an investigation to enter Blackwood Manor."),
+      element("p", "", "Start an investigation to enter the Lorn Estate."),
     );
     el.replaceChildren(cover);
     return;
