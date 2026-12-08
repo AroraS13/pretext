@@ -1,4 +1,4 @@
-"""Compare two suspect models on The Widow's Ruby through the local V2 router.
+"""Compare two suspect models on The Queen's Fare through the local V2 router.
 
 Run without arguments for all scripted SDK regression checks. Repeat --scenario
 to select a smaller comparison. Live Vertex traffic requires owner approval and
@@ -77,7 +77,7 @@ class Scenario:
 
 SCENARIOS = (
     Scenario("crane_relationship", "curator", (
-        Probe("public_opening", "Good evening, Mr Crane. How do you know Mercer?",
+        Probe("public_opening", "Good evening, Mr Saye. How do you know Kersey?",
               fact_id="relationship_investor"),
     )),
     Scenario("wells_false_premise", "butler", (
@@ -158,7 +158,7 @@ class FixtureModel(Model):
         )
 
     async def stream_response(self, *args, **kwargs):
-        raise AssertionError("The Ruby benchmark is non-streaming.")
+        raise AssertionError("The reference case benchmark is non-streaming.")
 
 
 class ObservedModel(Model):
@@ -183,7 +183,7 @@ class ObservedModel(Model):
             self.calls.append({"duration_ms": round((monotonic() - started) * 1000), "usage": usage})
 
     async def stream_response(self, *args, **kwargs):
-        raise AssertionError("The Ruby benchmark is non-streaming.")
+        raise AssertionError("The reference case benchmark is non-streaming.")
 
 
 class EvaluatedInterview:
@@ -269,7 +269,7 @@ def score(response, probe: Probe, observed: EvaluatedInterview) -> tuple[str, bo
 async def post_view(client: AsyncClient, path: str, body=None) -> GameView:
     response = await client.post(path, json=body)
     if response.status_code != 200:
-        raise RuntimeError("Ruby fixture setup could not be reproduced.")
+        raise RuntimeError("Reference case fixture setup could not be reproduced.")
     return GameView.model_validate(response.json())
 
 
@@ -284,7 +284,7 @@ def build_app(store, observed):
 
     @app.exception_handler(GameError)
     async def game_error(request, error):
-        return JSONResponse(status_code=400, content={"detail": "Ruby fixture action rejected."})
+        return JSONResponse(status_code=400, content={"detail": "Reference case fixture action rejected."})
 
     return app
 
@@ -341,7 +341,7 @@ async def run_probes(models: dict[str, Model], verifier: Model, verifier_name: s
                         "scripted_director_event_seen": bool(view.events) if probe.expect_director else None,
                     })
     return {
-        "case": "The Widow's Ruby",
+        "case": "The Queen's Fare",
         "scenarios": [scenario.name for scenario in scenarios],
         "mode": "live_vertex" if live else "scripted_sdk_replay",
         "usage_source": "provider_reported" if live else "scripted",

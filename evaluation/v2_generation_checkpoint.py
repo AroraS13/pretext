@@ -27,6 +27,7 @@ from alibi_agents.v2_generation import (
 )
 from alibi_agents.v2_generation_creative import compile_creative
 from alibi_agents.v2_generation_draft import MysteryDraft
+from alibi_agents.v2_generation_templates import CURRENT_SETTING, LEGACY_SETTING, GenerationSetting
 from alibi_agents.v2_generation_vertex import provider_failure
 from alibi_agents.v2_generation_writer import (
     WRITER_INSTRUCTIONS, GenerationFidelityVerdict, OverlayError, PresentationEdit, PresentationOverlay, apply_overlay, fact_packets,
@@ -75,7 +76,7 @@ class PhaseRun(Model):
 
 
 class Checkpoint(Model):
-    version: Literal[1] = 1
+    version: Literal[1, 2] = 2
     run_id: str
     seed: int
     draft: MysteryDraft | None = None
@@ -88,6 +89,10 @@ class Checkpoint(Model):
     fidelity_repair_used: bool = False
     critic_investigation: InvestigationSnapshot | None = None
     critic_verdict_retry_used: bool = False
+
+    @property
+    def setting(self) -> GenerationSetting:
+        return LEGACY_SETTING if self.version == 1 else CURRENT_SETTING
 
     def completed(self) -> tuple[str, ...]:
         return tuple(phase for phase, value in zip(
@@ -149,7 +154,9 @@ def read_checkpoint(directory: Path, *, seed: int | None = None) -> Checkpoint:
         payload = data["checkpoint"]
         if outcome_digest(payload) != data.get("sha256"):
             raise ValueError
-        state = Checkpoint.model_validate(payload)
+        version = payload.get("version", 1)
+        setting = LEGACY_SETTING if version == 1 else CURRENT_SETTING
+        state = Checkpoint.model_validate(payload | {"version": version}, context={"generation_setting": setting})
     except ValueError:
         raise CheckpointError("Checkpoint integrity or format verification failed.") from None
     return state
@@ -190,6 +197,7 @@ async def check_checkpoint(state: Checkpoint) -> None:
         legacy_checkpoint = state.draft.marked_owner is None
         reproduction = compile_creative(
             state.draft, Random(state.seed), legacy_grounding=legacy_grounding, legacy_checkpoint=legacy_checkpoint,
+            setting=state.setting,
         )
         if (not state.canonical.id.startswith("case_")
                 or reproduction.model_copy(update={"id": state.canonical.id}) != state.canonical):
@@ -371,7 +379,9 @@ async def execute_phase(
         if monotonic() >= deadline:
             raise TimeoutError
         if phase == "compile":
-            additions = {"canonical": compile_creative(state.draft, Random(state.seed))}
+            additions = {"canonical": compile_creative(
+                state.draft, Random(state.seed), legacy_checkpoint=state.version == 1, setting=state.setting,
+            )}
         else:
             role = ROLES[phase]
             model, settings = generation_model(role, override=architect_model if phase == "architect" else None)
@@ -387,6 +397,8 @@ async def execute_phase(
             generator = V2Generator(lambda _: (wrapped, settings))
             stage = generator.start_stage(role, EXTENDED_TIMEOUTS, deadline)
             additions = await model_phase(phase, state, generator, stage, briefing_finding=briefing_finding)
+            if phase == "architect":
+                additions["version"] = 2
         if monotonic() >= deadline:
             raise TimeoutError
     except OverlayError as error:

@@ -83,7 +83,7 @@ async function request(path, body = {}, launch = null, {onError} = {}) {
     showSessionActivity();
     const newEvent = view.events.some(event => !previousEvents.has(event.id));
     if (newSession && view.source === "fallback") {
-      notice.textContent = "No accepted generated mystery was available. The authored fallback, The Widow's Ruby, is ready to play.";
+      notice.textContent = "No accepted generated mystery was available. The authored fallback, The Queen's Fare, is ready to play.";
     } else {
       notice.textContent = data.hint || (newEvent ? "A guest has raised a challenge. Open Interview to respond." :
         data.turn?.provenance === "deterministic_recovery" ? "Canonical response recorded." :
@@ -127,9 +127,9 @@ function render() {
     return;
   }
   const source = {
-    handcrafted: offlineSample ? "Offline sample" : "The Widow's Ruby · authored investigation",
+    handcrafted: offlineSample ? "Offline sample" : "The Queen's Fare · authored investigation",
     generated: generatedReplay ? "Accepted generated case replay" : "Live generation · experimental",
-    fallback: "Authored fallback · The Widow's Ruby",
+    fallback: "Authored fallback · The Queen's Fare",
   };
   const mode = view.interview_mode === "agent" ? " · Live characters" : "";
   heading.replaceChildren(node("small", source[view.source] + mode), node("h2", view.title), node("p", view.briefing));

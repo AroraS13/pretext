@@ -14,7 +14,7 @@ from alibi_agents.suspect_routes import router as suspect_router
 from alibi.v2.engine import GameError as V2GameError, SessionStore as V2SessionStore
 from alibi.v2.playtest import launcher_options, playtest_router
 
-app = FastAPI(title="Alibi", version="2.0")
+app = FastAPI(title="Pretext", version="2.0")
 ROOT = Path(__file__).parent
 app.mount("/static", StaticFiles(directory=ROOT / "frontend"), name="static")
 app.include_router(generation_router)

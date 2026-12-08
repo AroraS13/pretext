@@ -6,7 +6,7 @@ from random import Random
 from alibi.v2.contracts import BackgroundFact, CaseDefinition, Checkpoint, Claim, Crime, EventOption, Gate, Rule, Theory
 from alibi.v2.validation import require, validate_case
 from alibi_agents.v2_generation_draft import MysteryDraft, cast
-from alibi_agents.v2_generation_templates import CHARACTERS, Ledger, Story, profile, proof
+from alibi_agents.v2_generation_templates import CURRENT_SETTING, LEGACY_SETTING, GenerationSetting, Ledger, Story, profile, proof
 
 ROOMS = (
     ("gallery", "Exhibition Gallery", "The manor's display cabinet stands in front of a service passage."),
@@ -42,9 +42,9 @@ def _sentence(fragment: str) -> str:
     return fragment if fragment.endswith((".", "!", "?")) else f"{fragment}."
 
 
-def creative_relationships(draft: MysteryDraft):
+def creative_relationships(draft: MysteryDraft, setting: GenerationSetting):
     """Project all authored relationships while retaining the old checkpoint shape."""
-    names = {ident: name for ident, name, _ in CHARACTERS}
+    names = {ident: name for ident, name, _ in setting.characters}
     legacy = _legacy_dossiers(draft)
     result = {}
     for guest in draft.guests:
@@ -63,10 +63,11 @@ def creative_relationships(draft: MysteryDraft):
     return result
 
 
-def creative_background(draft: MysteryDraft):
+def creative_background(draft: MysteryDraft, setting: GenerationSetting):
     """Project public architect fields and individually scoped compiler facts."""
     culprit, rival, observer, partner = cast(draft)
-    names = {ident: name for ident, name, _ in CHARACTERS}
+    names = {ident: name for ident, name, _ in setting.characters}
+    professions = {ident: role.lower() for ident, _, role in setting.characters}
     if _legacy_dossiers(draft):
         followups = {
             rival: BackgroundFact(text=f"{names[rival]} waited at the library hatch with the parcel.",
@@ -84,7 +85,6 @@ def creative_background(draft: MysteryDraft):
                 requires=("decision_notice",),
             ),
         }
-        professions = {ident: role.lower() for ident, _, role in CHARACTERS}
         return {guest.id: (
             BackgroundFact(text=f"{names[guest.id]} is the {professions[guest.id]}."),
             BackgroundFact(text=f"{names[guest.id]} {guest.role_at_gathering}."),
@@ -117,9 +117,8 @@ def creative_background(draft: MysteryDraft):
                            requires=("objection_account",)),
         ),
     }
-    professions = {ident: role.lower() for ident, _, role in CHARACTERS}
     return {guest.id: (
-        BackgroundFact(text=f"I am the {professions[guest.id]} at Blackwood Manor."),
+        BackgroundFact(text=f"I am the {professions[guest.id]} at {setting.venue}."),
         *(BackgroundFact(text=_sentence(fact)) for fact in guest.public_background or ()),
         BackgroundFact(text=f"{names[guest.id]} {guest.role_at_gathering}."),
         BackgroundFact(text=f"The guests gathered to {draft.gathering}."),
@@ -127,9 +126,15 @@ def creative_background(draft: MysteryDraft):
     ) for guest in draft.guests}
 
 
+def creative_setting(case: CaseDefinition) -> GenerationSetting:
+    cast = tuple((person.id, person.name, person.role) for person in case.characters)
+    return LEGACY_SETTING if cast == LEGACY_SETTING.characters else CURRENT_SETTING
+
+
 def with_creative_grounding(case: CaseDefinition, draft: MysteryDraft) -> CaseDefinition:
-    background = creative_background(draft)
-    relationships = creative_relationships(draft)
+    setting = creative_setting(case)
+    background = creative_background(draft, setting)
+    relationships = creative_relationships(draft, setting)
     guests = {guest.id: guest for guest in draft.guests}
     legacy = _legacy_dossiers(draft)
     return case.model_copy(update={"knowledge": tuple(
@@ -152,11 +157,12 @@ def validate_creative_grounding(case: CaseDefinition, draft: MysteryDraft) -> No
     assert draft.marked_owner is not None and draft.recorded_owner is not None
     assert draft.archive_record is not None and draft.decision_consequence is not None
     assert draft.culprit_benefit is not None
-    expected = creative_background(draft)
-    expected_relationships = creative_relationships(draft)
+    setting = creative_setting(case)
+    expected = creative_background(draft, setting)
+    expected_relationships = creative_relationships(draft, setting)
     legacy = _legacy_dossiers(draft)
     guests = {guest.id: guest for guest in draft.guests}
-    names = {ident: name for ident, name, _ in CHARACTERS}
+    names = {ident: name for ident, name, _ in setting.characters}
     evidence = {item.id: item.text for item in case.evidence}
     observed_gates = {}
     require({"mount_photo", "archive_letter", "decision_notice"} <= evidence.keys(),
@@ -208,8 +214,9 @@ def validate_creative_grounding(case: CaseDefinition, draft: MysteryDraft) -> No
 
 def compile_creative(
     draft: MysteryDraft, rng: Random, *, legacy_grounding: bool = False, legacy_checkpoint: bool = False,
+    setting: GenerationSetting = CURRENT_SETTING,
 ):
-    draft = MysteryDraft.model_validate(draft.model_dump())
+    draft = MysteryDraft.model_validate(draft.model_dump(), context={"generation_setting": setting})
     legacy_causality = all(value is None for value in (
         draft.marked_owner, draft.recorded_owner, draft.archive_record,
         draft.decision_consequence, draft.culprit_benefit,
@@ -228,7 +235,7 @@ def compile_creative(
     printed_triplets = frozenset(re.findall(r"(?=([0-9]{3}))", draft.model_dump_json()))
     log = Ledger(rng.choice((1240, 1290)), rng, avoid_codes=printed_triplets)
     culprit, rival, observer, partner = cast(draft)
-    names = {ident: name for ident, name, _ in CHARACTERS}
+    names = {ident: name for ident, name, _ in setting.characters}
     rival_name, observer_name, partner_name = (names[person] for person in (rival, observer, partner))
     artifact = f"the {draft.object_name}"
     first, second = log.clock(-4), log.clock()
@@ -263,11 +270,11 @@ def compile_creative(
                "delivery hatch is visible from the study desk. It takes more than a minute to reach the "
                "rear passage from any of the library hatch, study desk or music room.")
     log.record("parcel_receipt", "library", "Delivery receipt",
-               f"BLACKWOOD • PRIVATE DELIVERY\n\nReceived from: {rival_name}\n"
+               f"{setting.document_heading} • PRIVATE DELIVERY\n\nReceived from: {rival_name}\n"
                f"Item: {draft.rival_parcel}\nCollection point: Library hatch\n"
                "Time of delivery: left blank")
     log.record("desk_record", "study", "Switchboard slip",
-               f"BLACKWOOD • TELEPHONE\n\nDesk: Private Study\nConnected: Second bell, {second}\n"
+               f"{setting.document_heading} • TELEPHONE\n\nDesk: Private Study\nConnected: Second bell, {second}\n"
                f"Signed at the desk by: {observer_name}", desk)
     log.record("bell_register", "music", "Inventory register",
                f"SECOND BELL • {second}\n\nAt the music-room table: {partner_name} and you. "
@@ -280,7 +287,7 @@ def compile_creative(
             "the comparison is signed off. The signature line is blank."
         )
         cash_receipt_text = (
-            f"BLACKWOOD • RECEIVED IN CASH\n\nPurpose: {commercial}\nItem covered: {draft.commercial_item}\n"
+            f"{setting.document_heading} • RECEIVED IN CASH\n\nPurpose: {commercial}\nItem covered: {draft.commercial_item}\n"
             f"The clerk has struck out the original item line for {artifact} and initialled the correction."
         )
     else:
@@ -294,7 +301,7 @@ def compile_creative(
             "the comparison is signed off. The signature line is blank."
         )
         cash_receipt_text = (
-            f"BLACKWOOD • RECEIVED IN CASH\n\nPurpose: {commercial}\nItem covered: {draft.commercial_item}\n"
+            f"{setting.document_heading} • RECEIVED IN CASH\n\nPurpose: {commercial}\nItem covered: {draft.commercial_item}\n"
             "This receipt covers that item only; it does not list the exhibit."
         )
     log.record("decision_notice", "library", "Comparison notice", decision_notice_text)
@@ -360,7 +367,7 @@ def compile_creative(
         ident: f"{guests[ident].relationship} {names[guests[ident].relationship_to]}"
         for ident in names
     }
-    dossier_relationships = creative_relationships(draft)
+    dossier_relationships = creative_relationships(draft, setting)
     legacy_dossiers = _legacy_dossiers(draft)
     if legacy_causality:
         reconstruction = (
@@ -387,7 +394,7 @@ def compile_creative(
         )
     story = Story(
         title=draft.title,
-        opening=f"Someone stole {artifact} from its display at Blackwood Manor. "
+        opening=f"Someone stole {artifact} from its display at {setting.venue}. "
                 f"The guests had gathered to {draft.gathering}. {sentence_start(draft.public_significance)}. "
                 f"You came as {draft.player_role}, and {draft.player_stakes}.",
         leads=("The guests cannot make their decision without the original. They are waiting for you in the gallery.",) * 2,
@@ -421,7 +428,7 @@ def compile_creative(
             requires=("empty_display",), counterproof=(("bell_register",),), allows_personal_alibi=True,
         ),)),),
     )
-    case = log.compile(story, "artifact", rng)
+    case = log.compile(story, "artifact", rng, setting=setting)
     if not legacy_grounding:
         case = with_creative_grounding(case, draft)
         if not legacy_causality:

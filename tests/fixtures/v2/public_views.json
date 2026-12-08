@@ -6,20 +6,20 @@
     "source": "handcrafted",
     "interview_mode": "scripted",
     "director_mode": "scripted",
-    "title": "The Widow’s Ruby",
-    "briefing": "A priceless necklace has been stolen during a private sale at Blackwood Manor. When the curator, Edward Crane, examines the jewel in its display cabinet, he discovers that someone has replaced it with a glass imitation.\n\nKnown as the Widow’s Ruby, the necklace was once pledged by the Queen of Veyra to the boatmen who helped her people escape. Newspapers reported that it had gone down with the last ship out of Veyra, and for years no one knew otherwise. Its mysterious reappearance is what brought the guests to Blackwood tonight.\n\nYou’ve come on behalf of the museum to examine the documents accompanying the necklace, but you have a personal reason for being here. Seventeen years ago, a young woman named Elinor Ashford disappeared from this very estate. Blackwood blamed your father for her disappearance, and now his signature appears among the papers you’ve come to examine.\n\nJulian Mercer, the man behind tonight’s sale, insists that the transaction can still go ahead. At ten o’clock, the buyer is due to collect both the necklace and its records.\n\nSomeone at Blackwood knows what happened tonight. They may also know what happened seventeen years ago.",
-    "player_alibi": "Mercer and you were in the music room from the first bell to the second. You read each lot number into the recorder and he read the corresponding price. Your chair faced the list. His faced the study door.",
+    "title": "The Queen’s Fare",
+    "briefing": "A priceless necklace has been stolen during a private sale at the Lorn Estate. When the curator, Edwin Saye, examines the jewel in its display cabinet, he discovers that someone has replaced it with a glass imitation.\n\nKnown as the Queen’s Fare, the necklace was once pledged by the Queen of Nerava to the boatmen who helped her people escape. Newspapers reported that it had gone down with the last ship out of Nerava, and for years no one knew otherwise. Its mysterious reappearance is what brought the guests to Lorn tonight.\n\nYou’ve come on behalf of the museum to examine the documents accompanying the necklace, but you have a personal reason for being here. Seventeen years ago, a young woman named Esther Vale disappeared from this very estate. Lorn blamed your father for her disappearance, and now his signature appears among the papers you’ve come to examine.\n\nHugh Kersey, the man behind tonight’s sale, insists that the transaction can still go ahead. At ten o’clock, the buyer is due to collect both the necklace and its records.\n\nSomeone at Lorn knows what happened tonight. They may also know what happened seventeen years ago.",
+    "player_alibi": "Kersey and you were in the music room from the first bell to the second. You read each lot number into the recorder and he read the corresponding price. Your chair faced the list. His faced the study door.",
     "current_room_id": "gallery",
     "rooms": [
       {
         "id": "gallery",
         "name": "Exhibition Gallery",
-        "description": "The exhibition has come to an abrupt end. The lantern is dark, with a slide still in its holder, and the necklace that brought everyone to Blackwood lies beneath the glass."
+        "description": "The exhibition has come to an abrupt end. The lantern is dark, with a slide still in its holder, and the necklace that brought everyone to Lorn lies beneath the glass."
       },
       {
         "id": "library",
         "name": "Library",
-        "description": "During the years when Blackwood sheltered refugees, the house kept a record of its guests in this library. Some of the people who passed through its doors travelled under borrowed names."
+        "description": "During the years when Lorn sheltered refugees, the house kept a record of its guests in this library. Some of the people who passed through its doors travelled under borrowed names."
       },
       {
         "id": "security",
@@ -34,7 +34,7 @@
       {
         "id": "music",
         "name": "Music Room",
-        "description": "This is where you and Mercer recorded the details of the sale. The chairs are still beside the wax recorder, with a view from Mercer’s seat through the doorway to the telephone in the study."
+        "description": "This is where you and Kersey recorded the details of the sale. The chairs are still beside the wax recorder, with a view from Kersey’s seat through the doorway to the telephone in the study."
       }
     ],
     "objects": [
@@ -186,27 +186,27 @@
     "characters": [
       {
         "id": "curator",
-        "name": "Edward Crane",
+        "name": "Edwin Saye",
         "role": "Curator",
-        "introduction": "He authenticated the ruby and wrote the sale catalogue. Mercer paid for his first museum post."
+        "introduction": "He authenticated the ruby and wrote the sale catalogue. Kersey paid for his first museum post."
       },
       {
         "id": "collector",
-        "name": "Evelyn Ashford",
+        "name": "Beatrice Vale",
         "role": "Collector",
-        "introduction": "Elinor was her elder sister. She went to court to settle the estate when the search was called off."
+        "introduction": "Esther was her elder sister. She went to court to settle the estate when the search was called off."
       },
       {
         "id": "butler",
-        "name": "Thomas Wells",
+        "name": "Martin Fenn",
         "role": "Butler",
-        "introduction": "He drove guests to the landing when Blackwood took in exiles. Your father used to work with him."
+        "introduction": "He drove guests to the landing when Lorn took in exiles. Your father used to work with him."
       },
       {
         "id": "investor",
-        "name": "Julian Mercer",
+        "name": "Hugh Kersey",
         "role": "Investor",
-        "introduction": "His family ran the boats that carried Blackwood’s guests. He arranged tonight’s private sale."
+        "introduction": "His family ran the boats that carried Lorn’s guests. He arranged tonight’s private sale."
       }
     ],
     "methods": [
@@ -280,20 +280,20 @@
       "source": "handcrafted",
       "interview_mode": "scripted",
       "director_mode": "scripted",
-      "title": "The Widow’s Ruby",
-      "briefing": "A priceless necklace has been stolen during a private sale at Blackwood Manor. When the curator, Edward Crane, examines the jewel in its display cabinet, he discovers that someone has replaced it with a glass imitation.\n\nKnown as the Widow’s Ruby, the necklace was once pledged by the Queen of Veyra to the boatmen who helped her people escape. Newspapers reported that it had gone down with the last ship out of Veyra, and for years no one knew otherwise. Its mysterious reappearance is what brought the guests to Blackwood tonight.\n\nYou’ve come on behalf of the museum to examine the documents accompanying the necklace, but you have a personal reason for being here. Seventeen years ago, a young woman named Elinor Ashford disappeared from this very estate. Blackwood blamed your father for her disappearance, and now his signature appears among the papers you’ve come to examine.\n\nJulian Mercer, the man behind tonight’s sale, insists that the transaction can still go ahead. At ten o’clock, the buyer is due to collect both the necklace and its records.\n\nSomeone at Blackwood knows what happened tonight. They may also know what happened seventeen years ago.",
-      "player_alibi": "Mercer and you were in the music room from the first bell to the second. You read each lot number into the recorder and he read the corresponding price. Your chair faced the list. His faced the study door.",
+      "title": "The Queen’s Fare",
+      "briefing": "A priceless necklace has been stolen during a private sale at the Lorn Estate. When the curator, Edwin Saye, examines the jewel in its display cabinet, he discovers that someone has replaced it with a glass imitation.\n\nKnown as the Queen’s Fare, the necklace was once pledged by the Queen of Nerava to the boatmen who helped her people escape. Newspapers reported that it had gone down with the last ship out of Nerava, and for years no one knew otherwise. Its mysterious reappearance is what brought the guests to Lorn tonight.\n\nYou’ve come on behalf of the museum to examine the documents accompanying the necklace, but you have a personal reason for being here. Seventeen years ago, a young woman named Esther Vale disappeared from this very estate. Lorn blamed your father for her disappearance, and now his signature appears among the papers you’ve come to examine.\n\nHugh Kersey, the man behind tonight’s sale, insists that the transaction can still go ahead. At ten o’clock, the buyer is due to collect both the necklace and its records.\n\nSomeone at Lorn knows what happened tonight. They may also know what happened seventeen years ago.",
+      "player_alibi": "Kersey and you were in the music room from the first bell to the second. You read each lot number into the recorder and he read the corresponding price. Your chair faced the list. His faced the study door.",
       "current_room_id": "gallery",
       "rooms": [
         {
           "id": "gallery",
           "name": "Exhibition Gallery",
-          "description": "The exhibition has come to an abrupt end. The lantern is dark, with a slide still in its holder, and the necklace that brought everyone to Blackwood lies beneath the glass."
+          "description": "The exhibition has come to an abrupt end. The lantern is dark, with a slide still in its holder, and the necklace that brought everyone to Lorn lies beneath the glass."
         },
         {
           "id": "library",
           "name": "Library",
-          "description": "During the years when Blackwood sheltered refugees, the house kept a record of its guests in this library. Some of the people who passed through its doors travelled under borrowed names."
+          "description": "During the years when Lorn sheltered refugees, the house kept a record of its guests in this library. Some of the people who passed through its doors travelled under borrowed names."
         },
         {
           "id": "security",
@@ -308,7 +308,7 @@
         {
           "id": "music",
           "name": "Music Room",
-          "description": "This is where you and Mercer recorded the details of the sale. The chairs are still beside the wax recorder, with a view from Mercer’s seat through the doorway to the telephone in the study."
+          "description": "This is where you and Kersey recorded the details of the sale. The chairs are still beside the wax recorder, with a view from Kersey’s seat through the doorway to the telephone in the study."
         }
       ],
       "objects": [
@@ -460,27 +460,27 @@
       "characters": [
         {
           "id": "curator",
-          "name": "Edward Crane",
+          "name": "Edwin Saye",
           "role": "Curator",
-          "introduction": "He authenticated the ruby and wrote the sale catalogue. Mercer paid for his first museum post."
+          "introduction": "He authenticated the ruby and wrote the sale catalogue. Kersey paid for his first museum post."
         },
         {
           "id": "collector",
-          "name": "Evelyn Ashford",
+          "name": "Beatrice Vale",
           "role": "Collector",
-          "introduction": "Elinor was her elder sister. She went to court to settle the estate when the search was called off."
+          "introduction": "Esther was her elder sister. She went to court to settle the estate when the search was called off."
         },
         {
           "id": "butler",
-          "name": "Thomas Wells",
+          "name": "Martin Fenn",
           "role": "Butler",
-          "introduction": "He drove guests to the landing when Blackwood took in exiles. Your father used to work with him."
+          "introduction": "He drove guests to the landing when Lorn took in exiles. Your father used to work with him."
         },
         {
           "id": "investor",
-          "name": "Julian Mercer",
+          "name": "Hugh Kersey",
           "role": "Investor",
-          "introduction": "His family ran the boats that carried Blackwood’s guests. He arranged tonight’s private sale."
+          "introduction": "His family ran the boats that carried Lorn’s guests. He arranged tonight’s private sale."
         }
       ],
       "methods": [
@@ -538,14 +538,14 @@
           "room_id": "gallery",
           "object_id": "prop_replica_invoice",
           "title": "Jeweller’s invoice slip",
-          "text": "JEWELLER’S ORDER\n\nCustomer: Mr E. Crane\nItem: Glass replica of the Widow’s Ruby\nPurpose: Exhibition photography\n\nDelivery instructions:\nLeave both necklaces at Blackwood after the photographic sitting."
+          "text": "JEWELLER’S ORDER\n\nCustomer: Mr E. Saye\nItem: Glass replica of the Queen’s Fare\nPurpose: Exhibition photography\n\nDelivery instructions:\nLeave both necklaces at Lorn after the photographic sitting."
         },
         {
           "id": "sale_catalogue",
           "room_id": "gallery",
           "object_id": "prop_sale_catalogue",
           "title": "Auction catalogue",
-          "text": "LOT 1: THE WIDOW’S RUBY\n\nOnce pledged by the Queen of Veyra to the boatmen who helped her people flee the country, this celebrated jewel is offered for private sale following its recovery from a private collection abroad this spring.\n\nAuthenticated by Edward Crane."
+          "text": "LOT 1: THE QUEEN’S FARE\n\nOnce pledged by the Queen of Nerava to the boatmen who helped her people flee the country, this celebrated jewel is offered for private sale following its recovery from a private collection abroad this spring.\n\nAuthenticated by Edwin Saye."
         }
       ],
       "claims": [
@@ -573,7 +573,7 @@
           "id": "envelope_doubt",
           "actor_id": "collector",
           "target_id": "player",
-          "claim": "Wells slipped you something before the lights went down. I’d like to know who was with you while the necklace went missing.",
+          "claim": "Fenn slipped you something before the lights went down. I’d like to know who was with you while the necklace went missing.",
           "status": "deferred",
           "response": null
         }

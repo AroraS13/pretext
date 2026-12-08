@@ -96,7 +96,7 @@
     "interrogate",
     {
       "suspect_id": "collector",
-      "question": "What happened to Elinor?",
+      "question": "What happened to Esther?",
       "presented_evidence_ids": [],
       "presented_claim_ids": []
     }
@@ -105,7 +105,7 @@
     "interrogate",
     {
       "suspect_id": "butler",
-      "question": "Who used the ticket in Elinor’s name?",
+      "question": "Who used the ticket in Esther’s name?",
       "presented_evidence_ids": [
         "passage_tickets",
         "old_photo"
@@ -194,7 +194,7 @@
     "interrogate",
     {
       "suspect_id": "collector",
-      "question": "Who is Miss Reed?",
+      "question": "Who is Miss Lark?",
       "presented_evidence_ids": [
         "call_slip"
       ],
@@ -216,7 +216,7 @@
     "interrogate",
     {
       "suspect_id": "investor",
-      "question": "Could you see Evelyn on the telephone?",
+      "question": "Could you see Beatrice on the telephone?",
       "presented_evidence_ids": [
         "passage_plan"
       ],
@@ -265,7 +265,7 @@
     "interrogate",
     {
       "suspect_id": "curator",
-      "question": "What did Wells say about Voss and the letter?",
+      "question": "What did Fenn say about Dacre and the letter?",
       "presented_evidence_ids": [
         "safe_papers",
         "buyer_wire"

@@ -1,9 +1,9 @@
-# Alibi V2: gameplay implementation brief
+# Pretext V2: gameplay implementation brief
 
 This is an engineering handoff, not the student-authored course DESIGN.md. The students must update that document in their own words. Preserve archive/v1-verified (verified integration, one successful live generation, one timeout, five of six live suspect checks); do not claim general live reliability from these small samples.
 
 ## Product
-A single-player, Clue-inspired social deduction adventure. An artifact is stolen during a private gathering at Blackwood Manor. The player is an innocent guest with a known personal alibi, under the same suspicion as the NPCs. The player investigates and makes the final deduction. There is no detective assistant, automatic solution suggestion, or automatic accusation on the player's behalf. Private pre-game critic only validates solvability. Characters can lie, protect secrets, challenge or accuse others, but cannot change the underlying crime.
+A single-player, Clue-inspired social deduction adventure. An artifact is stolen during a private gathering at the Lorn Estate. The player is an innocent guest with a known personal alibi, under the same suspicion as the NPCs. The player investigates and makes the final deduction. There is no detective assistant, automatic solution suggestion, or automatic accusation on the player's behalf. Private pre-game critic only validates solvability. Characters can lie, protect secrets, challenge or accuse others, but cannot change the underlying crime.
 
 ## Scope lock
 Four NPCs plus player by default; a fifth NPC only if the foundation proves it adds meaningful deduction rather than filler. Reuse four rooms and add at most two. Target 12–18 distinct inspectable clues, 2–3 credible red herrings, two small evidence-dependent puzzles (one may be existing safe), multiple plausible hypotheses, a 15–25 minute normal playthrough. Preserve a quick grader walkthrough (<5 min each) for demonstrating course concepts, not a separate trivial game. No 3D, voice, multiplayer, procedural maps, real-time pathfinding, independent background agents, hard turn timer, or new frameworks. Prioritize one excellent handcrafted case before generated variations. If schedule slips cut sixth room, extra puzzle, portraits' expression variants, optional board edges before core logic/dialogue.

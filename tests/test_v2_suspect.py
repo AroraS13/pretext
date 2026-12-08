@@ -80,8 +80,8 @@ def discover(client, base, prop):
 
 def test_identity_relationship_followup_and_guarded_voices_use_scoped_memory():
     replies = (
-        ("butler", "Who are you?", "Thomas Wells. I drove guests to the landing when we took in exiles.", "neutral"),
-        ("butler", "And how do you know Crane?", "I know how hard it is for him to refuse Mr Mercer.", "neutral"),
+        ("butler", "Who are you?", "Martin Fenn. I drove guests to the landing when we took in exiles.", "neutral"),
+        ("butler", "And how do you know Saye?", "I know how hard it is for him to refuse Mr Kersey.", "neutral"),
         ("butler", "Who is guilty?", "If you want my testimony, ask about what I could see.", "guarded"),
         ("investor", "Who is guilty?", "I arranged the sale. I wouldn't wager on who did this.", "guarded"),
     )
@@ -118,7 +118,7 @@ def test_identity_relationship_followup_and_guarded_voices_use_scoped_memory():
 def test_confrontation_records_canonical_claim_and_preserves_retracted_history():
     opening = "I stayed by the aisle in the gallery for all three slides."
     admission = (
-        "Ada Reed is Elinor, and she’s still alive. I rang her from the study during the slides. "
+        "Ida Lark is Esther, and she’s still alive. I rang her from the study during the slides. "
         "She asked me seventeen years ago to let people think she was gone, and I kept that promise."
     )
     recall = "I said I stayed by the aisle for all three slides. I took that account back."
@@ -365,8 +365,8 @@ def test_director_validates_other_suspect_option_and_its_live_support():
         "mine faced the study door", (),
     ),
     (
-        "investor", "Could Crane have gone into the back passage from where you were?",
-        "Crane could have slipped into the passage past my chair.", "I can't tell you where Crane went.",
+        "investor", "Could Saye have gone into the back passage from where you were?",
+        "Saye could have slipped into the passage past my chair.", "I can't tell you where Saye went.",
         "mine faced the study door", (),
     ),
     (
@@ -400,7 +400,7 @@ def test_playtest_premises_denials_and_invented_details_require_scoped_grounding
     assert envelope["view"]["claims"] == before["claims"]
 
 
-def test_followup_on_cranes_cover_does_not_repeat_the_copy_disclosure():
+def test_followup_on_sayes_cover_does_not_repeat_the_copy_disclosure():
     copy = (
         "I ordered a copy to use for photographs without the guard. I left it on the shelf "
         "behind the gallery screen, and it was gone when I checked."
@@ -432,7 +432,7 @@ def test_followup_on_cranes_cover_does_not_repeat_the_copy_disclosure():
 
 def test_alternative_casebook_path_preserves_disclosure_and_retraction_rules():
     cover = "I was by the aisle for all three slides. I stayed in the gallery."
-    admission = "Ada Reed is Elinor. She's alive. I called her in the study during the slides. " \
+    admission = "Ida Lark is Esther. She's alive. I called her in the study during the slides. " \
                 "Seventeen years ago she asked me to let people think she was gone. I kept my promise."
     recall = "Yes, I called her from the study during the slides."
     suspect = OfflineModel(
@@ -449,13 +449,13 @@ def test_alternative_casebook_path_preserves_disclosure_and_retraction_rules():
 
     assert client.post(base + "/move", json={"room_id": "library"}).status_code == 200
     discover(client, base, "prop_old_photo")
-    incomplete = interview(client, base, "Who is Ada Reed? Did you telephone her?")
+    incomplete = interview(client, base, "Who is Ida Lark? Did you telephone her?")
     assert incomplete.status_code == 502
     assert "collector_call" not in {line["id"] for line in suspect.calls[1][0]["allowed_claims"]}
     assert len(verifier.calls) == 1
 
     discover(client, base, "prop_passage_tickets")
-    match = interview(client, base, "Who is Ada Reed? Did you telephone her?")
+    match = interview(client, base, "Who is Ida Lark? Did you telephone her?")
     assert match.status_code == 200, match.text
     assert verifier.calls[-1][0]["selected_claims"][0]["available_from_casebook"]
     assert verifier.calls[-1][0]["presented_evidence"] == []
@@ -475,13 +475,13 @@ def test_background_never_projects_other_suspects_or_undiscovered_material():
     _, early = session.suspect_context(question, auto_confrontation=True)
     assert not any("I took the 9:06" in fact for fact in early.background)
     session.inspect("prop_opening_plate")
-    _, crane = session.suspect_context(question, auto_confrontation=True)
-    assert any("I took the 9:06" in fact for fact in crane.background)
-    _, wells = session.suspect_context(InterrogateRequest(suspect_id="butler", question=question.question))
-    assert "9:06" not in str(wells.background)
-    assert any("envelope" in fact for fact in wells.background)
-    assert "piano bench" not in wells.model_dump_json()
-    assert not any("copy of the fares" in fact for fact in wells.background)
+    _, saye = session.suspect_context(question, auto_confrontation=True)
+    assert any("I took the 9:06" in fact for fact in saye.background)
+    _, fenn = session.suspect_context(InterrogateRequest(suspect_id="butler", question=question.question))
+    assert "9:06" not in str(fenn.background)
+    assert any("envelope" in fact for fact in fenn.background)
+    assert "piano bench" not in fenn.model_dump_json()
+    assert not any("copy of the fares" in fact for fact in fenn.background)
 
 
 def test_session_budget_tracks_provider_stages_and_rejects_without_duplicate_model_calls():
@@ -622,7 +622,7 @@ def test_live_failure_uses_question_and_gates_for_recovery(failure_stage, caplog
     assert "outcome=deterministic_recovery rejection=timeout" in caplog.text
 
 
-def test_ruby_walkthrough_can_file_when_proof_interviews_time_out():
+def test_reference_walkthrough_can_file_when_proof_interviews_time_out():
     interviews = iter((
         "collector_alibi", "curator_copy", "collector_departure", "butler_passage", "collector_call",
         "collector_crane", "investor_sighting", "curator_retract", "curator_voss",
@@ -670,9 +670,9 @@ def test_ruby_walkthrough_can_file_when_proof_interviews_time_out():
     assert len(suspect.calls) == 14 and len(verifier.calls) == 9
 
 
-@pytest.mark.parametrize("question", ["Who stole the ruby?", "Who is Evelyn Ashford's accomplice?"])
+@pytest.mark.parametrize("question", ["Who stole the ruby?", "Who is Beatrice Vale's accomplice?"])
 def test_rejected_model_fact_cannot_choose_a_recovery_subject(question):
-    suspect = OfflineModel({"wording": "Wells took the ruby.", "attitude": "neutral",
+    suspect = OfflineModel({"wording": "Fenn took the ruby.", "attitude": "neutral",
                             "segments": [{"kind": "fact", "id": "role_butler"}]})
     verifier = OfflineModel(verdict(rejection="unsupported_assertion"))
     client = api(suspect, verifier, recover=True, auto_confrontation=True)
@@ -681,7 +681,7 @@ def test_rejected_model_fact_cannot_choose_a_recovery_subject(question):
     assert response.status_code == 200, response.text
     turn = response.json()["turn"]
     assert turn["provenance"] == "deterministic_recovery"
-    assert "Wells" not in turn["reply"] and "borrowed" not in turn["reply"]
+    assert "Fenn" not in turn["reply"] and "borrowed" not in turn["reply"]
     assert turn["claim_ids"] == []
 
 

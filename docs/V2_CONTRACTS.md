@@ -1,4 +1,4 @@
-# Alibi V2 foundation handoff
+# Pretext V2 foundation handoff
 
 Issue #20 owns the V2 case model, engine, public API and shared shell. After the foundation PR is accepted, branch #22–#25 from the same accepted SHA and target the agreed V2 integration base. The V2 namespace lets the verified V1 SDK, Vertex and evaluation paths continue to run under their existing imports. The default game is at `/`. The V1 frontend remains available at `/v1`, with the original API still under `/api/sessions`.
 

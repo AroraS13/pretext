@@ -1,1 +1,1 @@
-"""Alibi's version 2 gameplay foundation."""
+"""Pretext's version 2 gameplay foundation."""

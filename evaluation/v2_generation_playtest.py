@@ -16,6 +16,7 @@ from alibi.v2.engine import GameError, SessionStore
 from alibi.v2.routes import create_router
 from alibi_agents.v2_director import run_director
 from alibi_agents.v2_generation_creative import with_creative_grounding
+from alibi_agents.v2_generation_templates import CURRENT_SETTING
 from alibi_agents.v2_suspect import run_suspect
 from alibi_agents.v2_suspect_verifier import verify_wording
 from evaluation.v2_generation_checkpoint import (
@@ -61,8 +62,8 @@ async def preview_app(checkpoint_dir: Path, *, live_characters: bool = False) ->
     @app.get("/", response_class=HTMLResponse)
     def index():
         page = (frontend / "v2.html").read_text(encoding="utf-8")
-        return page.replace("<h1>Alibi</h1>", "<h1>Alibi · Unvalidated developer playtest</h1>").replace(
-            '<option value="reference" selected>The Widow\'s Ruby · authored investigation</option>',
+        return page.replace("<h1>Pretext</h1>", "<h1>Pretext · Unvalidated developer playtest</h1>").replace(
+            f'<option value="reference" selected>{CURRENT_SETTING.reference_title} · authored investigation</option>',
             f'<option value="offline/developer-preview">Unvalidated candidate · {witness_label}</option>',
         )
 

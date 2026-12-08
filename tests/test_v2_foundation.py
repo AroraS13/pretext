@@ -15,7 +15,7 @@ from alibi.v2.contracts import (
 from alibi.v2.demo import scripted_suspect
 from alibi.v2.engine import GameError, SessionStore
 from alibi.v2.reference import _reference_facts, reference_case
-from alibi.v2.validation import hypotheses, reachable, validate_case
+from alibi.v2.validation import combination, hypotheses, reachable, validate_case
 from app import app
 
 SOLUTION = ("butler", "tray_exchange", "block_handover")
@@ -49,13 +49,13 @@ def collect_all(session):
 
 def confront(session, call_evidence=("call_slip",)):
     assert interview(session, "collector", "Where were you during the blackout?").claim_ids == ("collector_alibi",)
-    assert interview(session, "collector", "When did Elinor disappear?").claim_ids == ("collector_departure",)
-    assert interview(session, "collector", "What happened to Elinor?", call_evidence).claim_ids == ("collector_call",)
-    assert interview(session, "investor", "Could you see Evelyn on the phone?", ["passage_plan"],
+    assert interview(session, "collector", "When did Esther disappear?").claim_ids == ("collector_departure",)
+    assert interview(session, "collector", "What happened to Esther?", call_evidence).claim_ids == ("collector_call",)
+    assert interview(session, "investor", "Could you see Beatrice on the phone?", ["passage_plan"],
                      ["collector_call"]).claim_ids == ("investor_sighting",)
     assert interview(session, "collector", "Who else was there when you called?",
                      ["call_slip"]).claim_ids == ("collector_crane",)
-    assert interview(session, "curator", "What did Wells tell you about Voss?",
+    assert interview(session, "curator", "What did Fenn tell you about Dacre?",
                      ["safe_papers", "buyer_wire"]).claim_ids == ("curator_voss",)
 
 
@@ -78,6 +78,10 @@ def test_reference_presentation_preserves_canonical_case_and_puzzle_marks():
         "crime": {"reconstruction"},
     }
     assert displayed.model_dump(exclude=presentation) == canonical.model_dump(exclude=presentation)
+    evidence = {clue.id: clue for clue in displayed.evidence}
+    assert {puzzle.id: combination(puzzle, evidence) for puzzle in displayed.puzzles} == {
+        "recorder": "683", "study_safe": "274",
+    }
     for clue in displayed.evidence:
         for name, digit in clue.marks.items():
             assert f"{name.title()} = {digit}" in clue.text.splitlines()
@@ -188,7 +192,7 @@ def test_puzzle_physical_prerequisites_and_retry_are_authoritative():
 
 def test_scope_presentation_supersession_and_history_without_action_cap():
     session = SessionStore().create()
-    question = request("collector", "Who is Ada Reed?")
+    question = request("collector", "Who is Ida Lark?")
     revision, context = session.suspect_context(question)
     assert not context.own_claims
     assert {line.id for line in context.allowed_claims} == {"collector_alibi", "collector_departure"}
@@ -198,11 +202,11 @@ def test_scope_presentation_supersession_and_history_without_action_cap():
         session.apply_decision(question, forbidden, revision)
     assert session.view().progress.interview_turns == 0
     collect_all(session)
-    assert not interview(session, "collector", "Who is Ada Reed?", ["old_photo"]).claim_ids
+    assert not interview(session, "collector", "Who is Ida Lark?", ["old_photo"]).claim_ids
     _, context = session.suspect_context(request("collector", "Who else was on the telephone?", ["call_slip"]))
     assert "collector_crane" not in {line.id for line in context.allowed_claims}
-    assert not interview(session, "investor", "Did you see Evelyn?", ["passage_plan"]).claim_ids
-    assert not interview(session, "curator", "What did Wells tell you about Voss?", ["buyer_wire"]).claim_ids
+    assert not interview(session, "investor", "Did you see Beatrice?", ["passage_plan"]).claim_ids
+    assert not interview(session, "curator", "What did Fenn tell you about Dacre?", ["buyer_wire"]).claim_ids
     confront(session)
     assert {c.id for c in session.view().claims if c.superseded} == {"collector_alibi", "collector_departure"}
     assert not interview(session, "collector", "Where were you?").claim_ids
@@ -352,6 +356,12 @@ def test_http_walkthrough_matches_public_mock_snapshots():
         assert payload == replay[key]
     view = client.get(base).json()
     assert view["result"]["score"] == 3 and view["result"]["correct"]
+    records = {item["id"]: item["text"] for item in view["evidence"]}
+    assert "Customer: Mr E. Saye\nItem: Glass replica of the Queen’s Fare" in records["replica_invoice"]
+    assert "Name: Miss Ida Lark" in records["call_slip"]
+    assert "\nEMIL DACRE\n" in records["buyer_wire"]
+    admission = next(item for item in view["claims"] if item["id"] == "collector_call")
+    assert "Ida Lark is Esther." in admission["text"]
     assert client.post(base + "/move", json={"room_id": "gallery"}).status_code == 400
 
 
@@ -359,10 +369,15 @@ def test_public_projection_and_redacted_validation_errors():
     client = TestClient(app)
     view = client.post("/api/v2/sessions").json()
     assert view["version"] == "2.0" and view["source"] == "handcrafted"
+    assert view["case_id"] == "meridian_at_blackwood" and view["title"] == "The Queen’s Fare"
+    assert {character["id"]: character["name"] for character in view["characters"]} == {
+        "curator": "Edwin Saye", "collector": "Beatrice Vale", "butler": "Martin Fenn", "investor": "Hugh Kersey",
+    }
+    assert all(phrase in view["briefing"] for phrase in ("Lorn Estate", "Queen of Nerava", "Esther Vale", "Hugh Kersey"))
     assert view["evidence"] == view["claims"] == [] and view["result"] is None
     public = json.dumps(view)
     for secret in ("274", "683", "curator_voss", "ledger_ids", "counterproof", "rules",
-                   "cover_story", "reconstruction", "Ada Reed", "Marta", "piano bench"):
+                   "cover_story", "reconstruction", "Ida Lark", "Marta", "piano bench"):
         # UUIDs can contain any three adjacent digits.
         assert secret not in public.replace(view["session_id"], "")
     assert client.get("/").status_code == client.get("/v1").status_code == 200

@@ -17,6 +17,7 @@ const documentFormats = new Map([
   ["prop_press_clipping", "clipping"],
   ["prop_replica_invoice", "receipt"],
   ["prop_buyer_wire", "letter"],
+  ["prop_call_slip", "record"],
   ["prop_cue_sheet", "record"],
 ]);
 const target = await (await fetch(chrome + "/json/new?about:blank", {method: "PUT"})).json();
@@ -146,7 +147,7 @@ async function question(text) {
 }
 
 async function interviewFailures() {
-  const timeout = "Could you tell me what you did for Blackwood?";
+  const timeout = "Could you tell me what you did for the Lorn Estate?";
   await click("#tab-interview");
   await click("#vi-pick-butler");
   await question("Did you steal the ruby?");
@@ -237,9 +238,11 @@ async function play({wrong = false, mobile = false} = {}) {
     throw new Error("Investigation shell did not initialize");
   });
   await idle();
+  assert.equal(await ui(() => document.title), "Pretext · The Lorn Estate");
+  assert.equal(await read("header h1"), "Pretext");
   assert.equal(await ui(() => document.querySelector("#case-choice").value), "reference");
   assert.equal(await ui(() => document.querySelector("#case-choice option:checked").textContent),
-    "The Widow's Ruby · authored investigation");
+    "The Queen's Fare · authored investigation");
   await click("#start");
   await until("#ac-room-title");
   await until("link#alibi-case-styles");
@@ -249,7 +252,8 @@ async function play({wrong = false, mobile = false} = {}) {
     await new Promise(resolve => styles.addEventListener("load", resolve, {once: true}));
   });
   assert.match(await read("#investigation > p"), /\n\n/);
-  assert.match(await read("#investigation > small"), /The Widow's Ruby · authored investigation/);
+  assert.equal(await read("#investigation > h2"), "The Queen’s Fare");
+  assert.match(await read("#investigation > small"), /The Queen's Fare · authored investigation/);
   assert.equal(await ui(() => getComputedStyle(document.querySelector("#investigation > p")).whiteSpace), "pre-line");
   assert.equal(await ui(() => document.querySelectorAll(".ac-rooms button").length), fixtures.opening.rooms.length);
   assert.equal(await read("#ac-inspection-title"), "Look closer");
@@ -305,6 +309,8 @@ async function play({wrong = false, mobile = false} = {}) {
         const copy = `#ac-inspection .ac-evidence-copy--${format}`;
         await until(copy);
         assert.match(await read(`${copy} > p`), /\S/);
+        if (body.object_id === "prop_replica_invoice") assert.match(await read(copy), /Mr E\. Saye/);
+        if (body.object_id === "prop_call_slip") assert.match(await read(copy), /Miss Ida Lark/);
         if (!mobile && format === "clipping") await screenshot("09-newspaper-clipping", true);
       }
       if (!mobile && body.object_id === walkthrough[0][1].object_id) {
@@ -365,7 +371,7 @@ async function play({wrong = false, mobile = false} = {}) {
       await click("#tab-interview");
       const player = body.event_id === "envelope_doubt";
       const scope = player ? ".vi-event-player" : ".vi-events > .vi-event:not(.vi-event-player)";
-      assert.match(await read(`${scope} h4`), player ? /accuses you/ : /accuses Edward/);
+      assert.match(await read(`${scope} h4`), player ? /accuses you/ : /accuses Edwin/);
       assert.match(await read(scope), /Guest claim · unverified/);
       if (body.action === "defer") {
         await chooseReferences(["display_case"], scope);

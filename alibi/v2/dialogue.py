@@ -30,16 +30,17 @@ _CLAIM_QUESTIONS = {
     ),
     "collector_call": re.compile(
         r"(?:who did you (?:call|telephone|reach on the telephone)(?: during the slides)?|"
-        r"who (?:is|was) (?:miss |ada )?reed)\??"
+        r"who (?:is|was) (?:miss )?(?:ida )?lark)\??"
     ),
     "collector_crane": re.compile(
         r"who (?:else )?was (?:there|with you|beside you) (?:when you called|during (?:the|your) call)\??"
     ),
     "investor_sighting": re.compile(
-        r"(?:could|did) you see (?:evelyn(?: ashford)?|(?:miss )?ashford) on the (?:telephone|phone)\??"
+        r"(?:could|did) you see (?:beatrice(?: vale)?|(?:miss )?vale) "
+        r"on the (?:telephone|phone)\??"
     ),
     "curator_voss": re.compile(
-        r"what did (?:thomas )?wells (?:say|tell you) about voss and the (?:letter|wire|telegram)\??"
+        r"what did (?:martin )?fenn (?:say|tell you) about (?:emil )?dacre and the (?:letter|wire|telegram)\??"
     ),
     "butler_envelope": re.compile(
         r"what (?:was in|was inside|did you put in) the envelope you (?:gave|handed) me\??"
