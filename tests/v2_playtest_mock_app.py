@@ -18,10 +18,6 @@ IDENTITY_REPLY = "I drove guests to the landing when Blackwood took in exiles."
 
 
 class BrowserModel(OfflineModel):
-    def __init__(self):
-        super().__init__()
-        self.timeout_on_next_identity_review = True
-
     async def get_response(self, system_instructions, input, model_settings, tools, output_schema,
                            handoffs, tracing, **kwargs):
         payload = json.loads(input[-1]["content"])
@@ -36,10 +32,7 @@ class BrowserModel(OfflineModel):
                 wording = IDENTITY_REPLY
             answer = decision.model_dump(mode="json") | {"wording": wording}
         elif output_schema.name() == "WordingVerdict":
-            identity_review = payload["question"] == TIMEOUT_QUESTION
-            timeout = identity_review and self.timeout_on_next_identity_review
-            if identity_review:
-                self.timeout_on_next_identity_review = not timeout
+            timeout = payload["question"] == TIMEOUT_QUESTION and TIMEOUT_QUESTION not in payload["prior_questions"]
             if timeout:
                 answer = TimeoutError()
             else:

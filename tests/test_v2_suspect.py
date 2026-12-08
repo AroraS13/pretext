@@ -3,6 +3,7 @@ import asyncio
 import json
 import re
 from functools import partial
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -16,6 +17,7 @@ from alibi.v2.contracts import (
 from alibi.v2.engine import GameError, SessionStore
 from alibi.v2.interview_budget import CharacterBudget, INPUT_RESERVATION
 from alibi.v2.interview_limits import InterviewDeadlines
+from alibi.v2.reference import reference_case
 from alibi.v2.routes import create_router
 from alibi_agents import v2_director
 from alibi_agents.v2_director import run_director
@@ -618,6 +620,54 @@ def test_live_failure_uses_question_and_gates_for_recovery(failure_stage, caplog
     assert len(suspect.calls) == 1 and len(verifier.calls) == (failure_stage == "verifier")
     assert "PRIVATE_PROVIDER_DATA" not in response.text + caplog.text
     assert "outcome=deterministic_recovery rejection=timeout" in caplog.text
+
+
+def test_ruby_walkthrough_can_file_when_proof_interviews_time_out():
+    interviews = iter((
+        "collector_alibi", "curator_copy", "collector_departure", "butler_passage", "collector_call",
+        "collector_crane", "investor_sighting", "curator_retract", "curator_voss",
+    ))
+    recoverable = {"collector_call", "collector_crane", "investor_sighting", "curator_voss"}
+    texts = {claim.id: claim.text for profile in reference_case().knowledge for claim in profile.claims}
+    suspect, verifier = OfflineModel(), OfflineModel()
+    client = api(suspect, verifier, recover=True, auto_confrontation=True)
+    base = start(client)
+
+    def check_timeout(body, expected=()):
+        suspect.responses.append(TimeoutError())
+        checks = len(verifier.calls)
+        response = client.post(base + "/interrogate", json=body)
+        assert response.status_code == 200, response.text
+        turn = response.json()["turn"]
+        assert turn["provenance"] == "deterministic_recovery"
+        assert turn["claim_ids"] == list(expected)
+        assert len(verifier.calls) == checks
+        if expected:
+            assert turn["reply"] == texts[expected[0]]
+
+    walkthrough = Path(__file__).parent / "fixtures" / "v2" / "walkthrough.json"
+    for action, body in json.loads(walkthrough.read_text()):
+        if action == "interrogate":
+            claim_id = next(interviews)
+            if claim_id == "collector_call":
+                # Holding the call slip is insufficient to disclose who else was there.
+                check_timeout(body | {"question": "Who else was there when you called?"})
+            if claim_id in recoverable:
+                check_timeout(body, (claim_id,))
+            suspect.responses.append(propose(texts[claim_id], claim_id))
+            verifier.responses.append(verdict(claim_id))
+            response = client.post(base + "/interrogate", json=body)
+            assert response.status_code == 200, response.text
+            assert response.json()["turn"]["provenance"] == "verified"
+            assert response.json()["turn"]["claim_ids"] == [claim_id]
+            assert sum(claim["id"] == claim_id for claim in response.json()["view"]["claims"]) == 1
+        else:
+            response = client.post(f"{base}/{action}", json=body)
+            assert response.status_code == 200, response.text
+
+    result = client.get(base).json()["result"]
+    assert result["correct"] and result["score"] == 3
+    assert len(suspect.calls) == 14 and len(verifier.calls) == 9
 
 
 @pytest.mark.parametrize("question", ["Who stole the ruby?", "Who is Evelyn Ashford's accomplice?"])
