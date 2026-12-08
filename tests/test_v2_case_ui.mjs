@@ -240,6 +240,7 @@ async function play({wrong = false, mobile = false} = {}) {
   await idle();
   assert.equal(await ui(() => document.title), "Pretext · The Lorn Estate");
   assert.equal(await read("header h1"), "Pretext");
+  await ui(() => document.querySelector("#panel .room-art").decode());
   assert.equal(await ui(() => document.querySelector("#case-choice").value), "reference");
   assert.equal(await ui(() => document.querySelector("#case-choice option:checked").textContent),
     "The Queen's Fare · authored investigation");

@@ -23,7 +23,7 @@ from evaluation.live_budget import INPUT_TOKEN_RESERVATION, BudgetedModel, LiveB
 from evaluation.v2_generation_creative_fixtures import DRAFTS, mock_fidelity, mock_writer_edits, walkthrough
 from evaluation.v2_generation_eval import compare_writers, live_eval, main, verifier_probe
 from evaluation.v2_narrative_fixtures import mock_narrative_verdict, review_steps
-from test_generation_vertex import vertex_http, vertex_reply
+from vertex_mock import vertex_http, vertex_reply
 
 
 def replies_for(case, premise):

@@ -380,7 +380,9 @@ def test_public_projection_and_redacted_validation_errors():
                    "cover_story", "reconstruction", "Ida Lark", "Marta", "piano bench"):
         # UUIDs can contain any three adjacent digits.
         assert secret not in public.replace(view["session_id"], "")
-    assert client.get("/").status_code == client.get("/v1").status_code == 200
+    assert client.get("/").status_code == 200
+    assert client.get("/healthz").json() == {"ok": True}
+    assert client.get("/v1").status_code == client.post("/api/sessions").status_code == 404
     invalid = client.post(f"/api/v2/sessions/{view['session_id']}/unlock",
                           json={"puzzle_id": "study_safe", "code": "<client text>"})
     assert invalid.status_code == 422 and "<client text>" not in invalid.text
