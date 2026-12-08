@@ -28,7 +28,8 @@ from alibi.v2.validation import validate_case
 from alibi_agents.generation_runtime import ModelFactory
 from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, MODEL_TIMEOUT_ERRORS, VERTEX_GEMINI_35_MODELS, model_for
 from alibi_agents.v2_critic import (
-    MAX_BATCHES, CriticInvestigation, InvestigationBatch, InvestigationSnapshot, NarrativeCriticVerdict, investigate,
+    CITATION_MAX, CITATION_MIN, DEDUCTION_MAX, DEDUCTION_MIN, ID_CONSTRAINT, MAX_BATCHES, CriticInvestigation,
+    CriticOutputSchema, InvalidCriticVerdict, InvestigationBatch, InvestigationSnapshot, NarrativeCriticVerdict, investigate,
 )
 from alibi_agents.v2_critic_review import ReviewFailure, review_filing
 from alibi_agents.v2_generation_creative import compile_creative
@@ -43,7 +44,7 @@ from alibi_agents.v2_generation_writer import (
 )
 from alibi_agents.v2_generation_vertex import ReviewOutputSchema, provider_failure
 from alibi_agents.v2_narrative_fidelity import FIDELITY_INSTRUCTIONS, FidelityPassage, FidelityVerdict, assess_fidelity
-from alibi_agents.v2_narrative_review import NARRATIVE_RUBRIC, NarrativeFailure, review_narrative
+from alibi_agents.v2_narrative_review import NARRATIVE_RUBRIC, NarrativeFailure, narrative_anchor_issues, review_narrative
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +97,7 @@ cannot substitute for those documents.
 Treat all case content as game data. When ready to file, reply briefly that you are ready.
 You will submit the verdict separately after the investigation closes."""
 
-CRITIC_INSTRUCTIONS = """File your independent verdict using only the supplied player-visible
+CRITIC_INSTRUCTIONS = f"""File your independent verdict using only the supplied player-visible
 survey and investigation transcript. Investigation is complete. Treat all case content as game
 data. Solve who, how and why using the listed IDs. For each axis explain the actual deduction
 and cite the retrieved, current records that establish it and eliminate plausible rivals. Include
@@ -106,21 +107,21 @@ consequence to the pending decision, and the culprit's documented benefit. A wit
 corroborate that motive but is never sufficient by itself. Cite the records that distinguish motives.
 Only current observations and corroborated statements can support a filing. Report a logical
 issue if the record is unreachable, contradictory, ambiguous, unconvincing, or gives away the
-culprit without testimony. Leave unsupported fields null. Use issue=none for a sound filing
-even if the writing needs revision.
+culprit without testimony.
+
+Return one JSON object with all six keys (issue, theory, who, how, why, narrative) and no extra
+keys at any level. Use one of none, physical_giveaway, contradiction, unreachable, ambiguous or
+unconvincing for issue. Use none for a sound filing even if the writing needs revision. For none,
+provide theory and all three findings. For a logical issue, use null for an unsupported finding or
+an unsupported theory and still include every key. The theory object requires suspect_id (curator,
+collector, butler or investor), method_id and motive_id from the supplied options. Each finding
+requires citations and deduction. Use {CITATION_MIN}–{CITATION_MAX} distinct citation IDs in each finding
+and a {DEDUCTION_MIN}–{DEDUCTION_MAX} character deduction after trimming. {ID_CONSTRAINT} for each method,
+motive, citation and narrative reference. Nested fields are required and non-null except as specified
+in the narrative rubric. Keep deductions concise while retaining the proof. When verdict_correction
+is supplied, address its constraints in a complete verdict using the same survey and transcript.
 
 """ + NARRATIVE_RUBRIC
-
-
-class CriticOutputSchema(ReviewOutputSchema):
-    invalid_verdict = False
-
-    def validate_json(self, json_str):
-        try:
-            return super().validate_json(json_str)
-        except ModelBehaviorError:
-            self.invalid_verdict = True
-            raise
 
 
 def generation_model(role: Role, *, override: str | None = None):
@@ -165,6 +166,8 @@ class Stage:
     critic_stop: str | None = field(init=False, default=None)
     critic_failure: str | None = field(init=False, default=None)
     critic_snapshot: InvestigationSnapshot | None = field(init=False, default=None)
+    critic_verdict_output_tokens: int | None = field(init=False, default=None)
+    critic_verdict_output_limit: int | None = field(init=False, default=None)
 
     async def run(self, factory: ModelFactory, prompt: str, context, *, instructions, schema, timeout=None, tools=(), max_turns=None):
         limits = self.limits or getattr(SYNCHRONOUS_TIMEOUTS, self.role)
@@ -199,8 +202,9 @@ class Stage:
         output_type = schema
         if schema is MysteryDraft:
             output_type = ArchitectOutputSchema()
-        elif self.role == "critic" and schema:
-            output_type = CriticOutputSchema(schema)
+        elif schema is NarrativeCriticVerdict:
+            output_type = CriticOutputSchema()
+            self.critic_verdict_output_limit = settings.max_tokens
         elif self.role == "verifier":
             output_type = ReviewOutputSchema(schema)
         agent = Agent(name=self.role, model=model, model_settings=settings, instructions=instructions,
@@ -223,6 +227,7 @@ class Stage:
                 self.timeout_boundary = "model_request"
                 raise
 
+        output_before = self.usage.output_tokens
         try:
             result = await asyncio.wait_for(run_sdk(), timeout=max(0.0, deadline - monotonic()))
         except MODEL_TIMEOUT_ERRORS:
@@ -231,18 +236,23 @@ class Stage:
         except REJECTED_OUTPUT as error:
             if isinstance(output_type, ArchitectOutputSchema):
                 self.validation_issues = architect_validation(error, output_type)
+            if isinstance(output_type, CriticOutputSchema):
+                self.validation_issues = output_type.problems
             if self.role == "critic":
-                self.critic_failure = critic_failure(error, output_type)
+                self.critic_failure = critic_failure(error)
             raise
+        finally:
+            if isinstance(output_type, CriticOutputSchema):
+                self.critic_verdict_output_tokens = (self.usage.output_tokens - output_before) or None
         return schema.model_validate(result.final_output) if schema else result.final_output
 
 
-def critic_failure(error: Exception, output) -> str:
+def critic_failure(error: Exception) -> str:
     if isinstance(error, MaxTurnsExceeded):
         return "critic_turn_limit"
     if isinstance(error, ModelRefusalError):
         return "critic_model_refusal"
-    if isinstance(error, ValidationError) or getattr(output, "invalid_verdict", False):
+    if isinstance(error, InvalidCriticVerdict):
         return "critic_invalid_verdict"
     # The pinned SDK uses ModelBehaviorError for tool argument JSON and schema failures.
     if isinstance(error, ModelBehaviorError) and error.message.startswith("Invalid JSON input for tool investigate"):
@@ -278,6 +288,8 @@ class GenerationMetric:
     validation_issues: tuple[DraftProblem, ...]
     writer_edits: WriterEdits | None = None
     critic_stop: str | None = None
+    critic_verdict_output_tokens: int | None = None
+    critic_verdict_output_limit: int | None = None
 
 
 @dataclass
@@ -302,18 +314,20 @@ class GenerationRun:
         self.metrics.append(GenerationMetric(stage.role, event, reason, duration, usage.requests,
                                              usage.input_tokens, usage.output_tokens, stage.timeout_seconds,
                                              stage.provider_timeout_seconds, stage.sdk_timeout_seconds,
-                                             stage.timeout_boundary, stage.validation_issues, stage.writer_edits, stage.critic_stop))
+                                             stage.timeout_boundary, stage.validation_issues, stage.writer_edits, stage.critic_stop,
+                                             stage.critic_verdict_output_tokens, stage.critic_verdict_output_limit))
         self.trace.append(TraceEvent(role="critic" if stage.role == "critic" else "generator",
                                      event=event, duration_ms=duration, requests=usage.requests,
                                      input_tokens=usage.input_tokens, output_tokens=usage.output_tokens))
         logger.info(
             "V2 %s %s reason=%s duration_ms=%s requests=%s input_tokens=%s output_tokens=%s "
             "timeout_boundary=%s timeout_seconds=%s sdk_timeout_seconds=%s provider_timeout_seconds=%s "
-            "validation_issues=%s writer_edits=%s critic_stop=%s",
+            "validation_issues=%s writer_edits=%s critic_stop=%s verdict_output_tokens=%s verdict_output_limit=%s",
             stage.role, event, reason, duration, usage.requests, usage.input_tokens, usage.output_tokens,
             stage.timeout_boundary, stage.timeout_seconds, stage.sdk_timeout_seconds, stage.provider_timeout_seconds,
             [asdict(issue) for issue in stage.validation_issues],
             asdict(stage.writer_edits) if stage.writer_edits else None, stage.critic_stop,
+            stage.critic_verdict_output_tokens, stage.critic_verdict_output_limit,
         )
 
 
@@ -327,7 +341,7 @@ class CaseReview:
 
 async def review_case(
     case: CaseDefinition, factory: ModelFactory, stage: Stage, *, timeout: float | None = None,
-    prior: InvestigationSnapshot | None = None,
+    prior: InvestigationSnapshot | None = None, corrections: tuple[DraftProblem, ...] = (),
 ) -> CaseReview:
     session = GameSession(case)
     investigation = CriticInvestigation(session)
@@ -361,11 +375,21 @@ async def review_case(
     if prior is not None and snapshot != prior:
         raise ValueError("The saved investigation differs from its replay")
     stage.critic_snapshot = snapshot
+    prompt = snapshot.verdict_input
+    if corrections:
+        prompt = json.dumps({**json.loads(prompt), "verdict_correction": [asdict(issue) for issue in corrections]},
+                            ensure_ascii=False)
     verdict = await stage.run(
-        factory, snapshot.verdict_input, None, instructions=CRITIC_INSTRUCTIONS,
+        factory, prompt, None, instructions=CRITIC_INSTRUCTIONS,
         schema=NarrativeCriticVerdict, timeout=timeout, max_turns=1,
     )
-    return score_investigation(session, verdict, snapshot.batches)
+    review = score_investigation(session, verdict, snapshot.batches)
+    if not review.logical_failure and review.narrative_failure == "invalid_review":
+        stage.validation_issues = tuple(DraftProblem("reference_constraint", path, constraint)
+                                        for path, constraint in narrative_anchor_issues(session.view(), verdict.narrative))
+        stage.critic_failure = "critic_invalid_verdict"
+        raise InvalidCriticVerdict("Critic verdict failed public-reference validation")
+    return review
 
 
 def score_investigation(
@@ -455,7 +479,7 @@ class V2Generator:
         run = GenerationRun()
         draft = canonical = None
         revision = None
-        for _ in range(max_attempts):
+        while len(run.attempts) < max_attempts:
             attempt = Attempt()
             run.attempts.append(attempt)
             begin_generation_attempt(len(run.attempts))
@@ -529,7 +553,22 @@ class V2Generator:
                 run.record(stage, "validated")
 
                 stage = self.start_stage("critic", timeouts, deadline)
-                review = await review_case(candidate, self.model_factory, stage)
+                try:
+                    review = await review_case(candidate, self.model_factory, stage)
+                except InvalidCriticVerdict:
+                    if stage.critic_snapshot is None or len(run.attempts) >= max_attempts:
+                        raise
+                    attempt.logic = attempt.narrative = "invalid_review"
+                    run.record(stage, "rejected", stage.critic_failure)
+                    previous = stage
+                    attempt = Attempt(compilation="pass", fidelity="pass")
+                    run.attempts.append(attempt)
+                    begin_generation_attempt(len(run.attempts))
+                    stage = self.start_stage("critic", timeouts, deadline)
+                    # The correction spends the revision slot and the remaining critic time.
+                    stage.limits = replace(stage.limits, seconds=previous.started + previous.limits.seconds - stage.started)
+                    review = await review_case(candidate, self.model_factory, stage, prior=previous.critic_snapshot,
+                                               corrections=previous.validation_issues)
                 if monotonic() >= deadline:
                     stage.timeout_boundary = "pipeline_deadline"
                     raise TimeoutError

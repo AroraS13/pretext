@@ -16,7 +16,7 @@ from alibi_agents.v2_generation import V2Generator, load_pregenerated, outcome_d
 from alibi_agents.v2_generation_creative import CHARACTER_OBJECTIVE, compile_creative, validate_creative_grounding
 from alibi_agents.v2_generation_draft import ArchitectOutputSchema, MysteryDraft
 from alibi_agents.v2_generation_templates import LEGACY_SETTING
-from alibi_agents.v2_critic import CriticInvestigation
+from alibi_agents.v2_critic import CriticInvestigation, CriticOutputSchema, InvalidCriticVerdict
 from alibi_agents.v2_generation_writer import PresentationOverlay, apply_overlay, fact_packets
 from alibi.v2.engine import GameSession
 from evaluation.generation_fake import ScriptedModel
@@ -628,8 +628,8 @@ def verified_checkpoint(directory, responses, premise=DRAFTS[0]):
     return critic
 
 
-@pytest.mark.parametrize("retry_valid", [True, False])
-def test_critic_exhausts_investigation_then_retries_verdict_only(vertex_http, tmp_path, retry_valid):
+@pytest.mark.parametrize(("retry_valid", "legacy_diagnostics"), [(True, False), (False, False), (True, True)])
+def test_critic_exhausts_investigation_then_retries_verdict_only(vertex_http, tmp_path, retry_valid, legacy_diagnostics):
     directory = private_fixture(tmp_path)
     requests, _, responses = vertex_http
     first, second, _, verdict = verified_checkpoint(directory, responses)
@@ -640,13 +640,24 @@ def test_critic_exhausts_investigation_then_retries_verdict_only(vertex_http, tm
     old["runs"][-1]["metric"].pop("critic_stop")
     path.write_text(json.dumps({"checkpoint": old, "sha256": outcome_digest(old)}))
     empty = ("investigate", {"locks": [], "interviews": []})
-    responses.extend(map(vertex_reply, [first, second, empty, empty, '{"private_marker":"invalid"}']))
+    invalid = json.loads(verdict)
+    invalid["narrative"]["notes"][0]["excerpt"] = "private_marker" * 10
+    invalid["narrative"]["notes"][1]["private_marker"] = "unrecognized field"
+    responses.extend(map(vertex_reply, [first, second, empty, empty, json.dumps(invalid)]))
 
     failed = run_stage(directory, "critic", budget=LiveBudget(5, 1_200_000))
     assert not failed["passed"] and not (directory / ARTIFACT_FILE).exists()
     assert failed["results"][-1]["reason"] == "critic_invalid_verdict"
     assert failed["results"][-1]["metric"]["critic_stop"] == "investigation_turn_limit"
     assert failed["results"][-1]["metric"]["requests"] == 5
+    metadata = failed["results"][-1]["metric"]
+    assert metadata["critic_verdict_output_tokens"] == 7 and metadata["critic_verdict_output_limit"] == 2400
+    assert metadata["validation_issues"] == [
+        {"category": "field_constraint", "field": "narrative.notes[item 1].excerpt",
+         "constraint": "Use at most 120 characters after trimming"},
+        {"category": "field_constraint", "field": "narrative.notes[item 2]",
+         "constraint": "Remove unrecognized fields from this object"},
+    ]
     assert "private_marker" not in json.dumps(failed)
     checkpoint = load_payload(directory)
     assert len(checkpoint["critic_investigation"]["batches"]) == 4 and checkpoint["critic"] is None
@@ -658,6 +669,12 @@ def test_critic_exhausts_investigation_then_retries_verdict_only(vertex_http, tm
     final_prompt = json.loads(terminal["contents"][0]["parts"][-1]["text"])
     assert len(final_prompt["transcript"]) == 4
     assert "objection_account" in json.dumps(final_prompt)
+    corrections = metadata["validation_issues"]
+    if legacy_diagnostics:
+        checkpoint["runs"][-1]["metric"]["validation_issues"] = []
+        path.write_text(json.dumps({"checkpoint": checkpoint, "sha256": outcome_digest(checkpoint)}))
+        corrections = [{"category": "invalid_output", "field": "verdict",
+                        "constraint": "Return every required key and all six narrative notes using the saved investigation"}]
     if not retry_valid:
         verdict = json.dumps(json.loads(verdict) | {"who": None})
     responses.append(vertex_reply(verdict))
@@ -665,7 +682,10 @@ def test_critic_exhausts_investigation_then_retries_verdict_only(vertex_http, tm
     assert retried["passed"] is retry_valid
     assert len(requests) == 9
     last = json.loads(requests[-1].content)
-    assert "tools" not in last and last["contents"] == terminal["contents"]
+    assert "tools" not in last
+    correction_prompt = json.loads(last["contents"][0]["parts"][-1]["text"])
+    assert correction_prompt.pop("verdict_correction") == corrections
+    assert correction_prompt == final_prompt and "private_marker" not in json.dumps(last)
     assert retried["results"][-1]["metric"]["critic_stop"] == "saved_investigation"
     if retry_valid:
         assert load_pregenerated(directory / ARTIFACT_FILE).source == "generated"
@@ -674,6 +694,70 @@ def test_critic_exhausts_investigation_then_retries_verdict_only(vertex_http, tm
         assert not (directory / ARTIFACT_FILE).exists()
         with pytest.raises(CheckpointError, match="used its verdict retry"):
             run_stage(directory, "critic")
+
+
+@pytest.mark.parametrize(("defect", "field", "constraint"), [
+    ("five_notes", "narrative.notes",
+     "Supply exactly six notes, one for each of opening, characters, prose, investigation, fairness and causality"),
+    ("missing_revision", "narrative.notes[item 1].revision", "Include this required field"),
+    ("null_revision", "narrative.notes[item 1].revision",
+     "Set revision to null for strength. Supply a 12–240 character revision for polish or blocking"),
+    ("empty_citations", "why.citations", "Supply 1–9 distinct citation IDs per finding"),
+])
+def test_critic_verdict_reports_coverage_revision_and_citation_constraints(defect, field, constraint):
+    premise = DRAFTS[0]
+    *_, verdict = replies_for(compile_creative(premise, Random(36)), premise)
+    invalid = json.loads(verdict)
+    notes = invalid["narrative"]["notes"]
+    if defect == "five_notes":
+        notes[:] = [note for note in notes if note["criterion"] != "causality"]
+    elif defect == "missing_revision":
+        notes[0].pop("revision")
+    elif defect == "null_revision":
+        notes[0].update(impact="blocking", revision=None)
+    else:
+        invalid["why"]["citations"] = []
+    schema = CriticOutputSchema()
+    with pytest.raises(InvalidCriticVerdict):
+        schema.validate_json(json.dumps(invalid))
+    issue, = schema.problems
+    assert (issue.field, issue.constraint) == (field, constraint)
+
+
+@pytest.mark.parametrize(("failed_field", "corrected"), [
+    ("narrative", "valid"), ("excerpt", "valid"), ("narrative", "invalid"), ("excerpt", "unsupported"),
+])
+def test_generator_corrects_final_verdict_without_rewriting_or_reinvestigating(failed_field, corrected):
+    premise = DRAFTS[0]
+    _, _, *investigation, verdict = replies_for(compile_creative(premise, Random(36)), premise)
+    original = json.loads(verdict)
+    if failed_field == "narrative":
+        original.pop("narrative")
+        field = "narrative"
+    else:
+        original["narrative"]["notes"][0]["excerpt"] = "PRIVATE_MADE_UP_EXCERPT"
+        field = "narrative.notes[item 1].excerpt"
+    first = ScriptedModel([*investigation, json.dumps(original)])
+    corrected_verdict = verdict if corrected == "valid" else (
+        "unparseable" if corrected == "invalid" else json.dumps(json.loads(verdict) | {"why": None})
+    )
+    second = ScriptedModel([corrected_verdict])
+    models = CreativeModels(drafts=[premise], critics=[first, second])
+
+    outcome, run = asyncio.run(V2Generator(models, rng=Random(36)).generate())
+
+    assert models.calls == ["generator", "writer", "verifier", "critic", "critic"]
+    rejected, retry = run.metrics[-2:]
+    assert rejected.reason == "critic_invalid_verdict" and rejected.requests == len(investigation) + 1
+    assert [issue.field for issue in rejected.validation_issues] == [field]
+    assert len(second.requests) == 1 and not second.requests[0][2] and retry.requests == 1
+    assert retry.critic_stop == "saved_investigation"
+    prompt = json.loads(second.requests[0][1][0]["content"])
+    assert [issue["field"] for issue in prompt.pop("verdict_correction")] == [field]
+    assert prompt == json.loads(first.requests[-1][1][0]["content"])
+    assert "PRIVATE_MADE_UP_EXCERPT" not in repr(run)
+    assert outcome.source == ("generated" if corrected == "valid" else "fallback")
+    assert retry.reason == {"valid": None, "invalid": "critic_invalid_verdict", "unsupported": "unsupported_proof"}[corrected]
 
 
 def test_malformed_investigation_arguments_are_redacted(vertex_http, tmp_path):
