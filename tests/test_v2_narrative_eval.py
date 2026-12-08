@@ -12,7 +12,7 @@ from alibi.v2.contracts import Gate
 from alibi.v2.engine import GameSession
 from alibi.v2.validation import combination, hypotheses, indexed
 from alibi_agents.v2_critic import CriticInvestigation
-from alibi_agents.v2_generation import Stage, V2Generator, editorial_feedback, review_case
+from alibi_agents.v2_generation import Stage, V2Generator, editorial_feedback, replay_review, review_case
 from alibi_agents.v2_generation_case import compile_mystery
 from alibi_agents.v2_generation_creative import WHY, compile_creative, validate_creative_grounding
 from alibi_agents.v2_generation_writer import fact_packets
@@ -162,8 +162,11 @@ def test_narrative_criticism_is_independent_of_a_supported_filing(case, impact, 
     detective = MockNarrativeDetective(SCENARIO, opening=note)
     models = OfflineModels(drafts=[], critics=[detective])
     review = asyncio.run(review_case(case, models, Stage("critic"), timeout=1.0))
-    assert review.logical_failure is None and review.narrative_failure == failure
-    assert review.verdict.narrative.notes[0] == note
+    assert review.logical_failure is None and review.narrative_failure is None
+    survey = json.loads(CriticInvestigation(GameSession(case)).opening())
+    advisory = mock_narrative_verdict(review.verdict, survey, opening=note)
+    replay = replay_review(case, advisory, review.batches)
+    assert replay.logical_failure is None and replay.narrative_failure == failure
     assert models.calls == ["critic"] and len(detective.requests) == 4
     assert GameSession(case).view().evidence == ()
 
@@ -264,8 +267,7 @@ def test_causal_blocker_has_safe_revision_guidance():
     assert "do not reveal an undiscovered owner" in feedback["edits"][0]["instruction"]
 
 
-@pytest.mark.parametrize("repeat_blocker", [True, False])
-def test_narrative_blocker_revises_writing_with_scoped_feedback(caplog, repeat_blocker):
+def test_advisory_narrative_blocker_does_not_trigger_a_generation_revision(caplog):
     caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
     secret = "PRIVATE CRITIC NOTES MUST STAY SERVER SIDE"
     premise = DRAFTS[0]
@@ -273,30 +275,23 @@ def test_narrative_blocker_revises_writing_with_scoped_feedback(caplog, repeat_b
         criterion="opening", impact="blocking", reference="briefing", excerpt="Someone stole",
         observation=secret, revision="Make the player's personal stake explicit.",
     )
-    revised_writer = MockWriter()
     models = CreativeModels(
-        drafts=[premise], writers=[MockWriter(), revised_writer],
-        critics=[MockDetective(premise, opening=blocker),
-                 MockDetective(premise, opening=blocker if repeat_blocker else None)],
+        drafts=[premise], writers=[MockWriter()], critics=[MockDetective(premise, opening=blocker)],
     )
     outcome, run = asyncio.run(V2Generator(models, rng=Random(10)).generate())
-    assert models.calls == ["generator", "writer", "verifier", "critic", "writer", "verifier", "critic"]
-    assert outcome.source == ("fallback" if repeat_blocker else "generated")
-    assert run.attempts[0].logic == "pass" and run.attempts[0].narrative == "narrative_quality"
-    assert run.attempts[1].narrative == ("narrative_quality" if repeat_blocker else "pass")
-    prompt = json.loads(revised_writer.requests[0][1][0]["content"])
-    assert prompt["revision_feedback"]["edits"][0]["key"] == "briefing"
-    assert "personal stake" in prompt["revision_feedback"]["edits"][0]["instruction"]
-    assert secret not in json.dumps(prompt) and secret not in outcome.model_dump_json() and secret not in caplog.text
+    assert models.calls == ["generator", "writer", "verifier", "critic"]
+    assert outcome.source == "generated"
+    assert run.attempts[0].logic == "pass" and run.attempts[0].narrative == "not_run"
+    assert secret not in outcome.model_dump_json() and secret not in caplog.text
 
 
-def test_missing_narrative_review_is_a_rejected_structured_output(caplog):
+def test_missing_mandatory_filing_field_is_a_rejected_structured_output(caplog):
     caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
     premise = DRAFTS[0]
-    detective = ScriptedModel(["Ready to file.", walkthrough(premise).verdict().model_dump_json()])
+    detective = ScriptedModel(["Ready to file.", json.dumps(walkthrough(premise).verdict().model_dump(exclude={"why"}))])
     models = CreativeModels(drafts=[premise], critics=[detective, ScriptedModel([TimeoutError()])])
     outcome, run = asyncio.run(V2Generator(models).generate())
     assert outcome.source == "fallback"
-    assert run.attempts[0].logic == run.attempts[0].narrative == "invalid_review"
+    assert run.attempts[0].logic == "invalid_review" and run.attempts[0].narrative == "not_run"
     assert run.metrics[-1].reason == "timeout"
     assert "reason=critic_invalid_verdict" in caplog.text

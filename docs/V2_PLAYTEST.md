@@ -15,7 +15,7 @@ The samples are compiled from the generator's existing templates. The routes use
 
 ## Live character mode
 
-Use an authorized Vertex project and existing Application Default Credentials. Set `GOOGLE_CLOUD_PROJECT` to the project ID in your shell. Set `ALIBI_V2_SUSPECT_MODEL` and `ALIBI_V2_VERIFIER_MODEL` independently to change the interview stages. Each falls back to `ALIBI_MODEL` (default `vertex_ai/gemini-3.5-flash-lite`). The director uses `ALIBI_MODEL`. All stages use `ALIBI_VERTEX_LOCATION`, which defaults to `global` unless `VERTEXAI_LOCATION` is set.
+Use an authorized Vertex project and existing Application Default Credentials. Set `GOOGLE_CLOUD_PROJECT` to the project ID in your shell. Suspects and the interview verifier default to Gemini 3.5 Flash. The director defaults to Gemini 3.5 Flash-Lite. All three use `MINIMAL` thinking and the same location configuration as generation. [Per-role model and thinking overrides](../evaluation/v2_generation_notes.md#model-and-thinking-configuration)
 
 ```sh
 ALIBI_V2_LIVE_CHARACTERS=1 ALIBI_V2_LIVE_GENERATION=0 uv run python - <<'PY'
@@ -31,11 +31,11 @@ PY
 
 Choose **The Queen's Fare · authored investigation**. The game serves the authored mystery and marks the session **Live characters**. This process-wide switch enables character model calls in the template samples too. The sample cases themselves still compile locally. `ALIBI_V2_LIVE_GENERATION=1` is a separate opt-in that adds **AI mystery generation · experimental (live)** to the launcher when no replay path is configured. Leave it at `0` for the character playtest.
 
-The app injects `run_suspect`, `verify_wording` and `run_director` into the V2 router. Each uses one SDK turn and zero automatic retries. The initial suspect, verifier and overall interview deadlines are 12, 8 and 22 seconds. Override them in seconds with `ALIBI_V2_SUSPECT_TIMEOUT`, `ALIBI_V2_VERIFIER_TIMEOUT` and `ALIBI_V2_INTERVIEW_TIMEOUT`. Stage settings need at least two seconds each, and the overall setting must exceed their sum by at least two seconds, up to 60 seconds. Provider deadlines are one second shorter than their stage deadlines. The director has an 8-second stage deadline and at most the time remaining in the interview window if it runs after a reply. Output caps are 384, 160 and 96 tokens.
+The app injects `run_suspect`, `verify_wording` and `run_director` into the V2 router. Each uses one SDK turn and zero automatic retries. The initial suspect, verifier and overall interview deadlines are 12, 8 and 22 seconds. Override them in seconds with `ALIBI_V2_SUSPECT_TIMEOUT`, `ALIBI_V2_VERIFIER_TIMEOUT` and `ALIBI_V2_INTERVIEW_TIMEOUT`. Stage settings need at least two seconds each, and the overall setting must exceed their sum by at least two seconds, up to 60 seconds. Provider deadlines are one second shorter than their stage deadlines. The director has an 8-second stage deadline and at most the time remaining in the interview window if it runs after a reply. Output caps are 768, 320 and 192 tokens.
 
 On a rejected or failed model reply, the live V2 route can record a labeled canonical response drawn from the question and currently eligible sources, or use the suspect’s authored deflection. The rejected wording and its selected IDs do not supply the recovery source. There is no second model request for recovery. Stale state, a spent budget and cases with no safe recovery leave the interview untouched and display a retry or limit message. Redacted logs distinguish verified wording from deterministic recovery and track stage usage, timing, attempt IDs, and provider, stage and route timeout boundaries. The command above disables SDK tracing and HTTP access logs.
 
-The generation critic includes the narrative rubric. The separate factual fidelity checker is available to evaluation code. The reference case uses its reviewed authored presentation.
+Generated cases require an independent, cited verdict as well as factual verification. The narrative rubric is advisory and remains available for editorial evaluation. The reference case uses its reviewed authored presentation.
 
 ## Spoiler-free first play
 

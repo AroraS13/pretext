@@ -97,7 +97,7 @@ def test_targeted_selection_keeps_fixture_order_and_scales_the_offline_budget(mo
     assert list(dict.fromkeys(row["scenario"] for row in report["turns"])) == report["scenarios"]
     assert len(report["turns"]) == 12
     assert report["budget"]["calls_started"] == report["budget"]["max_calls"] == 24
-    assert report["budget"]["max_output_tokens"] == 6528
+    assert report["budget"]["max_output_tokens"] == 13056
 
 
 @pytest.mark.parametrize("scenarios", [
@@ -112,9 +112,9 @@ def test_unknown_and_duplicate_scenarios_are_rejected(scenarios):
 
 
 @pytest.mark.parametrize(("calls", "input_tokens", "output_tokens"), [
-    (5, 2 * INPUT_RESERVATION, 1088),
-    (4, 5 * INPUT_RESERVATION, 1088),
-    (4, 2 * INPUT_RESERVATION, 1089),
+    (5, 2 * INPUT_RESERVATION, 2176),
+    (4, 5 * INPUT_RESERVATION, 2176),
+    (4, 2 * INPUT_RESERVATION, 2177),
 ])
 def test_selected_scenario_rejects_excessive_live_limits(calls, input_tokens, output_tokens, monkeypatch):
     monkeypatch.setattr(release, "live_transports", unexpected_provider)

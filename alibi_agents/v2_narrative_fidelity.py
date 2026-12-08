@@ -86,7 +86,7 @@ def _passages(case: CaseDefinition) -> dict[str, str]:
 
 async def assess_fidelity(
     authoritative: CaseDefinition, candidate: CaseDefinition, verifier: FidelityVerifier, *,
-    timeout: float | None = FIDELITY_TIMEOUT,
+    timeout: float | None = FIDELITY_TIMEOUT, verify_unchanged: bool = False,
 ) -> FidelityAssessment:
     """Verify authorized edits. A caller may supply an independent verifier deadline with timeout=None."""
     if authoritative.model_dump(exclude=_PROSE) != candidate.model_dump(exclude=_PROSE):
@@ -100,7 +100,10 @@ async def assess_fidelity(
     if changed & {f"evidence:{ref}" for ref in lock_sources}:
         return FidelityAssessment("puzzle_text_changed")
     if not changed:
-        return FidelityAssessment("pass")
+        if not verify_unchanged:
+            return FidelityAssessment("pass")
+        # The generation verifier also audits the draft when the writer keeps the compiler's prose.
+        changed = {"briefing"}
 
     try:
         passages = tuple(

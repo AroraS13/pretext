@@ -203,13 +203,13 @@ def test_extended_stage_and_fidelity_waits_use_profile_limits(monkeypatch):
     outcome, run = asyncio.run(V2Generator(models).generate(timeouts=EXTENDED_TIMEOUTS))
     assert outcome.source == "generated"
     wrapper_limits = [seconds for name, seconds in waits if name == "run_sdk"]
-    assert wrapper_limits == pytest.approx([30, 40, 30, 50, 50], abs=0.5)
+    assert wrapper_limits == pytest.approx([40, 50, 35, 80, 80], abs=0.5)
     assert all(seconds is None for name, seconds in waits if name == "verify")
-    assert run.attempts[0].fidelity == run.attempts[0].logic == run.attempts[0].narrative == "pass"
+    assert run.attempts[0].fidelity == run.attempts[0].logic == "pass"
 
 
 def test_http_generation_still_uses_the_synchronous_profile(monkeypatch):
-    assert GENERATOR_TIMEOUT == 75
+    assert GENERATOR_TIMEOUT == 142
     premise = DRAFTS[0]
     generator = V2Generator(CreativeModels(drafts=[premise], critics=[MockDetective(premise)]))
     observed = []
@@ -226,7 +226,7 @@ def test_http_generation_still_uses_the_synchronous_profile(monkeypatch):
     response = TestClient(app).post("/api/v2/sessions/generated")
     assert response.status_code == 200 and response.json()["source"] == "generated"
     assert observed == [SYNCHRONOUS_TIMEOUTS] * 4
-    assert observed[0].deadline == 68
+    assert observed[0].deadline == 135
 
 def test_malformed_draft_and_raw_provider_error_are_redacted(caplog):
     caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
@@ -350,10 +350,6 @@ def test_writer_rejects_unknown_locked_and_duplicate_slots(invalid_key):
 @pytest.mark.parametrize(("change", "reason"), [
     (lambda edits: edits.append(edits[0]), "overlay_duplicate_key"),
     (lambda edits: edits.append({"key": "evidence:private_sentinel", "text": "Private edit"}), "overlay_unknown_key"),
-    (lambda edits: edits[0].update(text="   "), "overlay_briefing_invalid_text"),
-    (lambda edits: edits[0].update(text="“Private quotation”"), "overlay_briefing_quotes_changed"),
-    (lambda edits: [edits[index].update(key=key) for index, key in enumerate(
-        ("room:gallery", "room:library", "room:music"))], "overlay_missing_briefing"),
 ])
 def test_writer_overlay_diagnostic_is_specific_and_redacted(change, reason, caplog):
     premise = DRAFTS[0]
@@ -389,7 +385,7 @@ def test_writer_preserves_exact_quote_and_ignores_cross_slot_details():
 
 
 
-def test_optional_invalid_edits_are_isolated_and_briefing_must_change_wording():
+def test_optional_invalid_edits_are_isolated_and_compiler_briefing_can_be_kept():
     case = compile_creative(DRAFTS[0], Random(7))
     briefing = mock_writer_edits([packet.model_dump() for packet in fact_packets(case)])[0]
     code = combination(case.puzzles[0], indexed(case.evidence))
@@ -405,8 +401,21 @@ def test_optional_invalid_edits_are_isolated_and_briefing_must_change_wording():
     assert applied.case == case.model_copy(update={"briefing": briefing["text"]})
     assert applied.report.accepted == 1 and applied.report.discarded == 5
     assert applied.report.reasons == {"invalid_text": 3, "lock_code": 1, "quotes_changed": 1}
-    with pytest.raises(ValueError, match="Rewrite the briefing"):
-        apply_overlay(case, PresentationOverlay(edits=[{"key": "briefing", "text": case.briefing.upper() + "!"}]))
+    unchanged = apply_overlay(case, PresentationOverlay(edits=[{"key": "briefing", "text": case.briefing.upper() + "!"}]))
+    assert unchanged.case == case and unchanged.report.reasons == {"unchanged": 1}
+
+
+def test_generation_audits_a_case_even_when_the_writer_keeps_all_compiler_prose():
+    premise = DRAFTS[0]
+    verifier = MockVerifier()
+    models = CreativeModels(drafts=[premise], writers=[ScriptedModel(['{"edits":[]}'])],
+                            verifiers=[verifier], critics=[MockDetective(premise)])
+    outcome, run = asyncio.run(V2Generator(models, rng=Random(10)).generate())
+    assert outcome.source == "generated" and run.attempts[0].fidelity == "pass"
+    prompt = json.loads(verifier.requests[0][1][0]["content"])
+    passage, = prompt["passages"]
+    assert passage["key"] == "briefing" and passage["source"] == passage["candidate"]
+    assert prompt["architect_fragments"]["object_name"] == premise.object_name
 
 def test_fidelity_rejection_revises_same_writer_input_and_never_reaches_critic():
     first, _ = DRAFTS
@@ -450,7 +459,11 @@ def test_critic_requires_proof_even_if_player_can_file_without_support(monkeypat
     monkeypatch.setattr(session, "accuse", lambda _: pytest.fail("Critic must never call the player filing endpoint"))
     assert review_filing(session, verdict) is None
     session.case = case.model_copy(update={"proof": (*case.proof, ProofGroup(alternatives=(("decision_account",),)))})
-    assert review_filing(session, verdict) == "unsupported_proof"
+    diagnostics = []
+    assert review_filing(session, verdict, diagnostics=diagnostics) == "unsupported_proof"
+    issue, = diagnostics
+    assert issue.field == "citations" and issue.constraint == "Cite a complete corroborating proof path across the three findings"
+    assert "decision_account" not in repr(diagnostics)
 
 
 def test_pregenerated_outcome_retains_trace_without_requesting_models(tmp_path, monkeypatch):

@@ -341,8 +341,9 @@ def test_revision_and_real_critic_tool_results_are_safe(monkeypatch):
     assert [row["details"]["attempt"] for row in events if row["stage"] == "generation_attempt"] == [1, 2]
     assert [row["status"] for row in events if row["stage"] == "critic_validation"] == ["rejected", "completed"]
     completed = {(row["stage"], row.get("details", {}).get("attempt")) for row in events if row["status"] == "completed"}
-    assert {(stage, attempt) for stage in ("compile_case", "overlay_validation", "fidelity_validation")
-            for attempt in (1, 2)} <= completed
+    assert {(stage, attempt) for stage, attempt in completed if stage in (
+        "compile_case", "overlay_validation", "fidelity_validation"
+    )} == {(stage, 1) for stage in ("compile_case", "overlay_validation", "fidelity_validation")}
     calls = [row for row in events if row["stage"] == "critic_tool" and row["status"] == "completed"]
     assert calls and all(row["details"]["attempt"] == 2 for row in calls)
     assert [row["details"]["batch"] for row in calls] == list(range(1, len(calls) + 1))
