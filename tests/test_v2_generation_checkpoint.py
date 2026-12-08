@@ -21,7 +21,7 @@ from alibi.v2.engine import GameSession
 from evaluation.generation_fake import ScriptedModel
 from evaluation.live_budget import INPUT_TOKEN_RESERVATION, LiveBudget
 from evaluation.v2_generation_checkpoint import (
-    ARTIFACT_FILE, CHECKPOINT_FILE, CheckpointError, advance, compare_architects, main,
+    ARTIFACT_FILE, CHECKPOINT_FILE, CheckpointError, advance, compare_architects, main, private_directory,
 )
 from evaluation.v2_generation_creative_fixtures import (
     DRAFTS, CreativeModels, MockDetective, mock_fidelity, mock_writer_edits, walkthrough,
@@ -351,11 +351,29 @@ def test_architect_cli_respects_explicit_budgets(vertex_http, tmp_path, monkeypa
 
 def test_checkpoint_paths_require_private_directory(tmp_path):
     public = tmp_path / "shared"
-    public.mkdir(mode=0o755)
+    public.mkdir()
+    public.chmod(0o755)
     for path in (public, Path.cwd()):
         with pytest.raises(CheckpointError, match="owner-only checkpoint directory"):
             run_stage(path, "export", expected_live=False)
 
+
+def test_checkpoint_allows_empty_git_mount_but_rejects_checkout_and_worktree(tmp_path):
+    directory = private_fixture(tmp_path)
+    marker = tmp_path / ".git"
+    marker.mkdir()
+    assert private_directory(directory) == directory.resolve()
+
+    head = marker / "HEAD"
+    head.write_text("ref: refs/heads/main\n")
+    with pytest.raises(CheckpointError, match="outside Git"):
+        private_directory(directory)
+
+    head.unlink()
+    marker.rmdir()
+    marker.write_text("gitdir: /other-checkout/.git/worktrees/example\n")
+    with pytest.raises(CheckpointError, match="outside Git"):
+        private_directory(directory)
 
 
 @pytest.mark.parametrize(("briefing_rejected", "legacy", "repair_passes"), [

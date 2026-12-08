@@ -107,8 +107,12 @@ class Checkpoint(Model):
 
 def private_directory(path: Path) -> Path:
     resolved = path.resolve(strict=True)
+    git_markers = (parent / ".git" for parent in (resolved, *resolved.parents))
+    # The workspace sandbox can mount empty .git directories outside checkouts.
+    in_git = any(marker.is_symlink() or (marker.exists() and (not marker.is_dir() or any(marker.iterdir())))
+                 for marker in git_markers)
     if (not resolved.is_dir() or resolved.is_relative_to(PROJECT_ROOT)
-            or any((parent / ".git").exists() for parent in (resolved, *resolved.parents))
+            or in_git
             or resolved.stat().st_uid != os.getuid() or resolved.stat().st_mode & 0o077):
         raise CheckpointError("Use an owner-only checkpoint directory outside Git and frontend assets.")
     return resolved
