@@ -159,20 +159,31 @@ async function interviewFailures() {
   assert.equal(await ui(() => document.querySelector("#vi-question").value), "");
   await question(timeout);
   await press("Ask question");
-  assert.match(await read("#notice"), /timed out/);
-  assert.match(await read(".vi-status"), /timed out/);
-  assert.equal(await ui(() => writes.at(-1).status), 504);
-  assert.equal(await read(".vi-transcript summary"), "Interview record (1)");
-  assert.equal(await ui(() => document.querySelector("#vi-question").value), timeout);
+  assert.equal(await ui(() => writes.at(-1).status), 200);
+  assert.equal(await read(".vi-status"), "Canonical response recorded.");
+  assert.equal(await read(".vi-dialogue .vi-mode"), "Canonical response");
+  assert.equal(await read(".vi-transcript summary"), "Interview record (2)");
+  assert.deepEqual(await ui(() => latestView.history.at(-1).claim_ids), []);
+  assert.doesNotMatch(await read(".vi-room"), /I drove guests to the landing/);
+  assert.equal(await ui(async () => {
+    const response = await realFetch("/api/v2/sessions/activity/session", {
+      headers: {"X-Alibi-Activity-Session": latestView.session_id},
+    });
+    const {events} = await response.json();
+    return events.some(event => event.stage === "wording_verifier" && event.status === "timeout" &&
+      event.kind === "mock" && event.details?.timeout_at === "provider");
+  }), true);
+  assert.equal(await ui(() => document.querySelector("#vi-question").value), "");
+  await question(timeout);
   await press("Ask question");
   assert.equal(await ui(() => writes.at(-1).status), 200);
   assert.match(await read(".vi-room"), /I drove guests to the landing/);
-  assert.equal(await read(".vi-transcript summary"), "Interview record (2)");
+  assert.equal(await read(".vi-transcript summary"), "Interview record (3)");
   assert.equal(await read(".vi-dialogue .vi-mode"), undefined);
   await click("#vi-pick-curator");
   assert.equal(await read(".vi-transcript summary"), "Interview record (0)");
   await click("#vi-pick-butler");
-  assert.equal(await read(".vi-transcript summary"), "Interview record (2)");
+  assert.equal(await read(".vi-transcript summary"), "Interview record (3)");
 }
 
 async function bookRoundTrip() {
@@ -548,7 +559,7 @@ try {
   `});
   await play();
   console.log("Desktop: reference walkthrough, interviews, NPC deferral and defense, both locks, casebook, incomplete proof, correct closure and new sample");
-  if (liveMock) console.log("Mocked character SDK: unsupported wording replaced with a canonical reply, timeout retried, histories isolated");
+  if (liveMock) console.log("Mocked character SDK: unsupported wording rejected, timeout recovered, repeat question verified, histories isolated");
   await play({wrong: true, mobile: true});
   console.log("Mobile: reference walkthrough, interviews, personal alibi and challenge, both locks, casebook, wrong closure and new sample");
   await publicFixture();
