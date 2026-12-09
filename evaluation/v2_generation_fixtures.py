@@ -6,8 +6,8 @@ from dataclasses import dataclass
 
 from agents import ModelSettings
 
-from alibi_agents.v2_critic import CriticVerdict, Finding
-from alibi_agents.v2_generation_case import MysteryDraft
+from pretext_agents.v2_critic import CriticVerdict, Finding
+from pretext_agents.v2_generation_case import MysteryDraft
 from evaluation.generation_fake import ScriptedModel
 
 

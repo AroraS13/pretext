@@ -4,8 +4,9 @@ from dataclasses import dataclass
 
 from agents import Model, ModelSettings
 from agents.usage import Usage
+from pretext_agents.generation_runtime import GenerationBudgetExceeded
 
-from alibi_agents.model import VERTEX_GEMINI_35_MODELS
+from pretext_agents.model import VERTEX_GEMINI_35_MODELS
 
 # Published context bound for both models. This includes schemas, tool results,
 # and repeated history without relying on an estimate of LiteLLM's payload.
@@ -45,7 +46,7 @@ class LiveBudget:
             or (self.max_tokens is not None and next_input + next_output > self.max_tokens)
         ):
             self.denied += 1
-            raise RuntimeError("Live evaluation budget exhausted")
+            raise GenerationBudgetExceeded("Live evaluation budget exhausted")
         self.calls_started += 1
         self.input_tokens_reserved_or_spent = next_input
         self.output_tokens_reserved_or_spent = next_output
@@ -58,7 +59,7 @@ class LiveBudget:
             or usage.total_tokens > INPUT_TOKEN_RESERVATION + output_limit
         ):
             self.accounting_failed = True
-            raise RuntimeError("Reported usage exceeded the live evaluation reservation")
+            raise GenerationBudgetExceeded("Reported usage exceeded the live evaluation reservation")
         # Only refund when both parts of the provider total are accounted for.
         # Failed, canceled, and unreported calls keep their full reservations.
         if (

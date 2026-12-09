@@ -11,18 +11,18 @@ from random import Random
 from statistics import median
 from time import monotonic
 
-from alibi.v2.contracts import Gate, Rule
-from alibi.v2.validation import validate_case
-from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, MODEL_TIMEOUT_ERRORS
-from alibi_agents.v2_generation import (
+from pretext.v2.contracts import Gate, Rule
+from pretext.v2.validation import validate_case
+from pretext_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, MODEL_TIMEOUT_ERRORS
+from pretext_agents.v2_generation import (
     EXTENDED_TIMEOUTS, REJECTED_OUTPUT, SYNCHRONOUS_TIMEOUTS, GenerationRun,
     V2Generator, generation_model, save_pregenerated, verify_presentation,
 )
-from alibi_agents.v2_generation_creative import compile_creative
-from alibi_agents.v2_generation_vertex import provider_failure
-from alibi_agents.v2_generation_writer import fact_packets
-from alibi_agents.v2_narrative_fidelity import FidelityPassage, assess_findings
-from alibi_agents.v2_generation_case import compile_mystery
+from pretext_agents.v2_generation_creative import compile_creative
+from pretext_agents.provider_errors import provider_failure
+from pretext_agents.v2_generation_writer import fact_packets
+from pretext_agents.v2_narrative_fidelity import FidelityPassage, assess_findings
+from pretext_agents.v2_generation_case import compile_mystery
 from evaluation.live_budget import BudgetedModel, LiveBudget, require_budgeted_model
 
 TIMEOUT_PROFILES = {"synchronous": SYNCHRONOUS_TIMEOUTS, "extended": EXTENDED_TIMEOUTS}
@@ -100,11 +100,11 @@ async def offline_eval(*, timeouts=SYNCHRONOUS_TIMEOUTS):
         outcome.source == "generated" and outcome.case.title == first.title
         and report.attempts[0].fidelity == "pass" and outcome.trace[-1].event == "timeout"
     )
-    outcome, report = await run("fidelity_revision", drafts=[first], critics=[MockDetective(first)],
-                                verifiers=[MockVerifier("unsupported_detail"), MockVerifier()])
-    checks["fidelity_revision"] = (
-        outcome.source == "generated" and report.attempts[0].fidelity == "semantic_rejection"
-        and report.attempts[0].logic == "not_run" and report.attempts[1].fidelity == "pass"
+    outcome, report = await run("editorial_reversion", drafts=[first], critics=[MockDetective(first)],
+                                verifiers=[MockVerifier("unsupported_detail")])
+    checks["editorial_reversion"] = (
+        outcome.source == "generated" and report.attempts[0].fidelity == "pass"
+        and report.metrics[2].writer_edits.accepted == 0 and report.metrics[2].writer_edits.discarded > 0
     )
     return {"mode": "offline_mocked", "timeouts": asdict(timeouts), "checks": checks, "runs": runs}
 

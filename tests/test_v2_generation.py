@@ -9,20 +9,22 @@ from random import Random
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from httpx import Request
+from openai import APIConnectionError
 
-from alibi.v2.contracts import AccusationRequest, InterrogateRequest, ProofGroup, UnlockRequest
-from alibi.v2.engine import GameSession, SessionStore
-from alibi.v2.routes import GENERATOR_TIMEOUT, create_router
-from alibi.v2.validation import combination, hypotheses, indexed, reachable, validate_case
-from alibi_agents.v2_critic import MAX_BATCHES, CriticInvestigation, Inquiry, simulate_witness
-from alibi_agents.v2_critic_review import review_filing
-from alibi_agents.v2_generation import (
-    EXTENDED_TIMEOUTS, SYNCHRONOUS_TIMEOUTS, V2Generator, load_pregenerated, save_pregenerated,
+from pretext.v2.contracts import AccusationRequest, InterrogateRequest, ProofGroup, UnlockRequest
+from pretext.v2.engine import GameSession, SessionStore
+from pretext.v2.routes import GENERATOR_TIMEOUT, create_router
+from pretext.v2.validation import combination, hypotheses, indexed, reachable, validate_case
+from pretext_agents.v2_critic import MAX_BATCHES, CriticInvestigation, Inquiry, simulate_witness
+from pretext_agents.v2_critic_review import review_filing
+from pretext_agents.v2_generation import (
+    EXTENDED_TIMEOUTS, MAX_OUTPUT, SYNCHRONOUS_TIMEOUTS, V2Generator, load_pregenerated, save_pregenerated,
 )
-from alibi_agents.v2_generation_case import compile_mystery
-from alibi_agents.v2_generation_creative import ESSENTIAL, compile_creative
-from alibi_agents.v2_generation_draft import MysteryDraft
-from alibi_agents.v2_generation_writer import PresentationOverlay, apply_overlay, fact_packets
+from pretext_agents.v2_generation_case import compile_mystery
+from pretext_agents.v2_generation_creative import ESSENTIAL, compile_creative
+from pretext_agents.v2_generation_draft import MysteryDraft
+from pretext_agents.v2_generation_writer import PresentationOverlay, apply_overlay, fact_packets
 from evaluation.generation_fake import ScriptedModel
 from evaluation.v2_generation_eval import invalid_cases, offline_eval
 from evaluation.v2_generation_creative_fixtures import (
@@ -75,7 +77,7 @@ def test_validator_rejects_entire_candidate_before_an_interview(monkeypatch):
     def bad_compile(*args):
         validate_case(invalid)
 
-    monkeypatch.setattr("alibi_agents.v2_generation.compile_creative", bad_compile)
+    monkeypatch.setattr("pretext_agents.v2_generation.compile_creative", bad_compile)
     models = CreativeModels(drafts=DRAFTS)
     outcome = asyncio.run(V2Generator(models)())
     assert models.calls == ["generator", "generator"]
@@ -164,7 +166,7 @@ class StallingCritic(ScriptedModel):
 
 
 def test_stage_timeout_cancels_and_preserves_completed_usage(caplog):
-    caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
+    caplog.set_level(logging.INFO, logger="pretext_agents.v2_generation")
     critic = StallingCritic([("investigate", {"interviews": [], "locks": []})])
     models = CreativeModels(drafts=[DRAFTS[0]], critics=[critic])
     outcome = asyncio.run(V2Generator(models, critic_timeout=0.1)())
@@ -219,23 +221,98 @@ def test_http_generation_still_uses_the_synchronous_profile(monkeypatch):
         observed.append(timeouts)
         return start_stage(role, timeouts, deadline)
 
-    monkeypatch.delenv("ALIBI_V2_PREGENERATED_PATH", raising=False)
+    monkeypatch.delenv("PRETEXT_V2_PREGENERATED_PATH", raising=False)
     monkeypatch.setattr(generator, "start_stage", track)
     app = FastAPI()
     app.include_router(create_router(SessionStore(), generator=generator))
     response = TestClient(app).post("/api/v2/sessions/generated")
-    assert response.status_code == 200 and response.json()["source"] == "generated"
+    assert response.status_code == 200 and response.json()["source"] == "generated" and not response.json()["replayed"]
     assert observed == [SYNCHRONOUS_TIMEOUTS] * 4
     assert observed[0].deadline == 135
 
 def test_malformed_draft_and_raw_provider_error_are_redacted(caplog):
-    caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
+    caplog.set_level(logging.INFO, logger="pretext_agents.v2_generation")
     sentinel = "PRIVATE_PAYLOAD_NEVER_RETURNED"
     models = CreativeModels(drafts=[json.dumps({"prose": sentinel}), RuntimeError(sentinel)])
     outcome = asyncio.run(V2Generator(models)())
     assert outcome.source == "fallback" and models.calls == ["generator", "generator"]
     assert [event.event for event in outcome.trace] == ["rejected", "unavailable"]
     assert sentinel not in caplog.text and sentinel not in outcome.model_dump_json()
+
+
+def test_truncated_architect_gets_one_compact_revision_with_no_partial_draft():
+    premise = DRAFTS[0]
+
+    class TruncatedDraft(ScriptedModel):
+        async def get_response(self, *args, **kwargs):
+            response = await super().get_response(*args, **kwargs)
+            response.usage.output_tokens = MAX_OUTPUT["generator"]
+            response.usage.total_tokens = response.usage.input_tokens + response.usage.output_tokens
+            return response
+
+    first = TruncatedDraft(['{"title":"PRIVATE_TRUNCATED_DRAFT'])
+    second = ScriptedModel([premise.model_dump_json()])
+    models = CreativeModels(critics=[MockDetective(premise)])
+    models.queue["generator"] = iter((first, second))
+
+    def factory(role):
+        model, settings = models(role)
+        settings.max_tokens = MAX_OUTPUT[role]
+        return model, settings
+
+    outcome, run = asyncio.run(V2Generator(factory).generate())
+    assert outcome.source == "generated" and len(run.attempts) == 2
+    assert run.metrics[0].reason == "output_limit"
+    packet = json.loads(second.requests[0][1][0]["content"])
+    assert packet["previous_draft"] is None
+    assert packet["revision_feedback"]["corrections"][0]["category"] == "output_limit"
+    assert "PRIVATE_TRUNCATED_DRAFT" not in json.dumps(packet)
+
+
+def test_second_writer_failure_keeps_compiler_prose_only_after_audit():
+    premise = DRAFTS[0]
+    writers = [ScriptedModel(['{"edits":[{"key":"room:private","text":"Unusable"}]}']) for _ in range(2)]
+    verifier = MockVerifier()
+    models = CreativeModels(drafts=[premise], writers=writers, verifiers=[verifier],
+                            critics=[MockDetective(premise)])
+    outcome, run = asyncio.run(V2Generator(models).generate())
+    assert outcome.source == "generated" and run.attempts[1].fidelity == "pass"
+    assert models.calls == ["generator", "writer", "writer", "verifier", "critic"]
+    passage, = json.loads(verifier.requests[0][1][0]["content"])["passages"]
+    assert passage["source"] == passage["candidate"] == outcome.case.briefing
+    assert [metric.reason for metric in run.metrics if metric.stage == "writer"] == ["overlay_unknown_key"] * 2
+
+
+@pytest.mark.parametrize("failure", ["invalid", "transient"])
+def test_factual_audit_rechecks_same_candidate_after_transport_or_output_failure(failure):
+    premise = DRAFTS[0]
+    bad_reply = "malformed" if failure == "invalid" else APIConnectionError(
+        request=Request("POST", "https://provider.invalid"),
+    )
+    unverified, verifier = ScriptedModel([bad_reply]), MockVerifier()
+    models = CreativeModels(drafts=[premise], verifiers=[unverified, verifier], critics=[MockDetective(premise)])
+    outcome, run = asyncio.run(V2Generator(models).generate())
+    assert outcome.source == "generated" and run.attempts[1].fidelity == "pass"
+    assert run.attempts[0].fidelity == ("invalid_review" if failure == "invalid" else "unavailable")
+    assert models.calls == ["generator", "writer", "verifier", "verifier", "critic"]
+    assert unverified.requests[0][1] == verifier.requests[0][1]
+
+
+def test_writer_retry_cannot_consume_the_factual_audit_window():
+    premise = DRAFTS[0]
+
+    class SlowWriter(ScriptedModel):
+        async def get_response(self, *args, **kwargs):
+            await asyncio.sleep(10)
+
+    verifier = MockVerifier()
+    models = CreativeModels(drafts=[premise], writers=[SlowWriter([])], verifiers=[verifier],
+                            critics=[MockDetective(premise)])
+    outcome, run = asyncio.run(V2Generator(models).generate(deadline_seconds=1.2))
+    assert outcome.source == "generated" and run.attempts[1].fidelity == "pass"
+    assert models.calls == ["generator", "writer", "verifier", "critic"]
+    assert run.metrics[1].reason == "timeout" and run.metrics[1].timeout_boundary == "pipeline_deadline"
+    assert len(verifier.requests) == 1
 
 
 def test_generated_game_starts_clean_and_can_be_solved_via_http():
@@ -355,7 +432,7 @@ def test_writer_overlay_diagnostic_is_specific_and_redacted(change, reason, capl
     premise = DRAFTS[0]
     models = CreativeModels(drafts=[premise], writers=[MockWriter(change), MockWriter()],
                             critics=[MockDetective(premise)])
-    caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
+    caplog.set_level(logging.INFO, logger="pretext_agents.v2_generation")
     outcome, run = asyncio.run(V2Generator(models).generate())
     assert outcome.source == "generated"
     assert run.attempts[0].fidelity == "invalid_overlay"
@@ -417,22 +494,99 @@ def test_generation_audits_a_case_even_when_the_writer_keeps_all_compiler_prose(
     assert passage["key"] == "briefing" and passage["source"] == passage["candidate"]
     assert prompt["architect_fragments"]["object_name"] == premise.object_name
 
-def test_fidelity_rejection_revises_same_writer_input_and_never_reaches_critic():
-    first, _ = DRAFTS
-    writer_a, writer_b = MockWriter(), MockWriter()
-    verifier = MockVerifier("premature_disclosure")
-    models = CreativeModels(drafts=[first], writers=[writer_a, writer_b], verifiers=[verifier, MockVerifier()],
-                            critics=[MockDetective(first)])
+@pytest.mark.parametrize("second_issue", [None, "premature_disclosure"])
+def test_mixed_editorial_findings_recheck_the_retained_set_before_the_critic(second_issue):
+    premise = DRAFTS[0]
+    first = MockVerifier(issues={"briefing": "unsupported_detail", "statement:parcel_account": "uncertain"})
+    second = MockVerifier(second_issue)
+    models = CreativeModels(drafts=[premise], verifiers=[first, second], critics=[MockDetective(premise)])
+    canonical = compile_creative(premise, Random(10))
     outcome, run = asyncio.run(V2Generator(models, rng=Random(10)).generate())
     assert outcome.source == "generated" and len(run.attempts) == 2
-    assert models.calls == ["generator", "writer", "verifier", "writer", "verifier", "critic"]
-    prompts = [json.loads(writer.requests[0][1][0]["content"]) for writer in (writer_a, writer_b)]
-    assert prompts[0]["packets"] == prompts[1]["packets"]
-    assert prompts[1]["revision_feedback"]["edits"][0] == {"key": "briefing", "issue": "premature_disclosure"}
-    review = json.loads(verifier.requests[0][1][0]["content"])
-    assert all(set(pair) == {"key", "source", "candidate"} for pair in review["passages"])
-    assert "culprit" not in review["architect_fragments"]
-    assert "archive_letter" not in json.dumps(review)
+    assert models.calls == ["generator", "writer", "verifier", "verifier", "critic"]
+    assert run.attempts[0].fidelity == "semantic_rejection" and run.attempts[0].logic == "not_run"
+    assert run.attempts[1].fidelity == "pass"
+    initial, recheck = [json.loads(verifier.requests[0][1][0]["content"]) for verifier in (first, second)]
+    assert "culprit" not in initial["architect_fragments"]
+    assert "archive_letter" not in json.dumps(initial)
+    assert all(set(pair) == {"key", "source", "candidate"} for pair in initial["passages"])
+    assert {pair["key"] for pair in recheck["passages"]} == {"evidence:empty_display", "canonical_briefing"}
+    assert run.metrics[2].editorial_findings == {
+        "briefing": "unsupported_detail", "statement:parcel_account": "uncertain",
+    }
+    assert outcome.case.briefing == canonical.briefing
+    assert outcome.case.knowledge == canonical.knowledge
+    actual = indexed(outcome.case.evidence)["empty_display"]
+    expected = indexed(canonical.evidence)["empty_display"]
+    assert (actual == expected) is bool(second_issue)
+    report = run.metrics[3].writer_edits
+    assert (report.accepted, report.discarded) == ((0, 3) if second_issue else (1, 2))
+    if second_issue:
+        assert report.reasons[second_issue] == 1
+    else:
+        assert actual.text == next(pair["candidate"] for pair in recheck["passages"]
+                                   if pair["key"] == "evidence:empty_display")
+
+
+@pytest.mark.parametrize("assembly_issue", [None, "inconsistent"])
+def test_complete_editorial_reversion_keeps_audited_canonical_case(assembly_issue):
+    premise = DRAFTS[0]
+    verifier = MockVerifier(None if assembly_issue else "premature_disclosure", assembly_issue=assembly_issue)
+    models = CreativeModels(drafts=[premise], verifiers=[verifier], critics=[MockDetective(premise)])
+    canonical = compile_creative(premise, Random(10))
+    outcome, run = asyncio.run(V2Generator(models, rng=Random(10)).generate())
+    assert outcome.source == "generated"
+    assert outcome.case.model_dump(exclude={"id"}) == canonical.model_dump(exclude={"id"})
+    assert len(run.attempts) == 1 and run.attempts[0].fidelity == "pass"
+    assert run.metrics[2].writer_edits.accepted == 0
+    assert run.metrics[2].writer_edits.discarded == 3
+    assert run.metrics[2].assembly_issue == assembly_issue
+
+
+@pytest.mark.parametrize("invalid", ["missing_assembly", "missing_baseline", "duplicate_key", "unavailable"])
+def test_generation_cannot_publish_without_complete_verifier_approval(invalid):
+    from evaluation.v2_generation_creative_fixtures import mock_fidelity
+
+    class InvalidReview(ScriptedModel):
+        async def get_response(self, system_instructions, input, *args, **kwargs):
+            rows = json.loads(input[0]["content"])["passages"]
+            if invalid == "unavailable":
+                self.steps.append(APIConnectionError(request=Request("POST", "https://provider.invalid")))
+            else:
+                verdict = mock_fidelity(rows) | {"assembly_issue": None}
+                if invalid == "missing_assembly":
+                    del verdict["assembly_issue"]
+                elif invalid == "missing_baseline":
+                    verdict["findings"].pop()
+                else:
+                    verdict["findings"][-1] = verdict["findings"][0]
+                self.steps.append(json.dumps(verdict))
+            return await super().get_response(system_instructions, input, *args, **kwargs)
+
+    models = CreativeModels(drafts=[DRAFTS[0]], verifiers=[InvalidReview([]), InvalidReview([])])
+    outcome, run = asyncio.run(V2Generator(models).generate())
+    assert outcome.source == "fallback" and len(run.attempts) == 2
+    assert models.calls == ["generator", "writer", "verifier", "verifier"]
+    assert all(attempt.fidelity == ("unavailable" if invalid == "unavailable" else "invalid_review")
+               for attempt in run.attempts)
+
+
+def test_faithful_edits_do_not_make_an_invalid_draft_acceptable():
+    issue = {"field": "decision", "correction": "Connect the ownership decision to the original document."}
+    models = CreativeModels(drafts=DRAFTS, verifiers=[MockVerifier(draft_issue=issue), MockVerifier(draft_issue=issue)])
+    outcome, run = asyncio.run(V2Generator(models).generate())
+    assert outcome.source == "fallback"
+    assert models.calls == ["generator", "writer", "verifier"] * 2
+    assert [attempt.fidelity for attempt in run.attempts] == ["draft_rejected", "draft_rejected"]
+
+
+def test_rejected_canonical_briefing_cannot_be_rescued_by_an_approved_overlay():
+    verifiers = [MockVerifier(issues={"canonical_briefing": "premature_disclosure"}) for _ in DRAFTS]
+    models = CreativeModels(drafts=DRAFTS, verifiers=verifiers)
+    outcome, run = asyncio.run(V2Generator(models).generate())
+    assert outcome.source == "fallback"
+    assert models.calls == ["generator", "writer", "verifier"] * 2
+    assert [attempt.fidelity for attempt in run.attempts] == ["canonical_rejected", "canonical_rejected"]
 
 
 def test_draft_audit_rejection_returns_specific_revision_to_architect():
@@ -475,9 +629,9 @@ def test_pregenerated_outcome_retains_trace_without_requesting_models(tmp_path, 
     assert load_pregenerated(artifact) == outcome
     with pytest.raises(FileExistsError):
         save_pregenerated(artifact, outcome, run)
-    monkeypatch.setenv("ALIBI_V2_PREGENERATED_PATH", str(artifact))
+    monkeypatch.setenv("PRETEXT_V2_PREGENERATED_PATH", str(artifact))
     models = CreativeModels()
-    assert asyncio.run(V2Generator(models)()) == outcome
+    assert asyncio.run(V2Generator(models)()) == outcome.model_copy(update={"replayed": True})
     changed = json.loads(artifact.read_text())
     changed["outcome"]["case"]["briefing"] = "Manually rewritten."
     artifact.write_text(json.dumps(changed))

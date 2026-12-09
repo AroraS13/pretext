@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import {mkdir, readFile, writeFile} from "node:fs/promises";
 import {join} from "node:path";
 
-const base = process.env.ALIBI_UI_URL ?? "http://127.0.0.1:8874";
-const chrome = process.env.ALIBI_CHROME_URL ?? "http://127.0.0.1:9339";
-const screenshots = process.env.ALIBI_SCREENSHOTS;
-const liveMock = process.env.ALIBI_UI_LIVE_MOCK === "1";
+const base = process.env.PRETEXT_UI_URL ?? "http://127.0.0.1:8874";
+const chrome = process.env.PRETEXT_CHROME_URL ?? "http://127.0.0.1:9339";
+const screenshots = process.env.PRETEXT_SCREENSHOTS;
+const liveMock = process.env.PRETEXT_UI_LIVE_MOCK === "1";
 const fixtureDir = "tests/fixtures/v2";
 const walkthrough = JSON.parse(await readFile(join(fixtureDir, "walkthrough.json"), "utf8"));
 const fixtures = JSON.parse(await readFile(join(fixtureDir, "public_views.json"), "utf8"));
@@ -105,7 +105,7 @@ async function screenshot(name, section = false) {
   await cdp("Page.bringToFront");
   await ui(async section => {
     await Promise.all([...document.images].map(image => image.decode().catch(() => {})));
-    if (section) document.querySelector(".alibi-case").scrollIntoView();
+    if (section) document.querySelector(".pretext-case").scrollIntoView();
     else window.scrollTo(0, 0);
   }, section);
   const {data} = await cdp("Page.captureScreenshot", {format: "jpeg", quality: 85, captureBeyondViewport: false});
@@ -146,41 +146,65 @@ async function question(text) {
   }, text);
 }
 
+async function explicitPresentation() {
+  await click("#start");
+  for (const id of ["replica_invoice", "opening_plate"]) {
+    await click("#prop_" + id);
+    await click("#ac-examine");
+  }
+  await click("#tab-interview");
+  await click("#vi-pick-curator");
+  await question("Who commissioned the glass replica?");
+  await chooseReferences(["replica_invoice"], ".vi-interview-form");
+  await press("Ask without references");
+  assert.deepEqual(await ui(() => writes.at(-1).body.presented_evidence_ids), []);
+  assert.deepEqual(await ui(() => latestView.claims), []);
+  await question("Who commissioned the glass replica?");
+  await chooseReferences(["opening_plate"], ".vi-interview-form");
+  await press("Confront with selected references");
+  assert.deepEqual(await ui(() => latestView.claims), []);
+  await question("Who had access to the replica?");
+  await chooseReferences(["replica_invoice"], ".vi-interview-form");
+  await press("Confront with selected references");
+  assert.deepEqual(await ui(() => writes.at(-1).body.presented_evidence_ids), ["replica_invoice"]);
+  assert.deepEqual(await ui(() => latestView.claims.map(claim => claim.id)), ["curator_copy"]);
+}
+
 async function interviewFailures() {
   const timeout = "Could you tell me what you did for the Lorn Estate?";
   await click("#tab-interview");
   await click("#vi-pick-butler");
   await question("Did you steal the ruby?");
-  await press("Ask question");
-  assert.equal(await read(".vi-status"), "Canonical response recorded.");
-  assert.equal(await read(".vi-dialogue .vi-mode"), "Canonical response");
+  await press("Ask without references");
+  assert.equal(await read(".vi-status"), "Scripted recovery recorded. Send the question again to retry the live reply.");
+  assert.equal(await read(".vi-dialogue .vi-mode"), "Scripted recovery");
   assert.equal(await ui(() => writes.at(-1).status), 200);
   assert.equal(await read(".vi-transcript summary"), "Interview record (1)");
   assert.doesNotMatch(await read("#panel"), /Yes, I stole the ruby/);
-  assert.equal(await ui(() => document.querySelector("#vi-question").value), "");
+  assert.equal(await ui(() => document.querySelector("#vi-question").value), "Did you steal the ruby?");
   await question(timeout);
-  await press("Ask question");
+  await press("Ask without references");
   assert.equal(await ui(() => writes.at(-1).status), 200);
-  assert.equal(await read(".vi-status"), "Canonical response recorded.");
-  assert.equal(await read(".vi-dialogue .vi-mode"), "Canonical response");
+  assert.equal(await read(".vi-status"), "Scripted recovery recorded. Send the question again to retry the live reply.");
+  assert.equal(await read(".vi-dialogue .vi-mode"), "Scripted recovery");
   assert.equal(await read(".vi-transcript summary"), "Interview record (2)");
   assert.deepEqual(await ui(() => latestView.history.at(-1).claim_ids), []);
-  assert.doesNotMatch(await read(".vi-room"), /I drove guests to the landing/);
+  assert.match(await read(".vi-room"), /I’m Martin Fenn, the butler here at Lorn/);
   assert.equal(await ui(async () => {
     const response = await realFetch("/api/v2/sessions/activity/session", {
       headers: {"X-Alibi-Activity-Session": latestView.session_id},
     });
     const {events} = await response.json();
-    return events.some(event => event.stage === "wording_verifier" && event.status === "timeout" &&
+    return events.some(event => event.stage === "suspect" && event.status === "timeout" &&
       event.kind === "mock" && event.details?.timeout_at === "provider");
   }), true);
-  assert.equal(await ui(() => document.querySelector("#vi-question").value), "");
-  await question(timeout);
-  await press("Ask question");
+  assert.equal(await ui(() => document.querySelector("#vi-question").value), timeout);
+  await press("Ask without references");
   assert.equal(await ui(() => writes.at(-1).status), 200);
   assert.match(await read(".vi-room"), /I drove guests to the landing/);
   assert.equal(await read(".vi-transcript summary"), "Interview record (3)");
-  assert.equal(await read(".vi-dialogue .vi-mode"), undefined);
+  assert.equal(await read(".vi-dialogue .vi-mode"), "Unverified dialogue");
+  assert.equal(await ui(() => latestView.history.at(-1).provenance), "generated_unverified");
   await click("#vi-pick-curator");
   assert.equal(await read(".vi-transcript summary"), "Interview record (0)");
   await click("#vi-pick-butler");
@@ -244,11 +268,13 @@ async function play({wrong = false, mobile = false} = {}) {
   assert.equal(await ui(() => document.querySelector("#case-choice").value), "reference");
   assert.equal(await ui(() => document.querySelector("#case-choice option:checked").textContent),
     "The Queen's Fare · authored investigation");
+  await explicitPresentation();
+  await ui(() => { writes.length = 0; });
   await click("#start");
   await until("#ac-room-title");
-  await until("link#alibi-case-styles");
+  await until("link#pretext-case-styles");
   await ui(async () => {
-    const styles = document.querySelector("#alibi-case-styles");
+    const styles = document.querySelector("#pretext-case-styles");
     if (styles.sheet) return;
     await new Promise(resolve => styles.addEventListener("load", resolve, {once: true}));
   });
@@ -360,7 +386,7 @@ async function play({wrong = false, mobile = false} = {}) {
       await question(body.question);
       const refs = [...body.presented_evidence_ids, ...body.presented_claim_ids];
       await chooseReferences(refs, ".vi-interview-form");
-      await press(refs.length ? "Confront with selected references" : "Ask question");
+      await press(refs.length ? "Confront with selected references" : "Ask without references");
       assert.match(await read("#notice"), /recorded|challenge/);
       assert.equal(await ui(() => document.querySelectorAll(".vi-turn").length), previousTurns + 1);
       assert.equal(await read(".vi-turn:last-child .vi-questioned"), body.question);
@@ -492,8 +518,12 @@ async function publicFixture() {
   snapshot.methods = [{id: "estate_method", label: "Exchanged the parcel"}];
   snapshot.motives = [{id: "estate_motive", label: "Conceal an inheritance"}];
   snapshot.claims[0].superseded = true;
+  await ui(snapshot => { fixture = {...snapshot, session_id: "ui-fixture-replay", replayed: true}; }, snapshot);
+  await click("#start");
+  assert.match(await read("#investigation"), /Factually verified case replay/);
   await ui(snapshot => { fixture = snapshot; }, snapshot);
   await click("#start");
+  assert.match(await read("#investigation"), /Live generation/);
   assert.equal(await read("#ac-room-title"), "Winter salon");
   assert.equal(await ui(() => document.querySelectorAll(".ac-hotspot, .ac-other-props button").length), 7);
   await click("#generated_prop_6");
@@ -566,7 +596,7 @@ try {
   `});
   await play();
   console.log("Desktop: reference walkthrough, interviews, NPC deferral and defense, both locks, casebook, incomplete proof, correct closure and new sample");
-  if (liveMock) console.log("Mocked character SDK: unsupported wording rejected, timeout recovered, repeat question verified, histories isolated");
+  if (liveMock) console.log("Mocked character SDK: unauthorized selection rejected, timeout recovered, unverified reply labeled, histories isolated");
   await play({wrong: true, mobile: true});
   console.log("Mobile: reference walkthrough, interviews, personal alibi and challenge, both locks, casebook, wrong closure and new sample");
   await publicFixture();

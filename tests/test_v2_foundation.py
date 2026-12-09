@@ -7,15 +7,15 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from alibi.v2 import routes
-from alibi.v2.contracts import (
+from pretext.v2 import routes
+from pretext.v2.contracts import (
     AccusationRequest, Casebook, DialogueSegment, DirectorDecision, EventResponseRequest, Gate, GenerationOutcome,
     InterrogateRequest, SuspectDecision, UnlockRequest,
 )
-from alibi.v2.demo import scripted_suspect
-from alibi.v2.engine import GameError, SessionStore
-from alibi.v2.reference import _reference_facts, reference_case
-from alibi.v2.validation import combination, hypotheses, reachable, validate_case
+from pretext.v2.demo import scripted_suspect
+from pretext.v2.engine import GameError, SessionStore
+from pretext.v2.reference import _reference_facts, reference_case
+from pretext.v2.validation import combination, hypotheses, reachable, validate_case
 from app import app
 
 SOLUTION = ("butler", "tray_exchange", "block_handover")
@@ -313,7 +313,7 @@ def test_timeout_and_invalid_injected_runtimes_are_safe(monkeypatch, caplog):
     async def generator():
         raise RuntimeError("private exception")
 
-    monkeypatch.setattr(routes, "DIRECTOR_TIMEOUT", 0.001)
+    monkeypatch.setattr(routes, "DIRECTOR_STAGE_SECONDS", 0.001)
     test_app = FastAPI()
     test_app.include_router(routes.create_router(SessionStore(), director=director,
                                                  suspect=suspect, generator=generator))

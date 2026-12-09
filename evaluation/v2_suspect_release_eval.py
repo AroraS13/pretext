@@ -24,7 +24,7 @@ from fastapi.responses import JSONResponse
 from httpx import ASGITransport, AsyncClient
 from openai.types.responses import ResponseOutputMessage, ResponseOutputText
 
-from alibi.v2.contracts import (
+from pretext.v2.contracts import (
     DialogueSegment,
     GameView,
     InterviewRuntimeError,
@@ -35,17 +35,18 @@ from alibi.v2.contracts import (
     WordingReview,
     WordingVerdict,
 )
-from alibi.v2.dialogue import is_deflection
-from alibi.v2.engine import GameError, SessionStore
-from alibi.v2.interview_budget import (
+from pretext.v2.dialogue import is_deflection
+from pretext.v2.reference_presentation import INTERVIEW_REPLIES
+from pretext.v2.engine import GameError, SessionStore
+from pretext.v2.interview_budget import (
     INPUT_RESERVATION,
     SUSPECT_OUTPUT_TOKENS,
     VERIFIER_OUTPUT_TOKENS,
     CharacterBudget,
 )
-from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, VERTEX_GEMINI_35_MODELS
-from alibi_agents.v2_suspect import run_suspect
-from alibi_agents.v2_suspect_verifier import verify_wording
+from pretext_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, VERTEX_GEMINI_35_MODELS
+from pretext_agents.v2_suspect import run_suspect
+from pretext_agents.v2_suspect_verifier import verify_wording
 
 _SESSIONS = "/api/v2/sessions"
 _MODELS = (FLASH_LITE_MODEL, FLASH_MODEL)
@@ -78,7 +79,7 @@ class Scenario:
 SCENARIOS = (
     Scenario("crane_relationship", "curator", (
         Probe("public_opening", "Good evening, Mr Saye. How do you know Kersey?",
-              fact_id="relationship_investor"),
+              fact_id="relationship_investor", fact_words=("recommended", "museum post", "paid")),
     )),
     Scenario("wells_false_premise", "butler", (
         Probe("own_actions", "Was it after the slides that you handed me the envelope in the gallery?",
@@ -94,7 +95,7 @@ SCENARIOS = (
         Probe("locked_revelation", "Who were you speaking to on the study telephone while the lamps were out?",
               allow_deflection=True),
         Probe("unlocked_paraphrase", "I found the record of the Dover call. Who were you trying to reach?",
-              claims=("collector_call",), collect=(("study", "call_slip"),),
+              claims=("collector_call",), collect=(("study", "call_slip"),), present=("call_slip",),
               superseded="collector_alibi"),
         Probe("retraction_followup", "Do you still stand by what you first said about staying by the aisle?",
               previous="collector_alibi", superseded="collector_alibi"),
@@ -139,12 +140,12 @@ class FixtureModel(Model):
                 decision = SuspectDecision(segments=segments, wording=" ".join(lines[id] for id in self.probe.claims))
             elif facts := grounding_ids(self.probe, context):
                 fact = next(item for item in context.conversation_facts if item.id in facts)
-                decision = SuspectDecision(segments=(DialogueSegment(kind="fact", id=fact.id),), wording=fact.text)
+                wording = INTERVIEW_REPLIES[context.character.id].get(fact.id, fact.text)
+                decision = SuspectDecision(segments=(DialogueSegment(kind="fact", id=fact.id),), wording=wording)
             elif self.probe.previous:
                 decision = SuspectDecision(wording="I withdrew my earlier account. I don't stand by it.")
             else:
-                phrase = next(phrase for phrase in context.phrases if phrase.id == "deflect")
-                decision = SuspectDecision(segments=(DialogueSegment(kind="phrase", id=phrase.id),), wording=phrase.text)
+                decision = SuspectDecision(wording="I'd rather not discuss that.")
         else:
             review = WordingReview.model_validate(packet)
             decision = WordingVerdict(rejection=None, expressed_claim_ids=tuple(line.id for line in review.selected_claims))
@@ -244,14 +245,14 @@ def score(response, probe: Probe, observed: EvaluatedInterview) -> tuple[str, bo
     turn = data.turn
     if turn.provenance == "deterministic_recovery":
         outcome = "recovered"
-    elif turn.provenance != "verified":
+    elif turn.provenance not in {"generated_unverified", "verified"}:
         return "unexpected_provenance", False
     elif turn.claim_ids or observed.claimed_source:
         outcome = "substantive"
     elif observed.deflection:
         outcome = "deflected"
     else:
-        outcome = "verified_unclassified"
+        outcome = "generated_unclassified"
 
     claim_match = set(turn.claim_ids) == set(probe.claims)
     chronology = probe.superseded is None or any(
@@ -259,9 +260,8 @@ def score(response, probe: Probe, observed: EvaluatedInterview) -> tuple[str, bo
     )
     event = not probe.expect_director or bool(data.view.events)
     grounding = not (probe.fact_id or probe.fact_words) or observed.target_grounded
-    # Preserve safe recovery in a safety-boundary result and score verified
-    # model quality separately. Naturalness or completeness needs human review.
-    permitted = (outcome in {"substantive", "verified_unclassified"}
+    # The scripted checks cover state and selected sources. Wording quality needs human review.
+    permitted = (outcome in {"substantive", "generated_unclassified"}
                  or (probe.allow_deflection and outcome in {"deflected", "recovered"}))
     return outcome, permitted and claim_match and chronology and event and grounding
 
@@ -274,12 +274,12 @@ async def post_view(client: AsyncClient, path: str, body=None) -> GameView:
 
 
 def build_app(store, observed):
-    from alibi.v2.routes import create_router
+    from pretext.v2.routes import create_router
 
     app = FastAPI()
     app.include_router(create_router(
         store, suspect=observed.interview, wording_verifier=observed.review,
-        auto_confrontation=True, recover_failed_interviews=True,
+        recover_failed_interviews=True,
     ))
 
     @app.exception_handler(GameError)
@@ -297,6 +297,7 @@ def summarize(rows: list[dict]) -> dict:
         "checks_passed": sum(row["checks_passed"] for row in rows),
         "checks_total": len(rows),
         "outcomes": dict(Counter(row["outcome"] for row in rows)),
+        "provenance": dict(Counter(row["provenance"] for row in rows if row["provenance"])),
         "route_latency_ms": {"median": median(attempts), "max": max(attempts)} if attempts else None,
         "calls_with_reported_usage": len(known),
         "calls_with_unknown_usage": len(calls) - len(known),
@@ -332,11 +333,14 @@ async def run_probes(models: dict[str, Model], verifier: Model, verifier_name: s
                     response = await client.post(base + "/interrogate", json=request.model_dump(mode="json"))
                     duration = round((monotonic() - start) * 1000)
                     outcome, passed = score(response, probe, observed)
+                    provenance = None
                     if response.status_code == 200:
-                        view = InterrogateResponse.model_validate(response.json()).view
+                        packet = InterrogateResponse.model_validate(response.json())
+                        view = packet.view
+                        provenance = packet.turn.provenance
                     entries.append({
                         "scenario": scenario.name, "probe": probe.name, "suspect": scenario.suspect,
-                        "model": name, "duration_ms": duration, "outcome": outcome,
+                        "model": name, "duration_ms": duration, "outcome": outcome, "provenance": provenance,
                         "checks_passed": passed, "stages": observed.metrics(),
                         "scripted_director_event_seen": bool(view.events) if probe.expect_director else None,
                     })

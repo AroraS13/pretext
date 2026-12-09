@@ -42,7 +42,7 @@ async function request(path, body = {}, launch = null, {onError} = {}) {
   start.disabled = choice.disabled = true;
   if (launch) launcher.setAttribute("aria-busy", "true");
   if (generating) start.textContent = "Generating…";
-  notice.textContent = generating ? "Generating and checking an experimental mystery…" :
+  notice.textContent = generating ? "Generating and checking a mystery. Follow progress in Agent View." :
     replaying ? "Loading the factually verified case replay…" : launch ? "Opening the case…" : "Working…";
   activity.working(true);
   try {
@@ -77,7 +77,7 @@ async function request(path, body = {}, launch = null, {onError} = {}) {
     if (newSession) {
       tab = "explore";
       offlineSample = launch?.startsWith("offline/") ?? false;
-      generatedReplay = launch === "replay" && next.source === "generated";
+      generatedReplay = next.replayed === true;
     }
     view = next;
     showSessionActivity();
@@ -90,7 +90,7 @@ async function request(path, body = {}, launch = null, {onError} = {}) {
       notice.textContent = `The advisory critic check ${status}. The factually verified case is ready to play.`;
     } else {
       notice.textContent = data.hint || (newEvent ? "A guest has raised a challenge. Open Interview to respond." :
-        data.turn?.provenance === "deterministic_recovery" ? "Canonical response recorded." :
+        data.turn?.provenance === "deterministic_recovery" ? "Scripted recovery recorded." :
         data.turn ? "Interview recorded." : "");
     }
     render();

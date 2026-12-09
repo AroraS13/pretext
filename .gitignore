@@ -11,3 +11,7 @@ __pycache__/
 course-reference/
 .worktrees/
 evaluation/results/local/
+*.log
+case.json
+accepted-case.json
+checkpoint.json

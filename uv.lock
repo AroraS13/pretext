@@ -214,7 +214,7 @@ wheels = [
 ]
 
 [[package]]
-name = "alibi"
+name = "pretext"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [

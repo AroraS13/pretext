@@ -6,7 +6,7 @@ The quality target describes what a human reviewer should see in a good reply.
 """
 from dataclasses import dataclass
 
-from alibi.v2.contracts import (
+from pretext.v2.contracts import (
     Character, ClaimLine, PublicClaim, PublicEvidence, WordingRejection, WordingReview, WordingVerifier,
 )
 

@@ -8,18 +8,18 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 
-from alibi.v2 import playtest
-from alibi.v2.activity_routes import LAUNCH_HEADER, SESSION_HEADER
-from alibi.v2.agent_activity import ActivityStore, Stage, Status, mark
-from alibi.v2.contracts import Theory
-from alibi.v2.engine import SessionStore
-from alibi.v2.routes import create_router
-from alibi_agents.v2_director import run_director
-from alibi_agents.v2_generation import V2Generator, save_pregenerated
-from alibi_agents.v2_suspect import run_suspect
-from alibi_agents.v2_suspect_verifier import verify_wording
+from pretext.v2 import playtest
+from pretext.v2.activity_routes import LAUNCH_HEADER, SESSION_HEADER
+from pretext.v2.agent_activity import ActivityStore, Stage, Status, mark
+from pretext.v2.contracts import Theory
+from pretext.v2.engine import SessionStore
+from pretext.v2.routes import create_router
+from pretext_agents.v2_director import run_director
+from pretext_agents.v2_generation import V2Generator, save_pregenerated
+from pretext_agents.v2_suspect import run_suspect
+from pretext_agents.v2_suspect_verifier import verify_wording
 from evaluation.generation_fake import ScriptedModel
-from evaluation.v2_generation_creative_fixtures import CreativeModels, DRAFTS, MockDetective
+from evaluation.v2_generation_creative_fixtures import CreativeModels, DRAFTS, MockDetective, MockVerifier
 from evaluation.v2_suspect_offline import OfflineModel
 
 SESSIONS = "/api/v2/sessions"
@@ -45,12 +45,11 @@ def test_interview_visible_while_running_and_isolated_between_concurrent_cases()
             await release.wait()
             return reply
 
+        invalid = reply | {"segments": [{"kind": "claim", "id": "invented"}]}
+        verifier = OfflineModel()
         app = app_with(create_router(
-            SessionStore(), suspect=partial(run_suspect, model=OfflineModel(slow_response, reply)),
-            wording_verifier=partial(verify_wording, model=OfflineModel(
-                {"invalid": True},
-                {"expressed_claim_ids": [], "rejection": "false_admission"},
-            )),
+            SessionStore(), suspect=partial(run_suspect, model=OfflineModel(slow_response, invalid)),
+            wording_verifier=partial(verify_wording, model=verifier),
         ))
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             first, second = [(await client.post(SESSIONS)).json()["session_id"] for _ in range(2)]
@@ -94,13 +93,12 @@ def test_interview_visible_while_running_and_isolated_between_concurrent_cases()
             assert events[0]["usage"] == {"requests": 1, "input_tokens": 30, "output_tokens": 10}
             assert set(events[0]) == {"seq", "id", "request_id", "stage", "kind", "status", "model",
                                       "started_at_ms", "ended_at_ms", "elapsed_ms", "historical_status", "usage", "details"}
-            assert [(row["stage"], row["status"]) for row in events[-5:]] == [
-                ("wording_verifier", "running"), ("wording_verifier", "completed"),
-                ("verify_wording_result", "rejected"), ("check_reply", "rejected"),
-                ("recover_reply", "recovered"),
+            assert [(row["stage"], row["status"]) for row in events] == [
+                ("suspect", "completed"), ("check_reply", "running"),
+                ("check_reply", "completed"), ("record_interview", "completed"),
             ]
-            assert events[-1]["kind"] == "recovery" and events[-1]["usage"] is None
-            assert events[-1]["details"]["reason"] == "false_admission"
+            assert result.json()["turn"]["provenance"] == "generated_unverified"
+            assert not verifier.calls
             other_feed = (await client.get(SESSION_FEED, headers={SESSION_HEADER: second})).json()
             assert other_feed["stream"] != packet["stream"]
             assert {row["request_id"] for row in other_feed["events"]}.isdisjoint({event["request_id"]})
@@ -128,7 +126,7 @@ def test_generation_launch_keeps_verified_case_after_advisory_timeout(monkeypatc
                 model = DelayedArchitect([premise.model_dump_json()])
             return model, settings
 
-        monkeypatch.delenv("ALIBI_V2_PREGENERATED_PATH", raising=False)
+        monkeypatch.delenv("PRETEXT_V2_PREGENERATED_PATH", raising=False)
         monkeypatch.setattr(playtest, "V2Generator", lambda: V2Generator(factory))
         app = app_with(playtest.playtest_router(SessionStore(), live_generation=True))
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -177,7 +175,7 @@ def test_accepted_replay_has_only_historical_provenance_and_scripted_gameplay(tm
     accepted, run = asyncio.run(V2Generator(CreativeModels(drafts=[premise], critics=[MockDetective(premise)])).generate())
     path = tmp_path / "accepted.json"
     save_pregenerated(path, accepted, run)
-    monkeypatch.setenv("ALIBI_V2_PREGENERATED_PATH", str(path))
+    monkeypatch.setenv("PRETEXT_V2_PREGENERATED_PATH", str(path))
 
     def unexpected_call(role):
         raise AssertionError("The replay must not select a model")
@@ -187,7 +185,7 @@ def test_accepted_replay_has_only_historical_provenance_and_scripted_gameplay(tm
     view = client.post(f"{SESSIONS}/generated").json()
     packet = client.get(SESSION_FEED, headers={SESSION_HEADER: view["session_id"]}).json()
     stages = [row for row in packet["events"] if row["kind"] != "deterministic"]
-    assert len(stages) == len(accepted.trace) and view["source"] == "generated"
+    assert len(stages) == len(accepted.trace) and view["source"] == "generated" and view["replayed"]
     assert {(row["kind"], row["status"]) for row in stages} == {("replay", "replay")}
     assert stages[-1]["stage"] == "critic_replay" and stages[-1]["historical_status"] == "completed"
     assert all(row["started_at_ms"] is row["ended_at_ms"] is row["model"] is None for row in stages)
@@ -254,7 +252,7 @@ def test_activity_labels_timeout_and_real_canonical_recovery():
     provider_body = "private Vertex timeout response"
     app = app_with(create_router(
         SessionStore(),
-        suspect=partial(run_suspect, model=OfflineModel(TimeoutError(provider_body))),
+        suspect=partial(run_suspect, model=OfflineModel(TimeoutError(provider_body), TimeoutError(provider_body))),
         wording_verifier=partial(verify_wording, model=OfflineModel()),
         recover_failed_interviews=True,
     ))
@@ -329,8 +327,9 @@ def test_recording_joins_only_to_public_testimony_and_counts_actual_inputs():
 def test_advisory_mismatch_and_real_critic_tool_results_are_safe(monkeypatch):
     premise = DRAFTS[0]
     wrong = Theory(suspect_id=premise.culprit, method_id="glass_lid", motive_id="prevent_comparison")
-    models = CreativeModels(drafts=[premise], critics=[MockDetective(premise, theory=wrong)])
-    monkeypatch.delenv("ALIBI_V2_PREGENERATED_PATH", raising=False)
+    models = CreativeModels(drafts=[premise], verifiers=[MockVerifier("unsupported_detail")],
+                            critics=[MockDetective(premise, theory=wrong)])
+    monkeypatch.delenv("PRETEXT_V2_PREGENERATED_PATH", raising=False)
     monkeypatch.setattr(playtest, "V2Generator", lambda: V2Generator(models))
     client = TestClient(app_with(playtest.playtest_router(SessionStore(), live_generation=True)))
     view = client.post(f"{SESSIONS}/generated").json()
@@ -341,6 +340,8 @@ def test_advisory_mismatch_and_real_critic_tool_results_are_safe(monkeypatch):
     ))
     events = response.json()["events"]
     assert [row["details"]["attempt"] for row in events if row["stage"] == "generation_attempt"] == [1]
+    disposition, = [row["details"] for row in events if row["stage"] == "fidelity_validation"]
+    assert disposition == {"attempt": 1, "edits_accepted": 0, "edits_discarded": 3}
     check, = [row for row in events if row["stage"] == "critic_validation"]
     assert check["status"] == "rejected" and check["details"]["reason"] == "critic_mismatch"
     completed = {(row["stage"], row.get("details", {}).get("attempt")) for row in events if row["status"] == "completed"}

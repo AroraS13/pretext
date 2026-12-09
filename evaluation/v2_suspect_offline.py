@@ -12,7 +12,7 @@ from agents import Model, ModelResponse
 from agents.usage import Usage
 from openai.types.responses import ResponseOutputMessage, ResponseOutputText
 
-from alibi_agents.v2_suspect_verifier import verify_wording
+from pretext_agents.v2_suspect_verifier import verify_wording
 from evaluation.v2_suspect_gold import GOLD_REVIEWS, score_verifier
 
 

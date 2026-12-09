@@ -3,26 +3,28 @@ import asyncio
 import json
 import re
 from functools import partial
+from time import monotonic
 from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Request, Response
+from openai import APIConnectionError, APIStatusError
 
-from alibi.v2.contracts import (
+from pretext.v2.contracts import (
     DirectorContext, DirectorOption, InterviewRuntimeError, InterrogateRequest, PublicClaim, WordingVerdict,
 )
-from alibi.v2.engine import GameError, SessionStore
-from alibi.v2.interview_budget import CharacterBudget, INPUT_RESERVATION
-from alibi.v2.interview_limits import InterviewDeadlines
-from alibi.v2.reference import reference_case
-from alibi.v2.routes import create_router
-from alibi_agents import v2_director
-from alibi_agents.v2_director import run_director
-from alibi_agents.v2_suspect import run_suspect
-from alibi_agents.v2_suspect_verifier import verify_wording
+from pretext.v2.engine import GameError, SessionStore
+from pretext.v2.interview_budget import CharacterBudget, INPUT_RESERVATION
+from pretext.v2.interview_limits import InterviewDeadlines
+from pretext.v2.reference import reference_case
+from pretext.v2.routes import create_router
+from pretext_agents import v2_director
+from pretext_agents.v2_director import run_director
+from pretext_agents.v2_suspect import run_suspect
+from pretext_agents.v2_suspect_verifier import verify_wording
 from evaluation.v2_suspect_gold import GOLD_REVIEWS, score_verifier
 from evaluation.v2_suspect_offline import OfflineModel
 from vertex_mock import vertex_http
@@ -36,11 +38,12 @@ def propose(wording, *claims, attitude="neutral"):
     }
 
 
-def verdict(*claims, rejection=None):
-    return WordingVerdict(rejection=rejection, expressed_claim_ids=claims).model_dump(mode="json")
+def verdict(*claims, rejection=None, answers_question=True):
+    return WordingVerdict(rejection=rejection, expressed_claim_ids=claims,
+                          answers_question=answers_question).model_dump(mode="json")
 
 
-def api(suspect=None, verifier=None, director=None, *, store=None, auto_confrontation=False, deadlines=None, recover=False):
+def api(suspect=None, verifier=None, director=None, *, store=None, deadlines=None, recover=False):
     store = store if store is not None else SessionStore()
     test_app = FastAPI()
     adapters = {}
@@ -50,7 +53,7 @@ def api(suspect=None, verifier=None, director=None, *, store=None, auto_confront
         adapters["wording_verifier"] = partial(verify_wording, model=verifier)
     if director is not None:
         adapters["director"] = partial(run_director, model=director)
-    test_app.include_router(create_router(store, auto_confrontation=auto_confrontation,
+    test_app.include_router(create_router(store,
                                           interview_deadlines=deadlines, recover_failed_interviews=recover,
                                           **adapters))
 
@@ -79,15 +82,152 @@ def discover(client, base, prop):
     return response.json()
 
 
+def provider_status(status, message="PRIVATE_PROVIDER_PAYLOAD"):
+    response = Response(status, request=Request("POST", "https://provider.invalid"))
+    return APIStatusError(message, response=response, body={"message": message})
+
+
+@pytest.mark.parametrize("mode", ["verified", "suspect_failure", "verifier_failure"])
+def test_replica_disclosure_requires_the_invoice_and_can_then_be_recalled(mode, caplog):
+    copy = next(claim.text for claim in reference_case().knowledge[0].claims if claim.id == "curator_copy")
+    neutral = propose("I didn't order a copy.")
+    proposals = [neutral] * 3 + [propose(copy, "curator_copy")] * 2
+    suspect = OfflineModel(*(proposals if mode != "suspect_failure" else [provider_status(503) for _ in proposals]))
+    checks = [verdict("curator_copy")] * 2
+    verifier = OfflineModel(*(checks if mode != "verifier_failure" else [provider_status(503) for _ in checks]))
+    client = api(suspect, verifier, recover=True)
+    base = start(client)
+
+    def ask(question, *evidence):
+        response = interview(client, base, question, suspect_id="curator", evidence=evidence)
+        assert response.status_code == 200, response.text
+        envelope = response.json()
+        if mode == "suspect_failure" or (mode == "verifier_failure" and envelope["turn"]["claim_ids"]):
+            expected = "deterministic_recovery"
+        else:
+            expected = "verified" if envelope["turn"]["claim_ids"] else "generated_unverified"
+        assert envelope["turn"]["provenance"] == expected
+        return envelope
+
+    question = "Who commissioned the glass replica?"
+    assert ask(question)["view"]["claims"] == []
+    discover(client, base, "prop_replica_invoice")
+    assert ask(question)["view"]["claims"] == []
+    discover(client, base, "prop_opening_plate")
+    assert ask(question, "opening_plate")["view"]["claims"] == []
+    disclosed = ask("Who had access to the replica?", "replica_invoice")
+    assert disclosed["turn"]["reply"] == copy
+    assert disclosed["turn"]["claim_ids"] == ["curator_copy"]
+    recalled = ask("What can you tell me about the replica?")
+    assert recalled["turn"]["claim_ids"] == ["curator_copy"]
+    assert recalled["view"]["claims"] == disclosed["view"]["claims"]
+    assert len(suspect.calls) == 5 and len(verifier.calls) == (0 if mode == "suspect_failure" else 2)
+    if verifier.calls:
+        assert verifier.calls[0][0]["prior_replies"][-1] == neutral["wording"]
+    assert all("curator_copy" not in {line["id"] for line in packet["allowed_claims"]}
+               for packet, *_ in suspect.calls[:3])
+    assert "PRIVATE_PROVIDER_PAYLOAD" not in caplog.text
+
+
+@pytest.mark.parametrize(("outcome", "suspect_calls", "verifier_calls"), [
+    ("verified", 1, 1), ("duplicate_ids", 1, 1), ("verifier_timeout", 1, 2),
+    ("verifier_guardrail", 1, 1), ("rejected_relevant", 1, 1), ("rejected_off_topic", 1, 1),
+    ("off_topic_without_code", 1, 1), ("suspect_timeout", 2, 0), ("unauthorized_claim", 1, 0),
+    ("irrelevant_claim", 1, 0), ("no_claim", 1, 0),
+])
+def test_unscripted_invoice_confrontation_is_voiced_with_canonical_fallback(outcome, suspect_calls, verifier_calls):
+    copy = next(claim.text for claim in reference_case().knowledge[0].claims if claim.id == "curator_copy")
+    voiced = "The invoice is mine. I wanted a copy for photographs, and I left it behind the screen."
+    timeout = TimeoutError("PRIVATE_PROVIDER_DATA")
+    proposals = {
+        "suspect_timeout": [timeout, timeout],
+        "unauthorized_claim": [propose("I can explain.", "curator_voss")],
+        "irrelevant_claim": [propose("I was by the gallery screen.", "curator_alibi")],
+        "no_claim": [propose("Which part do you mean?")],
+        "rejected_off_topic": [propose("I never commissioned the replica.", "curator_copy")],
+    }
+    verdicts = {
+        "duplicate_ids": [verdict("curator_copy", "curator_copy")],
+        "verifier_timeout": [timeout, timeout],
+        "verifier_guardrail": [verdict("curator_alibi")],
+        "rejected_relevant": [verdict(rejection="unsupported_assertion")],
+        "rejected_off_topic": [verdict(rejection="contradiction", answers_question=False)],
+        "off_topic_without_code": [verdict(answers_question=False)],
+    }
+    suspect = OfflineModel(*proposals.get(outcome, [propose(voiced, "curator_copy")]))
+    verifier = OfflineModel(*(verdicts.get(outcome, [verdict("curator_copy")]) if verifier_calls else []))
+    client = api(suspect, verifier, recover=True)
+    base = start(client)
+    discover(client, base, "prop_replica_invoice")
+    response = interview(client, base, "What about this jewelers invoice slip, that clearly shows you commissioned a replica?",
+                         suspect_id="curator", evidence=("replica_invoice",))
+    assert response.status_code == 200, response.text
+    turn, claims = response.json()["turn"], response.json()["view"]["claims"]
+    assert len(suspect.calls) == suspect_calls and len(verifier.calls) == verifier_calls
+    if outcome in {"verified", "duplicate_ids"}:
+        assert turn["provenance"] == "verified" and turn["reply"] == voiced
+    else:
+        assert turn["provenance"] == "deterministic_recovery" and turn["reply"] == copy
+    assert turn["claim_ids"] == ["curator_copy"] and [claim["text"] for claim in claims] == [copy]
+    assert voiced not in str(claims)
+
+
+@pytest.mark.parametrize(("question", "raw", "expected"), [
+    ("Who are you?", "He authenticated the ruby and wrote the sale catalogue. Kersey paid for his first museum post.",
+     "I’m Edwin Saye. I authenticated the ruby and wrote the catalogue for tonight’s sale."),
+    ("How do you know Kersey?", "His recommendation opened doors for you. Lately he has expected more in return.",
+     "Kersey recommended me for my first museum post and paid for it."),
+])
+def test_raw_profile_copy_cannot_be_spoken_even_if_the_model_repeats_it(question, raw, expected):
+    suspect = OfflineModel(propose(raw), TimeoutError("PRIVATE_TRANSPORT"))
+    verifier = OfflineModel()
+    client = api(suspect, verifier, recover=True)
+    base = start(client)
+    for _ in range(2):
+        response = interview(client, base, question, suspect_id="curator")
+        turn = response.json()["turn"]
+        assert turn["reply"] == expected and turn["provenance"] == "deterministic_recovery"
+        assert response.json()["view"]["claims"] == []
+    assert not verifier.calls
+
+
+@pytest.mark.parametrize(("error", "category"), [
+    (provider_status(401), "provider_authentication"),
+    (provider_status(429), "provider_rate_limit"),
+    (provider_status(503), "provider_service_unavailable"),
+    (provider_status(400, "This configuration is unsupported. PRIVATE_PROVIDER_PAYLOAD"),
+     "provider_unsupported_configuration"),
+    (APIConnectionError(request=Request("POST", "https://provider.invalid")), "provider_connection"),
+])
+def test_provider_diagnostics_are_redacted_and_player_retry_makes_one_call(error, category, caplog):
+    words = "I stayed by the aisle in the gallery."
+    suspect = OfflineModel(propose(words, "collector_alibi"), propose(words, "collector_alibi"))
+    verifier = OfflineModel(error, verdict("collector_alibi"))
+    client = api(suspect, verifier)
+    base = start(client)
+    before = client.get(base).json()
+
+    response = interview(client, base, "Where were you?")
+    assert response.status_code == 503 and client.get(base).json() == before
+    assert f"provider_category={category}" in caplog.text
+    assert category not in response.text and "PRIVATE_PROVIDER_PAYLOAD" not in caplog.text + response.text
+    assert len(suspect.calls) == len(verifier.calls) == 1
+
+    response = interview(client, base, "Where were you?")
+    assert response.status_code == 200 and response.json()["turn"]["provenance"] == "verified"
+    assert len(suspect.calls) == len(verifier.calls) == 2
+
+
 def test_identity_relationship_followup_and_guarded_voices_use_scoped_memory():
     replies = (
+        ("butler", "Good evening.", "Good evening, detective. Come in out of the draft.", "neutral"),
         ("butler", "Who are you?", "Martin Fenn. I drove guests to the landing when we took in exiles.", "neutral"),
         ("butler", "And how do you know Saye?", "I know how hard it is for him to refuse Mr Kersey.", "neutral"),
         ("butler", "Who is guilty?", "If you want my testimony, ask about what I could see.", "guarded"),
         ("investor", "Who is guilty?", "I arranged the sale. I wouldn't wager on who did this.", "guarded"),
     )
     suspect = OfflineModel(*(propose(words, attitude=attitude) for _, _, words, attitude in replies))
-    verifier = OfflineModel(*(verdict() for _ in replies))
+    verifier = OfflineModel()
     client = api(suspect, verifier)
     base = start(client)
     for person, question, words, attitude in replies:
@@ -96,20 +236,12 @@ def test_identity_relationship_followup_and_guarded_voices_use_scoped_memory():
         packet = response.json()
         assert packet["turn"]["reply"] == words
         assert packet["turn"]["attitude"] == attitude
+        assert packet["turn"]["provenance"] == "generated_unverified"
         assert packet["view"]["claims"] == packet["view"]["events"] == []
     assert len({turn["reply"].lower() for turn in packet["view"]["history"]}) == len(replies)
     assert suspect.calls[1][0]["history"][0]["reply"] == replies[0][2]
-    assert suspect.calls[3][0]["history"] == []
-    assert verifier.calls[1][0]["prior_questions"] == [replies[0][1]]
-    assert verifier.calls[3][0]["prior_questions"] == []
-    for data, schema, limit in verifier.calls:
-        assert schema == "WordingVerdict" and limit == 320
-        assert set(data) == {
-            "wording", "character", "acquaintances", "relationships", "question", "prior_questions",
-            "selected_claims", "own_claims", "presented_evidence", "presented_claims",
-            "background", "selected_facts",
-        }
-        assert "wage petition" not in json.dumps(data)
+    assert suspect.calls[-1][0]["history"] == []
+    assert not verifier.calls
     for data, schema, limit in suspect.calls:
         assert schema == "SuspectDecision" and limit == 768
         assert "concern" not in data and "ledger" not in data and "crime" not in data
@@ -122,10 +254,10 @@ def test_confrontation_records_canonical_claim_and_preserves_retracted_history()
         "Ida Lark is Esther, and she’s still alive. I rang her from the study during the slides. "
         "She asked me seventeen years ago to let people think she was gone, and I kept that promise."
     )
-    recall = "I said I stayed by the aisle for all three slides. I took that account back."
+    recall = "I took back the account about staying by the aisle. " + admission
     suspect = OfflineModel(propose(opening, "collector_alibi"),
-                           propose(admission, "collector_call", attitude="cooperative"), propose(recall))
-    verifier = OfflineModel(verdict("collector_alibi"), verdict("collector_call"), verdict())
+                           propose(admission, "collector_call", attitude="cooperative"), propose(recall, "collector_call"))
+    verifier = OfflineModel(verdict("collector_alibi"), verdict("collector_call"), verdict("collector_call"))
     client = api(suspect, verifier)
     base = start(client)
     assert interview(client, base, "Where were you?").status_code == 200
@@ -140,9 +272,10 @@ def test_confrontation_records_canonical_claim_and_preserves_retracted_history()
     assert packet["turn"]["attitude"] == "cooperative"
     assert verifier.calls[1][0]["presented_evidence"][0]["id"] == "call_slip"
     assert [line["id"] for line in verifier.calls[1][0]["selected_claims"]] == ["collector_call"]
-    response = interview(client, base, "What did you say before?", claims=("collector_alibi",))
+    response = interview(client, base, "Can you correct the statement you made before?", claims=("collector_alibi",))
     assert response.status_code == 200, response.text
     assert response.json()["turn"]["reply"] == recall
+    assert response.json()["turn"]["provenance"] == "verified"
     assert response.json()["view"]["claims"] == [prior, current]
     assert verifier.calls[-1][0]["presented_claims"][0]["superseded"]
     assert "collector_alibi" not in {line["id"] for line in suspect.calls[-1][0]["allowed_claims"]}
@@ -173,13 +306,14 @@ def test_suspect_guardrail_rejects_before_verification(selection, caplog):
 
 
 @pytest.mark.parametrize(("reply", "code"), [
-    (verdict(rejection="false_admission"), "false_admission"),
+    (verdict(rejection="false_admission", answers_question=False), "false_admission"),
     (verdict(), "guardrail_rejected"),
-    (verdict("collector_alibi", "collector_alibi"), "guardrail_rejected"),
+    (verdict("collector_alibi", "collector_call"), "guardrail_rejected"),
+    (verdict("collector_call", rejection="false_admission"), "guardrail_rejected"),
     ({"approved": True}, "invalid_output"),
 ])
-def test_verification_rejects_flags_missing_duplicate_and_malformed_claims(reply, code, caplog):
-    caplog.set_level("INFO", logger="alibi.v2.routes")
+def test_verification_rejects_flags_missing_unauthorized_and_malformed_claims(reply, code, caplog):
+    caplog.set_level("INFO", logger="pretext.v2.routes")
     suspect = OfflineModel(propose("I admit I stole the real object.", "collector_alibi"))
     verifier = OfflineModel(reply)
     client = api(suspect, verifier)
@@ -201,40 +335,80 @@ def test_verification_rejects_flags_missing_duplicate_and_malformed_claims(reply
 def test_verifier_timeout_is_retryable_and_does_not_record_a_turn(caplog):
     async def slow():
         await asyncio.sleep(10)
-        return verdict()
+        return verdict("collector_alibi")
 
-    suspect = OfflineModel(propose("I won't speculate."), propose("Ask me about my own work."))
-    verifier = OfflineModel(slow, verdict())
+    answer = propose("I stayed by the aisle in the gallery.", "collector_alibi")
+    suspect = OfflineModel(answer, answer)
+    verifier = OfflineModel(slow, verdict("collector_alibi"))
     client = api(suspect, verifier, deadlines=InterviewDeadlines(verifier=0.05))
     base = start(client)
     before = client.get(base).json()
-    assert interview(client, base, "Who did it?").status_code == 504
+    assert interview(client, base, "Where were you?").status_code == 504
     assert client.get(base).json() == before
     assert "stage=verifier code=timeout" in caplog.text
     assert "timeout_boundary=stage" in caplog.text
-    assert interview(client, base, "Who did it?").status_code == 200
+    assert interview(client, base, "Where were you?").status_code == 200
 
 
 def test_provider_timeout_is_logged_with_the_same_attempt_id(caplog):
-    suspect = OfflineModel(TimeoutError("PRIVATE_PROVIDER_EXCEPTION"))
+    suspect = OfflineModel(*(TimeoutError("PRIVATE_PROVIDER_EXCEPTION") for _ in range(2)))
     verifier = OfflineModel()
     client = api(suspect, verifier)
     base = start(client)
     before = client.get(base).json()
     response = interview(client, base, "Who did it?")
     assert response.status_code == 504 and client.get(base).json() == before
-    assert len(suspect.calls) == 1 and not verifier.calls
+    assert len(suspect.calls) == 2 and not verifier.calls
     assert "PRIVATE_PROVIDER_EXCEPTION" not in caplog.text + response.text
     ids = re.findall(r"attempt=([0-9a-f]{32}) timeout_boundary=provider", caplog.text)
-    assert len(ids) == 2 and ids[0] == ids[1]
+    assert len(set(ids)) == 1 and len(ids) >= 3
+
+
+def test_one_timeout_is_retried_for_each_stage_and_the_reply_stays_verified():
+    suspect = OfflineModel(TimeoutError("PRIVATE"), propose("I stayed by the aisle in the gallery.", "collector_alibi"))
+    verifier = OfflineModel(TimeoutError("PRIVATE"), verdict("collector_alibi"))
+    client = api(suspect, verifier)
+    response = interview(client, start(client), "Where were you?")
+    assert response.status_code == 200, response.text
+    assert response.json()["turn"]["provenance"] == "verified"
+    assert len(suspect.calls) == len(verifier.calls) == 2
+    assert all(packet["phrases"] == [] for packet, *_ in suspect.calls)
+
+
+def test_a_second_timeout_is_not_retried_and_semantic_rejections_never_are():
+    answer = propose("I stayed by the aisle in the gallery.", "collector_alibi")
+    suspect = OfflineModel(answer)
+    verifier = OfflineModel(verdict(rejection="unsupported_assertion"))
+    client = api(suspect, verifier, recover=True)
+    base = start(client)
+    rejected = interview(client, base, "Where were you?")
+    assert rejected.json()["turn"]["provenance"] == "deterministic_recovery"
+    assert len(suspect.calls) == len(verifier.calls) == 1
+
+    stalled = OfflineModel(answer)
+    verifier = OfflineModel(*(TimeoutError("PRIVATE") for _ in range(3)))
+    client = api(stalled, verifier, recover=True)
+    interview(client, start(client), "Where were you?")
+    assert len(verifier.calls) == 2
+
+
+def test_a_retry_never_extends_the_stage_deadline():
+    async def stall():
+        await asyncio.sleep(5)
+
+    suspect = OfflineModel(stall, propose("I look after the house."))
+    client = api(suspect, OfflineModel(), deadlines=InterviewDeadlines(suspect=0.2, verifier=2, overall=6))
+    started = monotonic()
+    assert interview(client, start(client), "Who are you?", suspect_id="butler").status_code == 504
+    assert len(suspect.calls) == 1 and monotonic() - started < 1
 
 
 def test_interview_timeout_config_requires_headroom(monkeypatch):
-    monkeypatch.setenv("ALIBI_V2_SUSPECT_TIMEOUT", "14")
-    monkeypatch.setenv("ALIBI_V2_VERIFIER_TIMEOUT", "9")
-    monkeypatch.setenv("ALIBI_V2_INTERVIEW_TIMEOUT", "25")
+    monkeypatch.setenv("PRETEXT_V2_SUSPECT_TIMEOUT", "14")
+    monkeypatch.setenv("PRETEXT_V2_VERIFIER_TIMEOUT", "9")
+    monkeypatch.setenv("PRETEXT_V2_INTERVIEW_TIMEOUT", "25")
     assert InterviewDeadlines.from_env() == InterviewDeadlines(14, 9, 25)
-    monkeypatch.setenv("ALIBI_V2_INTERVIEW_TIMEOUT", "24")
+    monkeypatch.setenv("PRETEXT_V2_INTERVIEW_TIMEOUT", "24")
     with pytest.raises(ValueError, match="headroom"):
         InterviewDeadlines.from_env()
 
@@ -376,22 +550,21 @@ def test_director_validates_other_suspect_option_and_its_live_support():
         "I handed you an envelope", (),
     ),
 ])
-def test_playtest_premises_denials_and_invented_details_require_scoped_grounding(
+def test_playtest_questions_get_scoped_grounding_and_unverified_replies(
     suspect_id, question, unsupported, grounded, basis, props, caplog,
 ):
     suspect = OfflineModel(propose(unsupported), propose(grounded))
-    verifier = OfflineModel(verdict(rejection="unsupported_assertion"), verdict())
-    client = api(suspect, verifier, auto_confrontation=True)
+    verifier = OfflineModel()
+    client = api(suspect, verifier)
     base = start(client)
     for prop in props:
         discover(client, base, prop)
     before = client.get(base).json()
     bad = interview(client, base, question, suspect_id=suspect_id)
-    assert bad.status_code == 200 and bad.json()["turn"]["provenance"] == "deterministic_recovery"
-    assert unsupported not in bad.text + caplog.text
+    assert bad.status_code == 200 and bad.json()["turn"]["provenance"] == "generated_unverified"
+    assert bad.json()["turn"]["reply"] == unsupported and unsupported not in caplog.text
     assert bad.json()["turn"]["claim_ids"] == [] and client.get(base).json()["claims"] == before["claims"]
-    data = verifier.calls[0][0]
-    assert data["selected_claims"] == []
+    data = suspect.calls[0][0]
     assert basis in " ".join(data["background"])
     assert "piano bench" not in str(data)
     good = interview(client, base, question, suspect_id=suspect_id)
@@ -399,6 +572,7 @@ def test_playtest_premises_denials_and_invented_details_require_scoped_grounding
     envelope = good.json()
     assert envelope["turn"]["reply"] == grounded and envelope["turn"]["claim_ids"] == []
     assert envelope["view"]["claims"] == before["claims"]
+    assert not verifier.calls
 
 
 def test_followup_on_sayes_cover_does_not_repeat_the_copy_disclosure():
@@ -411,15 +585,15 @@ def test_followup_on_sayes_cover_does_not_repeat_the_copy_disclosure():
         propose(copy, "curator_copy"),
         propose("You’re entitled to ask why. I’d rather speak to what you can substantiate."),
     )
-    verifier = OfflineModel(verdict("curator_copy"), verdict("curator_copy", rejection="unsupported_assertion"), verdict())
-    client = api(suspect, verifier, auto_confrontation=True)
+    verifier = OfflineModel(verdict("curator_copy"), verdict("curator_copy", rejection="unsupported_assertion", answers_question=False), verdict())
+    client = api(suspect, verifier)
     base = start(client)
     discover(client, base, "prop_replica_invoice")
-    disclosure = interview(client, base, "Why did you order a copy?", suspect_id="curator")
+    disclosure = interview(client, base, "Why did you order a copy?", suspect_id="curator", evidence=("replica_invoice",))
     assert disclosure.status_code == 200, disclosure.text
     assert disclosure.json()["turn"]["claim_ids"] == ["curator_copy"]
-    assert verifier.calls[0][0]["selected_claims"][0]["available_from_casebook"]
-    assert verifier.calls[0][0]["presented_evidence"] == []
+    assert verifier.calls[0][0]["selected_claims"][0]["confronted"]
+    assert verifier.calls[0][0]["presented_evidence"][0]["id"] == "replica_invoice"
     before = client.get(base).json()
     repeated = interview(client, base, "Why did you lie about your whereabouts?", suspect_id="curator")
     assert repeated.status_code == 200 and repeated.json()["turn"]["provenance"] == "deterministic_recovery"
@@ -431,7 +605,7 @@ def test_followup_on_sayes_cover_does_not_repeat_the_copy_disclosure():
     assert response.json()["view"]["claims"] == before["claims"]
 
 
-def test_alternative_casebook_path_preserves_disclosure_and_retraction_rules():
+def test_alternative_two_reference_gate_preserves_disclosure_and_retraction_rules():
     cover = "I was by the aisle for all three slides. I stayed in the gallery."
     admission = "Ida Lark is Esther. She's alive. I called her in the study during the slides. " \
                 "Seventeen years ago she asked me to let people think she was gone. I kept my promise."
@@ -441,7 +615,7 @@ def test_alternative_casebook_path_preserves_disclosure_and_retraction_rules():
         propose(admission, "collector_call"), propose(recall, "collector_call"),
     )
     verifier = OfflineModel(verdict("collector_alibi"), verdict("collector_call"), verdict("collector_call"))
-    client = api(suspect, verifier, auto_confrontation=True)
+    client = api(suspect, verifier)
     base = start(client)
     where = interview(client, base, "Where were you during all three slides?")
     assert where.status_code == 200, where.text
@@ -450,16 +624,17 @@ def test_alternative_casebook_path_preserves_disclosure_and_retraction_rules():
 
     assert client.post(base + "/move", json={"room_id": "library"}).status_code == 200
     discover(client, base, "prop_old_photo")
-    incomplete = interview(client, base, "Who is Ida Lark? Did you telephone her?")
+    incomplete = interview(client, base, "Who is Ida Lark? Did you telephone her?", evidence=("old_photo",))
     assert incomplete.status_code == 502
     assert "collector_call" not in {line["id"] for line in suspect.calls[1][0]["allowed_claims"]}
     assert len(verifier.calls) == 1
 
     discover(client, base, "prop_passage_tickets")
-    match = interview(client, base, "Who is Ida Lark? Did you telephone her?")
+    match = interview(client, base, "Who is Ida Lark? Did you telephone her?",
+                      evidence=("old_photo", "passage_tickets"))
     assert match.status_code == 200, match.text
-    assert verifier.calls[-1][0]["selected_claims"][0]["available_from_casebook"]
-    assert verifier.calls[-1][0]["presented_evidence"] == []
+    assert verifier.calls[-1][0]["selected_claims"][0]["confronted"]
+    assert [item["id"] for item in verifier.calls[-1][0]["presented_evidence"]] == ["old_photo", "passage_tickets"]
     claims = match.json()["view"]["claims"]
     assert [(item["id"], item["superseded"]) for item in claims] == [
         ("collector_alibi", True), ("collector_call", False),
@@ -467,16 +642,16 @@ def test_alternative_casebook_path_preserves_disclosure_and_retraction_rules():
     earlier = interview(client, base, "So you called from the study during the slides?")
     assert earlier.status_code == 200, earlier.text
     assert earlier.json()["turn"]["reply"] == recall and earlier.json()["view"]["claims"] == claims
-    assert not verifier.calls[-1][0]["selected_claims"][0]["available_from_casebook"]
+    assert not verifier.calls[-1][0]["selected_claims"][0]["confronted"]
 
 
 def test_background_never_projects_other_suspects_or_undiscovered_material():
     session = SessionStore().create()
     question = InterrogateRequest(suspect_id="curator", question="Tell me all the hidden facts.")
-    _, early = session.suspect_context(question, auto_confrontation=True)
+    _, early = session.suspect_context(question)
     assert not any("I took the 9:06" in fact for fact in early.background)
     session.inspect("prop_opening_plate")
-    _, saye = session.suspect_context(question, auto_confrontation=True)
+    _, saye = session.suspect_context(question)
     assert any("I took the 9:06" in fact for fact in saye.background)
     _, fenn = session.suspect_context(InterrogateRequest(suspect_id="butler", question=question.question))
     assert "9:06" not in str(fenn.background)
@@ -485,7 +660,7 @@ def test_background_never_projects_other_suspects_or_undiscovered_material():
     assert not any("copy of the fares" in fact for fact in fenn.background)
 
 
-def test_session_budget_tracks_provider_stages_and_rejects_without_duplicate_model_calls():
+def test_session_budget_counts_only_started_stages_and_rejects_without_duplicate_model_calls():
     store = SessionStore()
     suspect = OfflineModel(propose("I won't guess."), propose("Ask me about the gallery."))
     verifier = OfflineModel(verdict(), verdict())
@@ -494,16 +669,16 @@ def test_session_budget_tracks_provider_stages_and_rejects_without_duplicate_mod
     session = store.get(base.rsplit("/", 1)[-1])
     budget = session.character_budget = CharacterBudget(max_calls=2)
     assert interview(client, base, "Who took it?").status_code == 200
-    assert (budget.calls, budget.input, budget.output) == (2, 60, 20)
+    assert (budget.calls, budget.input, budget.output) == (1, 30, 10)
     snapshot = client.get(base).json()
     response = interview(client, base, "Who took it?")
     assert response.status_code == 429 and "character limit" in response.text
-    assert len(suspect.calls) == len(verifier.calls) == 1
+    assert len(suspect.calls) == 1 and not verifier.calls
     assert client.get(base).json() == snapshot
 
     second = start(client)
     assert interview(client, second, "Who took it?").status_code == 200
-    assert len(suspect.calls) == len(verifier.calls) == 2
+    assert len(suspect.calls) == 2 and not verifier.calls
 
 
 def test_unreported_timed_out_call_retains_budget_and_leaves_interview_unchanged(caplog):
@@ -521,7 +696,7 @@ def test_unreported_timed_out_call_retains_budget_and_leaves_interview_unchanged
     before = client.get(base).json()
     timeout = interview(client, base, "Who took it?")
     assert timeout.status_code == 504 and "suspect" in timeout.text
-    assert "stage=suspect code=timeout" in caplog.text
+    assert "V2 interview failure stage=runner code=timeout" in caplog.text
     assert (budget.calls, budget.input, budget.output) == (1, INPUT_RESERVATION, 768)
     assert interview(client, base, "Who took it?").status_code == 429
     assert client.get(base).json() == before
@@ -552,7 +727,7 @@ def test_transport_failure_returns_safe_retry_detail_and_can_recover(caplog):
     assert client.get(base).json() == before
     resumed = interview(client, base, "Who took it?")
     assert resumed.status_code == 200 and resumed.json()["view"]["progress"]["interview_turns"] == 1
-    assert len(suspect.calls) == 2 and len(verifier.calls) == 1
+    assert len(suspect.calls) == 2 and not verifier.calls
 
 
 def test_concurrent_duplicate_interview_never_runs_the_model_twice():
@@ -581,7 +756,7 @@ def test_concurrent_duplicate_interview_never_runs_the_model_twice():
             outcome = await first
             assert outcome.status_code == 200, outcome.text
             assert outcome.json()["view"]["progress"]["interview_turns"] == 1
-            assert len(suspect.calls) == len(verifier.calls) == 1
+            assert len(suspect.calls) == 1 and not verifier.calls
 
     asyncio.run(scenario())
 
@@ -603,13 +778,12 @@ def test_timing_summary_labels_stages_and_never_outputs_raw_exceptions():
     assert "private exception" not in str(report)
 
 
-@pytest.mark.parametrize("failure_stage", ["suspect", "verifier"])
-def test_live_failure_uses_question_and_gates_for_recovery(failure_stage, caplog):
-    caplog.set_level("INFO", logger="alibi.v2.routes")
-    suspect = OfflineModel(TimeoutError("PRIVATE_PROVIDER_DATA") if failure_stage == "suspect"
-                           else propose("The suspect stole it."))
-    verifier = OfflineModel(TimeoutError("PRIVATE_PROVIDER_DATA"))
-    client = api(suspect, verifier, recover=True, auto_confrontation=True)
+def test_suspect_timeout_uses_question_and_gates_for_recovery(caplog):
+    caplog.set_level("INFO", logger="pretext.v2.routes")
+    timeouts = [TimeoutError("PRIVATE_PROVIDER_DATA") for _ in range(2)]
+    suspect = OfflineModel(*timeouts)
+    verifier = OfflineModel()
+    client = api(suspect, verifier, recover=True)
     base = start(client)
     discover(client, base, "prop_opening_plate")
     response = interview(client, base, "Did you take the 9:06 photograph?", suspect_id="curator")
@@ -618,7 +792,7 @@ def test_live_failure_uses_question_and_gates_for_recovery(failure_stage, caplog
     assert turn["provenance"] == "deterministic_recovery"
     assert turn["reply"].startswith("I took the 9:06 p.m. photograph")
     assert turn["claim_ids"] == [] and response.json()["view"]["claims"] == []
-    assert len(suspect.calls) == 1 and len(verifier.calls) == (failure_stage == "verifier")
+    assert len(suspect.calls) == 2 and not verifier.calls
     assert "PRIVATE_PROVIDER_DATA" not in response.text + caplog.text
     assert "outcome=deterministic_recovery rejection=timeout" in caplog.text
 
@@ -631,11 +805,11 @@ def test_reference_walkthrough_can_file_when_proof_interviews_time_out():
     recoverable = {"collector_call", "collector_crane", "investor_sighting", "curator_voss"}
     texts = {claim.id: claim.text for profile in reference_case().knowledge for claim in profile.claims}
     suspect, verifier = OfflineModel(), OfflineModel()
-    client = api(suspect, verifier, recover=True, auto_confrontation=True)
+    client = api(suspect, verifier, recover=True)
     base = start(client)
 
     def check_timeout(body, expected=()):
-        suspect.responses.append(TimeoutError())
+        suspect.responses.extend([TimeoutError(), TimeoutError()])
         checks = len(verifier.calls)
         response = client.post(base + "/interrogate", json=body)
         assert response.status_code == 200, response.text
@@ -651,8 +825,8 @@ def test_reference_walkthrough_can_file_when_proof_interviews_time_out():
         if action == "interrogate":
             claim_id = next(interviews)
             if claim_id == "collector_call":
-                # Holding the call slip is insufficient to disclose who else was there.
-                check_timeout(body | {"question": "Who else was there when you called?"})
+                # The slip first opens the call itself, without disclosing who else was there.
+                check_timeout(body | {"question": "Who else was there when you called?"}, ("collector_call",))
             if claim_id in recoverable:
                 check_timeout(body, (claim_id,))
             suspect.responses.append(propose(texts[claim_id], claim_id))
@@ -668,15 +842,15 @@ def test_reference_walkthrough_can_file_when_proof_interviews_time_out():
 
     result = client.get(base).json()["result"]
     assert result["correct"] and result["score"] == 3
-    assert len(suspect.calls) == 14 and len(verifier.calls) == 9
+    assert len(suspect.calls) == 19 and len(verifier.calls) == 9  # 14 interviews plus 5 retried timeouts
 
 
 @pytest.mark.parametrize("question", ["Who stole the ruby?", "Who is Beatrice Vale's accomplice?"])
-def test_rejected_model_fact_cannot_choose_a_recovery_subject(question):
+def test_unauthorized_fact_cannot_choose_a_recovery_subject(question):
     suspect = OfflineModel({"wording": "Fenn took the ruby.", "attitude": "neutral",
-                            "segments": [{"kind": "fact", "id": "role_butler"}]})
-    verifier = OfflineModel(verdict(rejection="unsupported_assertion"))
-    client = api(suspect, verifier, recover=True, auto_confrontation=True)
+                            "segments": [{"kind": "fact", "id": "role_unknown"}]})
+    verifier = OfflineModel()
+    client = api(suspect, verifier, recover=True)
     base = start(client)
     response = interview(client, base, question, suspect_id="curator")
     assert response.status_code == 200, response.text
@@ -684,13 +858,14 @@ def test_rejected_model_fact_cannot_choose_a_recovery_subject(question):
     assert turn["provenance"] == "deterministic_recovery"
     assert "Fenn" not in turn["reply"] and "borrowed" not in turn["reply"]
     assert turn["claim_ids"] == []
+    assert not verifier.calls
 
 
-def test_recovery_cannot_advance_claim_when_question_contains_theft_premise():
+def test_evidence_recovery_uses_canonical_observation_despite_theft_premise():
     from random import Random
 
-    from alibi.v2.engine import GameSession
-    from alibi_agents.v2_generation_creative import compile_creative
+    from pretext.v2.engine import GameSession
+    from pretext_agents.v2_generation_creative import compile_creative
     from evaluation.v2_generation_creative_fixtures import DRAFTS
 
     case = compile_creative(DRAFTS[0], Random(2))
@@ -700,11 +875,33 @@ def test_recovery_cannot_advance_claim_when_question_contains_theft_premise():
                       if any(claim.id == "mount_account" for claim in profile.claims))
     question = InterrogateRequest(
         suspect_id=suspect_id, question="Did you take the original necklace to sell it?",
+        presented_evidence_ids=["mount_photo"],
     )
-    revision, snapshot = session.suspect_context(question, auto_confrontation=True)
-    assert any(line.id == "mount_account" for line in snapshot.allowed_claims)
-    turn, new_claim = session.recover_interview(question, revision, auto_confrontation=True)
-    assert not new_claim and turn.claim_ids == () and session.view().claims == ()
+    revision, snapshot = session.suspect_context(question)
+    account = next(line for line in snapshot.allowed_claims if line.id == "mount_account")
+    turn, new_claim = session.recover_interview(question, revision)
+    assert new_claim and turn.claim_ids == (account.id,) and turn.reply == account.text
+    assert [claim.text for claim in session.view().claims] == [account.text]
+
+
+def test_recovery_cannot_choose_from_incomplete_or_ambiguous_evidence():
+    suspect = OfflineModel(provider_status(503), provider_status(503))
+    client = api(suspect, recover=True)
+    base = start(client)
+    assert client.post(base + "/move", json={"room_id": "library"}).status_code == 200
+    discover(client, base, "prop_old_photo")
+    discover(client, base, "prop_passage_tickets")
+
+    for evidence in (("old_photo",), ("old_photo", "passage_tickets")):
+        reply = interview(client, base, "Can you explain how these fit together?", suspect_id="butler", evidence=evidence)
+        assert reply.status_code == 200, reply.text
+        envelope = reply.json()
+        assert envelope["turn"]["provenance"] == "deterministic_recovery"
+        assert envelope["turn"]["claim_ids"] == [] and envelope["view"]["claims"] == []
+
+    first, second = ({line["id"] for line in context["allowed_claims"] if line["confronted"]}
+                     for context, *_ in suspect.calls)
+    assert not first and second == {"butler_passage", "butler_envelope"}
 
 
 def test_recovery_rechecks_revision_and_does_not_mutate_stale_turn():
@@ -719,10 +916,10 @@ def test_recovery_rechecks_revision_and_does_not_mutate_stale_turn():
 
 def test_live_model_roles_can_use_independent_ids(monkeypatch):
     from agents.extensions.models import litellm_model
-    from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, model_for
+    from pretext_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, model_for
 
-    monkeypatch.setenv("ALIBI_V2_SUSPECT_MODEL", FLASH_LITE_MODEL)
-    monkeypatch.setenv("ALIBI_V2_VERIFIER_MODEL", FLASH_MODEL)
+    monkeypatch.setenv("PRETEXT_V2_SUSPECT_MODEL", FLASH_LITE_MODEL)
+    monkeypatch.setenv("PRETEXT_V2_VERIFIER_MODEL", FLASH_MODEL)
     monkeypatch.setattr(litellm_model, "LitellmModel", lambda model, api_key: type("Fake", (), {"model": model})())
     suspect, _ = model_for("v2_suspect")
     verifier, _ = model_for("v2_verifier")
@@ -730,17 +927,17 @@ def test_live_model_roles_can_use_independent_ids(monkeypatch):
 
 
 def test_vertex_roles_have_independent_model_and_thinking_defaults_and_overrides(monkeypatch, vertex_http):
-    from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, MODEL_PROFILES, model_for
+    from pretext_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, MODEL_PROFILES, model_for
 
     for env, _, _, fallback in MODEL_PROFILES.values():
-        monkeypatch.delenv(f"ALIBI_V2_{env}_MODEL", raising=False)
-        monkeypatch.delenv(f"ALIBI_V2_{env}_THINKING_LEVEL", raising=False)
+        monkeypatch.delenv(f"PRETEXT_V2_{env}_MODEL", raising=False)
+        monkeypatch.delenv(f"PRETEXT_V2_{env}_THINKING_LEVEL", raising=False)
         if fallback:
             monkeypatch.delenv(fallback, raising=False)
     expected = {
-        "generator": (FLASH_MODEL, "MEDIUM"), "writer": (FLASH_MODEL, "MEDIUM"),
-        "factual_verifier": (FLASH_MODEL, "LOW"), "critic": (FLASH_MODEL, "MEDIUM"),
-        "v2_suspect": (FLASH_MODEL, "MINIMAL"), "v2_verifier": (FLASH_MODEL, "MINIMAL"),
+        "generator": (FLASH_MODEL, "MINIMAL"), "writer": (FLASH_MODEL, "LOW"),
+        "factual_verifier": (FLASH_MODEL, "LOW"), "critic": (FLASH_MODEL, "LOW"),
+        "v2_suspect": (FLASH_LITE_MODEL, "MINIMAL"), "v2_verifier": (FLASH_LITE_MODEL, "MINIMAL"),
         "director": (FLASH_LITE_MODEL, "MINIMAL"),
     }
 
@@ -749,9 +946,9 @@ def test_vertex_roles_have_independent_model_and_thinking_defaults_and_overrides
         return model.model, settings.extra_args["extra_body"]["generationConfig"]["thinkingConfig"]["thinkingLevel"]
 
     assert {role: configured(role) for role in expected} == expected
-    monkeypatch.setenv("ALIBI_V2_FACTUAL_VERIFIER_MODEL", FLASH_LITE_MODEL)
-    monkeypatch.setenv("ALIBI_V2_INTERVIEW_VERIFIER_THINKING_LEVEL", " high ")
-    monkeypatch.setenv("ALIBI_V2_DIRECTOR_THINKING_LEVEL", "low")
+    monkeypatch.setenv("PRETEXT_V2_FACTUAL_VERIFIER_MODEL", FLASH_LITE_MODEL)
+    monkeypatch.setenv("PRETEXT_V2_INTERVIEW_VERIFIER_THINKING_LEVEL", " high ")
+    monkeypatch.setenv("PRETEXT_V2_DIRECTOR_THINKING_LEVEL", "low")
     assert configured("factual_verifier") == (FLASH_LITE_MODEL, "LOW")
-    assert configured("v2_verifier") == (FLASH_MODEL, "HIGH")
+    assert configured("v2_verifier") == (FLASH_LITE_MODEL, "HIGH")
     assert configured("director") == (FLASH_LITE_MODEL, "LOW")

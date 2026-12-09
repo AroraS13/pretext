@@ -737,9 +737,9 @@ function showFiling(root, view, action, state) {
 }
 
 export function renderCaseView(el, view, action, tab) {
-  if (!document.getElementById("alibi-case-styles")) {
+  if (!document.getElementById("pretext-case-styles")) {
     const stylesheet = node("link");
-    stylesheet.id = "alibi-case-styles";
+    stylesheet.id = "pretext-case-styles";
     stylesheet.rel = "stylesheet";
     stylesheet.href = "/static/v2-case.css";
     document.head.append(stylesheet);
@@ -757,7 +757,7 @@ export function renderCaseView(el, view, action, tab) {
     state.roomId = view.current_room_id;
     state.objectId = null;
   }
-  const root = element("div", `alibi-case alibi-case-${tab}`);
+  const root = element("div", `pretext-case pretext-case-${tab}`);
   state.root = root;
   state.tab = tab;
   const redraw = (updated = view) => renderCaseView(el, updated, action, tab);

@@ -4,9 +4,9 @@ import json
 
 from agents import ModelSettings
 
-from alibi.v2.contracts import Theory
-from alibi_agents.v2_generation_creative import HOW, WHO, WHY
-from alibi_agents.v2_generation_draft import MysteryDraft, cast
+from pretext.v2.contracts import Theory
+from pretext_agents.v2_generation_creative import HOW, WHO, WHY
+from pretext_agents.v2_generation_draft import MysteryDraft, cast
 from evaluation.generation_fake import ScriptedModel
 from evaluation.v2_generation_fixtures import Walkthrough
 from evaluation.v2_narrative_fixtures import mock_narrative_verdict, review_steps
@@ -149,14 +149,22 @@ def mock_writer_edits(packets):
 
 
 class MockVerifier(ScriptedModel):
-    def __init__(self, issue=None, draft_issue=None):
+    def __init__(self, issue=None, draft_issue=None, *, issues=None, assembly_issue=None):
         super().__init__([])
         self.issue = issue
         self.draft_issue = draft_issue
+        self.issues = issues or {}
+        self.assembly_issue = assembly_issue
 
     async def get_response(self, system_instructions, input, *args, **kwargs):
         data = json.loads(input[0]["content"])
-        self.steps.append(json.dumps(mock_fidelity(data["passages"], self.issue, self.draft_issue)))
+        verdict = mock_fidelity(data["passages"], draft_issue=self.draft_issue)
+        unchanged = {pair["key"] for pair in data["passages"] if pair["source"] == pair["candidate"]}
+        for finding in verdict["findings"]:
+            issue = self.issues.get(finding["key"], None if finding["key"] in unchanged else self.issue)
+            finding.update(issue=issue or "faithful", reason="This passage failed the factual audit." if issue else None)
+        verdict["assembly_issue"] = self.assembly_issue
+        self.steps.append(json.dumps(verdict))
         return await super().get_response(system_instructions, input, *args, **kwargs)
 
 

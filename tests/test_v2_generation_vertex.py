@@ -9,17 +9,18 @@ import httpx
 import pytest
 from agents import ModelBehaviorError
 
-from alibi.v2.contracts import Theory
-from alibi.v2.engine import GameSession
-from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL
-from alibi_agents.v2_critic import CriticInvestigation
-from alibi_agents.v2_generation import EXTENDED_TIMEOUTS, MAX_OUTPUT, SYNCHRONOUS_TIMEOUTS
-from alibi_agents.v2_generation_creative import compile_creative
-from alibi_agents.v2_generation_draft import MysteryDraft
-from alibi_agents.v2_generation_vertex import ReviewOutputSchema
-from alibi_agents.v2_generation_writer import (
-    GenerationFidelityVerdict, PresentationOverlay, apply_overlay, fact_packets,
+from pretext.v2.contracts import Theory
+from pretext.v2.engine import GameSession
+from pretext_agents.model import FLASH_LITE_MODEL, FLASH_MODEL
+from pretext_agents.v2_critic import CriticInvestigation
+from pretext_agents.v2_generation import EXTENDED_TIMEOUTS, MAX_OUTPUT, SYNCHRONOUS_TIMEOUTS
+from pretext_agents.v2_generation_creative import compile_creative
+from pretext_agents.v2_generation_draft import MysteryDraft
+from pretext_agents.v2_generation_vertex import ReviewOutputSchema
+from pretext_agents.v2_generation_writer import (
+    AssembledFidelityVerdict, GenerationFidelityVerdict, PresentationOverlay, apply_overlay, fact_packets,
 )
+from pretext_agents.v2_narrative_fidelity import CANONICAL_BRIEFING
 from evaluation.live_budget import INPUT_TOKEN_RESERVATION, BudgetedModel, LiveBudget
 from evaluation.v2_generation_creative_fixtures import DRAFTS, mock_fidelity, mock_writer_edits, walkthrough
 from evaluation.v2_generation_eval import compare_writers, live_eval, main, verifier_probe
@@ -27,14 +28,17 @@ from evaluation.v2_narrative_fixtures import review_steps
 from vertex_mock import vertex_http, vertex_reply
 
 
-def replies_for(case, premise):
+def replies_for(case, premise, *, check_assembly=False):
     packets = fact_packets(case)
     edits = mock_writer_edits([packet.model_dump() for packet in packets])
     candidate = apply_overlay(case, PresentationOverlay(edits=edits)).case
     survey = json.loads(CriticInvestigation(GameSession(candidate)).opening())
     gold = walkthrough(premise)
     steps = review_steps(gold, survey, gold.verdict().theory)
-    return [json.dumps({"edits": edits}), json.dumps(mock_fidelity(edits)), *steps]
+    audit = mock_fidelity(edits)
+    if check_assembly:
+        audit = mock_fidelity([*edits, {"key": CANONICAL_BRIEFING}]) | {"assembly_issue": None}
+    return [json.dumps({"edits": edits}), json.dumps(audit), *steps]
 
 
 def assert_compact_wire_schema(schema):
@@ -60,14 +64,14 @@ def test_v2_structured_generation_and_batched_critic_use_verified_vertex_route(
     monkeypatch, vertex_http, critic_model, timeouts, stage_seconds, provider_seconds,
 ):
     requests, auth_providers, replies = vertex_http
-    monkeypatch.setenv("ALIBI_V2_CRITIC_MODEL", critic_model)
-    monkeypatch.setenv("ALIBI_V2_WRITER_MODEL", FLASH_LITE_MODEL)
-    monkeypatch.setenv("ALIBI_V2_FACTUAL_VERIFIER_MODEL", FLASH_MODEL)
-    monkeypatch.setenv("ALIBI_V2_GENERATOR_MODEL", FLASH_MODEL)
-    monkeypatch.setattr("alibi_agents.v2_generation.SystemRandom", lambda: Random(9))
+    monkeypatch.setenv("PRETEXT_V2_CRITIC_MODEL", critic_model)
+    monkeypatch.setenv("PRETEXT_V2_WRITER_MODEL", FLASH_LITE_MODEL)
+    monkeypatch.setenv("PRETEXT_V2_FACTUAL_VERIFIER_MODEL", FLASH_MODEL)
+    monkeypatch.setenv("PRETEXT_V2_GENERATOR_MODEL", FLASH_MODEL)
+    monkeypatch.setattr("pretext_agents.v2_generation.SystemRandom", lambda: Random(9))
     premise = DRAFTS[0]
     case = compile_creative(premise, Random(9))
-    replies.extend(map(vertex_reply, [premise.model_dump_json(), *replies_for(case, premise)]))
+    replies.extend(map(vertex_reply, [premise.model_dump_json(), *replies_for(case, premise, check_assembly=True)]))
 
     sdk_settings = []
     original_response = BudgetedModel.get_response
@@ -94,7 +98,7 @@ def test_v2_structured_generation_and_batched_critic_use_verified_vertex_route(
     expected = [
         ("generator", FLASH_MODEL, MysteryDraft),
         ("writer", FLASH_LITE_MODEL, PresentationOverlay),
-        ("verifier", FLASH_MODEL, GenerationFidelityVerdict),
+        ("verifier", FLASH_MODEL, AssembledFidelityVerdict),
         *(("critic", critic_model, None),) * 3,
         ("critic", critic_model, Theory),
     ]
@@ -115,7 +119,7 @@ def test_v2_structured_generation_and_batched_critic_use_verified_vertex_route(
         else:
             assert wire_schema is None
         assert config["max_output_tokens"] == MAX_OUTPUT[role]
-        assert config["thinkingConfig"] == {"thinkingLevel": "LOW" if role == "verifier" else "MEDIUM"}
+        assert config["thinkingConfig"] == {"thinkingLevel": "MINIMAL" if role == "generator" else "LOW"}
         payload = json.dumps(body["contents"], ensure_ascii=False)
         assert case.crime.reconstruction not in payload
         if role == "critic" and schema:
@@ -169,7 +173,7 @@ def test_writer_comparison_reuses_identical_authorized_payload(vertex_http, tmp_
     requests, _, replies = vertex_http
     premise = DRAFTS[0]
     case = compile_creative(premise, Random(36))
-    steps = replies_for(case, premise)
+    steps = replies_for(case, premise, check_assembly=True)
     replies.extend(map(vertex_reply, [premise.model_dump_json(), *steps, *steps]))
     report = asyncio.run(compare_writers(LiveBudget(15, INPUT_TOKEN_RESERVATION + 7000),
                                          timeouts=EXTENDED_TIMEOUTS, output_dir=tmp_path,
@@ -207,7 +211,8 @@ def test_extended_architect_timeout_preserves_unsettled_reservation(monkeypatch,
     assert run["attempts"][0]["compilation"] == "not_run"
     assert report["budget"]["input_tokens_reserved_or_spent"] == INPUT_TOKEN_RESERVATION
     assert report["budget"]["output_tokens_reserved_or_spent"] == MAX_OUTPUT["generator"]
-    stage, = run["stages"]
+    stage, denied = run["stages"]
+    assert denied["reason"] == "budget_exhausted" and not denied["requests"]
     assert stage["reason"] == "timeout"
     assert stage["timeout_boundary"] == "provider"
     assert not stage["requests"] and not stage["input_tokens"] and not stage["output_tokens"]
@@ -226,9 +231,9 @@ def test_extended_architect_timeout_preserves_unsettled_reservation(monkeypatch,
     ("Request contains an invalid argument.", None, "provider_bad_request"),
 ])
 def test_redacted_vertex_bad_request_classification(monkeypatch, vertex_http, caplog, message, field, expected):
-    caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
+    caplog.set_level(logging.INFO, logger="pretext_agents.v2_generation")
     requests, _, replies = vertex_http
-    monkeypatch.setattr("alibi_agents.v2_generation.SystemRandom", lambda: Random(9))
+    monkeypatch.setattr("pretext_agents.v2_generation.SystemRandom", lambda: Random(9))
     premise = DRAFTS[0]
     case = compile_creative(premise, Random(9))
     replies.extend(map(vertex_reply, [premise.model_dump_json(), replies_for(case, premise)[0]]))
