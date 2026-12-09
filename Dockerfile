@@ -4,8 +4,8 @@ RUN pip install --no-cache-dir uv
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 COPY app.py ./
-COPY alibi ./alibi
-COPY alibi_agents ./alibi_agents
+COPY pretext ./pretext
+COPY pretext_agents ./pretext_agents
 COPY frontend ./frontend
 ENV PATH="/app/.venv/bin:$PATH"
 ENV PORT=8080

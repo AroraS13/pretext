@@ -1,4 +1,4 @@
-.alibi-case {
+.pretext-case {
   --ac-ink: #f3e9d5;
   --ac-muted: #c6b9a4;
   --ac-brass: #dfbd80;
@@ -17,21 +17,21 @@
   white-space: pre-line;
 }
 
-.alibi-case h3,
-.alibi-case h4 {
+.pretext-case h3,
+.pretext-case h4 {
   margin: 0 0 .6rem;
   font-family: Georgia, serif;
   font-weight: 400;
 }
 
-.alibi-case h3 { font-size: clamp(1.45rem, 4vw, 2.1rem); }
-.alibi-case h4 { font-size: 1.2rem; }
-.alibi-case :is(p, dl, blockquote) { margin-block: .5rem; }
-.alibi-case :is(form, article, fieldset, details) { max-width: none; }
-.alibi-case :is(form, fieldset) { min-width: 0; }
-.alibi-case h3:focus { outline: none; }
+.pretext-case h3 { font-size: clamp(1.45rem, 4vw, 2.1rem); }
+.pretext-case h4 { font-size: 1.2rem; }
+.pretext-case :is(p, dl, blockquote) { margin-block: .5rem; }
+.pretext-case :is(form, article, fieldset, details) { max-width: none; }
+.pretext-case :is(form, fieldset) { min-width: 0; }
+.pretext-case h3:focus { outline: none; }
 
-.alibi-case :where(button, select, textarea, input:not([type="checkbox"])) {
+.pretext-case :where(button, select, textarea, input:not([type="checkbox"])) {
   background: #1b1a16;
   border: 1px solid #73634b;
   border-radius: .15rem;
@@ -39,39 +39,39 @@
   font-size: .925rem;
 }
 
-.alibi-case button {
+.pretext-case button {
   min-height: 44px;
   transition: background-color .16s ease, color .16s ease, border-color .16s ease;
 }
 
-.alibi-case button:hover,
-.alibi-case button[aria-current],
-.alibi-case button[aria-pressed="true"] {
+.pretext-case button:hover,
+.pretext-case button[aria-current],
+.pretext-case button[aria-pressed="true"] {
   background: #362a1b;
   border-color: var(--ac-brass);
   color: #fff5df;
 }
 
-.alibi-case button:disabled {
+.pretext-case button:disabled {
   opacity: .48;
   cursor: default;
 }
 
-.alibi-case :where(button, input, textarea, select, summary, a):focus-visible {
+.pretext-case :where(button, input, textarea, select, summary, a):focus-visible {
   outline: 2px solid #ffe2a0;
   outline-offset: 3px;
 }
 
-.alibi-case .ac-primary {
+.pretext-case .ac-primary {
   background: var(--ac-brass);
   border-color: var(--ac-brass);
   color: #23190e;
   font-weight: 650;
 }
 
-.alibi-case .ac-primary:hover { background: #f2d39c; color: #23190e; }
+.pretext-case .ac-primary:hover { background: #f2d39c; color: #23190e; }
 
-.alibi-case .ac-text-button {
+.pretext-case .ac-text-button {
   background: transparent;
   border: 0;
   color: var(--ac-brass);
@@ -81,11 +81,11 @@
   text-underline-offset: .22em;
 }
 
-.alibi-case .ac-text-button:hover { background: transparent; color: var(--ac-ink); }
-.alibi-case .ac-status { color: #f7cc8f; font-size: .88rem; }
-.alibi-case .ac-status:empty { margin: 0; }
+.pretext-case .ac-text-button:hover { background: transparent; color: var(--ac-ink); }
+.pretext-case .ac-status { color: #f7cc8f; font-size: .88rem; }
+.pretext-case .ac-status:empty { margin: 0; }
 
-.alibi-case .ac-label {
+.pretext-case .ac-label {
   color: var(--ac-brass);
   font: 650 .68rem/1.5 system-ui, sans-serif;
   letter-spacing: .13em;
@@ -145,7 +145,7 @@
 .ac-stage { position: relative; aspect-ratio: 3 / 2; }
 .ac-scene-image { display: block; width: 100%; height: 100%; }
 
-.alibi-case .ac-hotspot {
+.pretext-case .ac-hotspot {
   position: absolute;
   left: var(--x);
   top: var(--y);
@@ -160,9 +160,9 @@
   border-radius: 50%;
 }
 
-.alibi-case .ac-hotspot:hover,
-.alibi-case .ac-hotspot[aria-expanded="true"],
-.alibi-case .ac-hotspot:focus-within {
+.pretext-case .ac-hotspot:hover,
+.pretext-case .ac-hotspot[aria-expanded="true"],
+.pretext-case .ac-hotspot:focus-within {
   background: transparent;
   z-index: 1;
 }
@@ -251,8 +251,8 @@
   white-space: pre-line;
 }
 
-.alibi-case .ac-evidence-copy > p { margin: 0; }
-.alibi-case .ac-evidence-copy > p + p { margin-block-start: .7em; }
+.pretext-case .ac-evidence-copy > p { margin: 0; }
+.pretext-case .ac-evidence-copy > p + p { margin-block-start: .7em; }
 
 .ac-evidence-copy--observation {
   border-inline-start: 2px solid var(--ac-rule);
@@ -311,7 +311,7 @@
   box-shadow: inset 0 0 0 3px #362b20;
 }
 
-.alibi-case .ac-wheels {
+.pretext-case .ac-wheels {
   display: flex;
   justify-content: space-between;
   gap: .25rem;
@@ -322,9 +322,9 @@
 
 .ac-wheels legend { color: var(--ac-muted); font-size: .82rem; padding: 0 0 .55rem; }
 .ac-wheel { display: grid; gap: 1px; min-width: 0; width: min(100%, 3.4rem); }
-.alibi-case .ac-wheel button { padding: .05rem; color: var(--ac-brass); }
+.pretext-case .ac-wheel button { padding: .05rem; color: var(--ac-brass); }
 
-.alibi-case .ac-wheel input {
+.pretext-case .ac-wheel input {
   padding: .4rem .2rem;
   width: 100%;
   text-align: center;
@@ -333,7 +333,7 @@
   box-shadow: inset 0 0 0 2px #272316;
 }
 
-.alibi-case .ac-lock-study .ac-wheel input { border-radius: 50%; border-color: #a28254; }
+.pretext-case .ac-lock-study .ac-wheel input { border-radius: 50%; border-color: #a28254; }
 .ac-lock > .ac-primary { display: block; width: 100%; padding-inline: .35rem; }
 
 .ac-hint {
@@ -380,7 +380,7 @@
 .ac-record-list li,
 .ac-timeline-list li { margin-bottom: .3rem; }
 
-.alibi-case :is(.ac-record-list, .ac-timeline-list) button {
+.pretext-case :is(.ac-record-list, .ac-timeline-list) button {
   width: 100%;
   border: 1px solid transparent;
   border-bottom-color: var(--ac-rule);
@@ -389,8 +389,8 @@
   text-align: start;
 }
 
-.alibi-case :is(.ac-record-list, .ac-timeline-list) button:hover,
-.alibi-case :is(.ac-record-list, .ac-timeline-list) button[aria-current] {
+.pretext-case :is(.ac-record-list, .ac-timeline-list) button:hover,
+.pretext-case :is(.ac-record-list, .ac-timeline-list) button[aria-current] {
   background: #292217;
   border-color: #8b714c;
 }
@@ -510,7 +510,7 @@
 .ac-support-axis h5 { color: var(--ac-brass); font-size: 1rem; margin: 0; }
 .ac-support-axis p { margin: .35rem 0; }
 
-.alibi-case .ac-epilogue {
+.pretext-case .ac-epilogue {
   padding: 0;
   margin: 0;
   border: 1px solid var(--ac-rule);
@@ -545,7 +545,7 @@
 }
 
 @media (max-width: 550px) {
-  .alibi-case { margin-block-start: .85rem; }
+  .pretext-case { margin-block-start: .85rem; }
   .ac-proof, .ac-theory { grid-template-columns: minmax(0, 1fr); }
   .ac-theory { gap: .2rem; }
   .ac-rooms span { font-size: .81rem; padding-inline: .35rem; }
@@ -553,5 +553,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .alibi-case button { transition: none; }
+  .pretext-case button { transition: none; }
 }

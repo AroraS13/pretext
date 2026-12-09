@@ -1,6 +1,6 @@
 // Offline browser regression using the real FastAPI routes, scripted characters and Chromium.
 // Install Playwright and its Chromium, then run with the repo's Python environment:
-// ALIBI_TEST_PYTHON=.venv/bin/python node tests/test_v2_interview_events.cjs
+// PRETEXT_TEST_PYTHON=.venv/bin/python node tests/test_v2_interview_events.cjs
 const assert = require("node:assert/strict");
 const {spawn} = require("node:child_process");
 const path = require("node:path");
@@ -8,7 +8,7 @@ const {createInterface} = require("node:readline");
 const {chromium} = require("playwright");
 const walkthrough = require("./fixtures/v2/walkthrough.json");
 
-const origin = "http://alibi.test";
+const origin = "http://pretext.test";
 const sessions = "/api/v2/sessions";
 const note = "Check the sequence <before> drawing a conclusion.";
 const transcript = String.raw`
@@ -36,9 +36,9 @@ with TestClient(app) as client:
 
 function transport() {
   const process = require("node:process");
-  const child = spawn(process.env.ALIBI_TEST_PYTHON ?? "python", ["-c", transcript], {
+  const child = spawn(process.env.PRETEXT_TEST_PYTHON ?? "python", ["-c", transcript], {
     cwd: path.join(__dirname, ".."),
-    env: {...process.env, ALIBI_V2_LIVE_CHARACTERS: "0", ALIBI_V2_LIVE_GENERATION: "0"},
+    env: {...process.env, PRETEXT_V2_LIVE_CHARACTERS: "0", PRETEXT_V2_LIVE_GENERATION: "0"},
     stdio: ["pipe", "pipe", "inherit"],
   });
   const pending = new Map();

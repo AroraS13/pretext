@@ -6,13 +6,13 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from alibi.v2 import routes
-from alibi.v2.contracts import (
+from pretext.v2 import routes
+from pretext.v2.contracts import (
     DialogueSegment, InterviewFailure, InterviewRuntimeError, InterviewUsage,
     InterrogateRequest, SuspectDecision, WordingVerdict,
 )
-from alibi.v2.demo import scripted_suspect
-from alibi.v2.engine import GameError, ReplyRejected, SessionStore
+from pretext.v2.demo import scripted_suspect
+from pretext.v2.engine import GameError, ReplyRejected, SessionStore
 from app import app
 
 

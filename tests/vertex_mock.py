@@ -11,7 +11,7 @@ SIGNATURE = "b2ZmbGluZQ=="
 @pytest.fixture
 def vertex_http(monkeypatch):
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
-    for name in ("ALIBI_MODEL", "ALIBI_CRITIC_MODEL", "ALIBI_VERTEX_LOCATION", "VERTEXAI_API_BASE"):
+    for name in ("PRETEXT_MODEL", "PRETEXT_CRITIC_MODEL", "PRETEXT_VERTEX_LOCATION", "VERTEXAI_API_BASE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "fallback-project")
     monkeypatch.setenv("VERTEXAI_PROJECT", "offline-course-project")

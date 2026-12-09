@@ -8,16 +8,16 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 
-from alibi.v2 import playtest
-from alibi.v2.activity_routes import LAUNCH_HEADER, SESSION_HEADER
-from alibi.v2.agent_activity import ActivityStore, Stage, Status, mark
-from alibi.v2.contracts import Theory
-from alibi.v2.engine import SessionStore
-from alibi.v2.routes import create_router
-from alibi_agents.v2_director import run_director
-from alibi_agents.v2_generation import V2Generator, save_pregenerated
-from alibi_agents.v2_suspect import run_suspect
-from alibi_agents.v2_suspect_verifier import verify_wording
+from pretext.v2 import playtest
+from pretext.v2.activity_routes import LAUNCH_HEADER, SESSION_HEADER
+from pretext.v2.agent_activity import ActivityStore, Stage, Status, mark
+from pretext.v2.contracts import Theory
+from pretext.v2.engine import SessionStore
+from pretext.v2.routes import create_router
+from pretext_agents.v2_director import run_director
+from pretext_agents.v2_generation import V2Generator, save_pregenerated
+from pretext_agents.v2_suspect import run_suspect
+from pretext_agents.v2_suspect_verifier import verify_wording
 from evaluation.generation_fake import ScriptedModel
 from evaluation.v2_generation_creative_fixtures import CreativeModels, DRAFTS, MockDetective, MockVerifier
 from evaluation.v2_suspect_offline import OfflineModel
@@ -128,7 +128,7 @@ def test_generation_launch_keeps_verified_case_after_advisory_timeout(monkeypatc
                 model = DelayedArchitect([premise.model_dump_json()])
             return model, settings
 
-        monkeypatch.delenv("ALIBI_V2_PREGENERATED_PATH", raising=False)
+        monkeypatch.delenv("PRETEXT_V2_PREGENERATED_PATH", raising=False)
         monkeypatch.setattr(playtest, "V2Generator", lambda: V2Generator(factory))
         app = app_with(playtest.playtest_router(SessionStore(), live_generation=True))
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -177,7 +177,7 @@ def test_accepted_replay_has_only_historical_provenance_and_scripted_gameplay(tm
     accepted, run = asyncio.run(V2Generator(CreativeModels(drafts=[premise], critics=[MockDetective(premise)])).generate())
     path = tmp_path / "accepted.json"
     save_pregenerated(path, accepted, run)
-    monkeypatch.setenv("ALIBI_V2_PREGENERATED_PATH", str(path))
+    monkeypatch.setenv("PRETEXT_V2_PREGENERATED_PATH", str(path))
 
     def unexpected_call(role):
         raise AssertionError("The replay must not select a model")
@@ -331,7 +331,7 @@ def test_advisory_mismatch_and_real_critic_tool_results_are_safe(monkeypatch):
     wrong = Theory(suspect_id=premise.culprit, method_id="glass_lid", motive_id="prevent_comparison")
     models = CreativeModels(drafts=[premise], verifiers=[MockVerifier("unsupported_detail")],
                             critics=[MockDetective(premise, theory=wrong)])
-    monkeypatch.delenv("ALIBI_V2_PREGENERATED_PATH", raising=False)
+    monkeypatch.delenv("PRETEXT_V2_PREGENERATED_PATH", raising=False)
     monkeypatch.setattr(playtest, "V2Generator", lambda: V2Generator(models))
     client = TestClient(app_with(playtest.playtest_router(SessionStore(), live_generation=True)))
     view = client.post(f"{SESSIONS}/generated").json()

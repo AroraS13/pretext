@@ -1,5 +1,5 @@
 [project]
-name = "alibi"
+name = "pretext"
 version = "0.1.0"
 description = "Agentic detective game (course project)"
 requires-python = ">=3.10"

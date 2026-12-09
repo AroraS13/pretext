@@ -2,11 +2,11 @@
 
 import json
 
-from alibi.v2.contracts import SuspectContext
-from alibi.v2.demo import scripted_suspect
-from alibi.v2.reference_presentation import INTERVIEW_REPLIES
-from alibi_agents import v2_suspect_runtime
-from alibi_agents.model import model_for
+from pretext.v2.contracts import SuspectContext
+from pretext.v2.demo import scripted_suspect
+from pretext.v2.reference_presentation import INTERVIEW_REPLIES
+from pretext_agents import v2_suspect_runtime
+from pretext_agents.model import model_for
 from app import V2_LIVE_CHARACTERS, V2_LIVE_GENERATION, app
 from evaluation.v2_suspect_offline import OfflineModel
 

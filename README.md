@@ -13,6 +13,8 @@ uv run uvicorn app:app --port 8000
 
 Open http://127.0.0.1:8000 for the reference investigation. The game defaults to scripted interviews and director reactions and runs without model credentials. See the [playtest setup](docs/V2_PLAYTEST.md) and [API contracts](docs/V2_CONTRACTS.md).
 
+The Python packages are `pretext/` and `pretext_agents/`. New configurations use `PRETEXT_` environment variables. Existing `ALIBI_` settings are read when the corresponding `PRETEXT_` setting is absent. The examples and deployment guide use the new names.
+
 **Grader URL** · Pending the verified Cloud Run deployment and authorized Columbia access. Follow [deployment issue #12](https://github.com/AroraS13/alibi/issues/12).
 
 ## Three V2 grader walkthroughs
@@ -20,7 +22,7 @@ Open http://127.0.0.1:8000 for the reference investigation. The game defaults to
 Each walkthrough starts from a fresh page at `/` and can run independently. For local reproduction from the repository root, start the server with both live flags off.
 
 ```sh
-ALIBI_V2_LIVE_CHARACTERS=0 ALIBI_V2_LIVE_GENERATION=0 uv run uvicorn app:app --port 8000
+PRETEXT_V2_LIVE_CHARACTERS=0 PRETEXT_V2_LIVE_GENERATION=0 uv run uvicorn app:app --port 8000
 ```
 
 1. **Unlock the cabinet recorder.** Choose **The Queen's Fare · authored investigation**, then **Start investigation**. In the gallery, select **Lantern cue sheet** and **Examine object**. In the security office, examine **Recorder legend**, then select the locked **Playback compartment**. Translate Crown, Boat, Widow using the legend, enter `683` and select **Try combination**. Select **Examine object**. The **Cabinet recorder strip** appears as collected evidence. The walkthrough contains a puzzle answer.
@@ -37,10 +39,10 @@ The final desktop and mobile browser checks covered both locks, explicit confron
 
 | Concept | Implementation |
 | --- | --- |
-| Structured output | `alibi_agents/v2_generation_draft.py` defines the typed mystery draft. `alibi_agents/v2_generation.py` runs the architect, writer, verifier and critic stages with structured schemas. `alibi/v2/contracts.py` defines the suspect decision, wording verdict, and director decision. |
-| Run context and state | `alibi_agents/v2_critic.py` gives the critic a fresh game's actions and public observations. `alibi/v2/engine.py` owns evidence, revisions, testimony, event checkpoints, and final filing. `alibi_agents/v2_suspect.py` works from one witness's scoped snapshot. |
-| Guardrails | `alibi_agents/v2_suspect.py` checks allowed output and `alibi_agents/v2_suspect_verifier.py` reviews wording independently. `alibi/v2/engine.py` checks gates, exact claim agreement and current revisions before recording canonical claims. `alibi_agents/v2_narrative_fidelity.py` checks the scope and factual fidelity of proposed narration. |
-| Generator and independent critic | `alibi_agents/v2_generation.py` compiles the draft, verifies player-facing wording, and runs a separately scoped detective whose solution is advisory. `alibi_agents/v2_critic_review.py` checks proof and citations in the offline evaluation. |
+| Structured output | `pretext_agents/v2_generation_draft.py` defines the typed mystery draft. `pretext_agents/v2_generation.py` runs the architect, writer, verifier and critic stages with structured schemas. `pretext/v2/contracts.py` defines the suspect decision, wording verdict, and director decision. |
+| Run context and state | `pretext_agents/v2_critic.py` gives the critic a fresh game's actions and public observations. `pretext/v2/engine.py` owns evidence, revisions, testimony, event checkpoints, and final filing. `pretext_agents/v2_suspect.py` works from one witness's scoped snapshot. |
+| Guardrails | `pretext_agents/v2_suspect.py` checks allowed output and `pretext_agents/v2_suspect_verifier.py` reviews wording independently. `pretext/v2/engine.py` checks gates, exact claim agreement and current revisions before recording canonical claims. `pretext_agents/v2_narrative_fidelity.py` checks the scope and factual fidelity of proposed narration. |
+| Generator and independent critic | `pretext_agents/v2_generation.py` compiles the draft, verifies player-facing wording, and runs a separately scoped detective whose solution is advisory. `pretext_agents/v2_critic_review.py` checks proof and citations in the offline evaluation. |
 | Offline evaluation | `evaluation/v2_generation_eval.py` exercises creative cases, rejection and revision with scripted transport. `evaluation/v2_suspect_offline.py` replays verifier fixtures for grounded dialogue, retractions, and adversarial assertions. |
 
 ## Evaluation
@@ -56,7 +58,7 @@ uv run --offline --frozen python -m evaluation.v2_suspect_release_eval
 
 ### Offline and scripted results
 
-The release checkout passed **316 pytest tests**. The scripted generation evaluator passed **8/8** checks, the scripted suspect verifier passed **16/16**, and the scripted suspect release comparison passed **16/16** across two arms. Desktop and mobile Chromium walkthroughs passed against the local scripted routes and the SDK-mocked app. These checks exercise the game and SDK enforcement with preset responses.
+The release checkout passed **316 pytest tests** before the rename and **317** after adding a compatibility check for environment settings. The scripted generation evaluator passed **8/8** checks, the scripted suspect verifier passed **16/16**, and the scripted suspect release comparison passed **16/16** across two arms. Desktop and mobile Chromium walkthroughs passed against the local scripted routes and the SDK-mocked app. These checks exercise the game and SDK enforcement with preset responses.
 
 ### Live Vertex results
 

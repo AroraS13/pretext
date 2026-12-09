@@ -2,9 +2,9 @@
 
 import pytest
 
-from alibi.v2.contracts import DialogueSegment, InterrogateRequest, SuspectDecision
-from alibi.v2.engine import GameSession, ReplyRejected
-from alibi.v2.reference import reference_case
+from pretext.v2.contracts import DialogueSegment, InterrogateRequest, SuspectDecision
+from pretext.v2.engine import GameSession, ReplyRejected
+from pretext.v2.reference import reference_case
 
 
 @pytest.mark.parametrize(("suspect", "relationship", "opening", "reply"), [
@@ -27,7 +27,7 @@ def test_authored_intro_and_relationship_are_dialogue_without_testimony(suspect,
 def test_generated_raw_relationship_can_ground_verification_but_cannot_be_rendered():
     from random import Random
 
-    from alibi_agents.v2_generation_creative import compile_creative
+    from pretext_agents.v2_generation_creative import compile_creative
     from evaluation.v2_generation_creative_fixtures import DRAFTS
 
     case = compile_creative(DRAFTS[0], Random(19), legacy_grounding=True)

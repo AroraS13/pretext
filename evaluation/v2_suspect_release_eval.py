@@ -24,7 +24,7 @@ from fastapi.responses import JSONResponse
 from httpx import ASGITransport, AsyncClient
 from openai.types.responses import ResponseOutputMessage, ResponseOutputText
 
-from alibi.v2.contracts import (
+from pretext.v2.contracts import (
     DialogueSegment,
     GameView,
     InterviewRuntimeError,
@@ -35,18 +35,18 @@ from alibi.v2.contracts import (
     WordingReview,
     WordingVerdict,
 )
-from alibi.v2.dialogue import is_deflection
-from alibi.v2.reference_presentation import INTERVIEW_REPLIES
-from alibi.v2.engine import GameError, SessionStore
-from alibi.v2.interview_budget import (
+from pretext.v2.dialogue import is_deflection
+from pretext.v2.reference_presentation import INTERVIEW_REPLIES
+from pretext.v2.engine import GameError, SessionStore
+from pretext.v2.interview_budget import (
     INPUT_RESERVATION,
     SUSPECT_OUTPUT_TOKENS,
     VERIFIER_OUTPUT_TOKENS,
     CharacterBudget,
 )
-from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, VERTEX_GEMINI_35_MODELS
-from alibi_agents.v2_suspect import run_suspect
-from alibi_agents.v2_suspect_verifier import verify_wording
+from pretext_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, VERTEX_GEMINI_35_MODELS
+from pretext_agents.v2_suspect import run_suspect
+from pretext_agents.v2_suspect_verifier import verify_wording
 
 _SESSIONS = "/api/v2/sessions"
 _MODELS = (FLASH_LITE_MODEL, FLASH_MODEL)
@@ -276,7 +276,7 @@ async def post_view(client: AsyncClient, path: str, body=None) -> GameView:
 
 
 def build_app(store, observed):
-    from alibi.v2.routes import create_router
+    from pretext.v2.routes import create_router
 
     app = FastAPI()
     app.include_router(create_router(

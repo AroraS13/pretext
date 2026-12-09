@@ -8,16 +8,16 @@ from random import Random
 import pytest
 from pydantic import ValidationError
 
-from alibi.v2.contracts import Gate
-from alibi.v2.engine import GameSession
-from alibi.v2.validation import combination, hypotheses, indexed
-from alibi_agents.v2_critic import CriticInvestigation
-from alibi_agents.v2_generation import Stage, V2Generator, editorial_feedback, replay_review, review_case
-from alibi_agents.v2_generation_case import compile_mystery
-from alibi_agents.v2_generation_creative import WHY, compile_creative, validate_creative_grounding
-from alibi_agents.v2_generation_writer import fact_packets
-from alibi_agents.v2_narrative_fidelity import FidelityFinding, FidelityVerdict, assess_fidelity
-from alibi_agents.v2_narrative_review import NarrativeNote, NarrativeReview, review_narrative
+from pretext.v2.contracts import Gate
+from pretext.v2.engine import GameSession
+from pretext.v2.validation import combination, hypotheses, indexed
+from pretext_agents.v2_critic import CriticInvestigation
+from pretext_agents.v2_generation import Stage, V2Generator, editorial_feedback, replay_review, review_case
+from pretext_agents.v2_generation_case import compile_mystery
+from pretext_agents.v2_generation_creative import WHY, compile_creative, validate_creative_grounding
+from pretext_agents.v2_generation_writer import fact_packets
+from pretext_agents.v2_narrative_fidelity import FidelityFinding, FidelityVerdict, assess_fidelity
+from pretext_agents.v2_narrative_review import NarrativeNote, NarrativeReview, review_narrative
 from evaluation.generation_fake import ScriptedModel
 from evaluation.v2_generation_fixtures import GOLD, OfflineModels, draft
 from evaluation.v2_generation_creative_fixtures import DRAFTS, CreativeModels, MockDetective, MockWriter, walkthrough
@@ -268,7 +268,7 @@ def test_causal_blocker_has_safe_revision_guidance():
 
 
 def test_advisory_narrative_blocker_does_not_trigger_a_generation_revision(caplog):
-    caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
+    caplog.set_level(logging.INFO, logger="pretext_agents.v2_generation")
     secret = "PRIVATE CRITIC NOTES MUST STAY SERVER SIDE"
     premise = DRAFTS[0]
     blocker = NarrativeNote(
@@ -286,7 +286,7 @@ def test_advisory_narrative_blocker_does_not_trigger_a_generation_revision(caplo
 
 
 def test_missing_mandatory_filing_field_is_a_rejected_structured_output(caplog):
-    caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
+    caplog.set_level(logging.INFO, logger="pretext_agents.v2_generation")
     premise = DRAFTS[0]
     detective = ScriptedModel(["Ready to file.", walkthrough(premise).verdict().theory.model_dump_json(exclude={"motive_id"})])
     models = CreativeModels(drafts=[premise], critics=[detective])

@@ -18,21 +18,21 @@ from uuid import uuid4
 
 from pydantic import Field
 
-from alibi.v2.contracts import CaseDefinition, GenerationOutcome, Model, Theory, TraceEvent
-from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, MODEL_TIMEOUT_ERRORS
-from alibi_agents.v2_critic import MAX_BATCHES, CriticVerdict, InvestigationBatch, InvestigationSnapshot, NarrativeCriticVerdict
-from alibi_agents.v2_generation import (
+from pretext.v2.contracts import CaseDefinition, GenerationOutcome, Model, Theory, TraceEvent
+from pretext_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, MODEL_TIMEOUT_ERRORS
+from pretext_agents.v2_critic import MAX_BATCHES, CriticVerdict, InvestigationBatch, InvestigationSnapshot, NarrativeCriticVerdict
+from pretext_agents.v2_generation import (
     EXTENDED_TIMEOUTS, MAX_TURNS, REJECTED_OUTPUT, Attempt, GenerationMetric, GenerationRun, V2Generator,
     generation_model, load_pregenerated, outcome_digest, review_case, save_pregenerated, verify_presentation,
 )
-from alibi_agents.v2_generation_creative import compile_creative
-from alibi_agents.v2_generation_draft import MysteryDraft
-from alibi_agents.v2_generation_templates import CURRENT_SETTING, LEGACY_SETTING, GenerationSetting
-from alibi_agents.provider_errors import provider_failure
-from alibi_agents.v2_generation_writer import (
+from pretext_agents.v2_generation_creative import compile_creative
+from pretext_agents.v2_generation_draft import MysteryDraft
+from pretext_agents.v2_generation_templates import CURRENT_SETTING, LEGACY_SETTING, GenerationSetting
+from pretext_agents.provider_errors import provider_failure
+from pretext_agents.v2_generation_writer import (
     WRITER_INSTRUCTIONS, GenerationFidelityVerdict, OverlayError, PresentationEdit, PresentationOverlay, apply_overlay, fact_packets,
 )
-from alibi_agents.v2_narrative_fidelity import FidelityFinding, FidelityVerdict, assess_fidelity
+from pretext_agents.v2_narrative_fidelity import FidelityFinding, FidelityVerdict, assess_fidelity
 from evaluation.live_budget import BudgetedModel, LiveBudget, require_budgeted_model
 
 Phase = Literal["architect", "compile", "writer", "verifier", "critic"]

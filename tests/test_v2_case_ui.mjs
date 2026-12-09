@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import {mkdir, readFile, writeFile} from "node:fs/promises";
 import {join} from "node:path";
 
-const base = process.env.ALIBI_UI_URL ?? "http://127.0.0.1:8874";
-const chrome = process.env.ALIBI_CHROME_URL ?? "http://127.0.0.1:9339";
-const screenshots = process.env.ALIBI_SCREENSHOTS;
-const liveMock = process.env.ALIBI_UI_LIVE_MOCK === "1";
+const base = process.env.PRETEXT_UI_URL ?? "http://127.0.0.1:8874";
+const chrome = process.env.PRETEXT_CHROME_URL ?? "http://127.0.0.1:9339";
+const screenshots = process.env.PRETEXT_SCREENSHOTS;
+const liveMock = process.env.PRETEXT_UI_LIVE_MOCK === "1";
 const fixtureDir = "tests/fixtures/v2";
 const walkthrough = JSON.parse(await readFile(join(fixtureDir, "walkthrough.json"), "utf8"));
 const fixtures = JSON.parse(await readFile(join(fixtureDir, "public_views.json"), "utf8"));
@@ -105,7 +105,7 @@ async function screenshot(name, section = false) {
   await cdp("Page.bringToFront");
   await ui(async section => {
     await Promise.all([...document.images].map(image => image.decode().catch(() => {})));
-    if (section) document.querySelector(".alibi-case").scrollIntoView();
+    if (section) document.querySelector(".pretext-case").scrollIntoView();
     else window.scrollTo(0, 0);
   }, section);
   const {data} = await cdp("Page.captureScreenshot", {format: "jpeg", quality: 85, captureBeyondViewport: false});
@@ -271,9 +271,9 @@ async function play({wrong = false, mobile = false} = {}) {
   await ui(() => { writes.length = 0; });
   await click("#start");
   await until("#ac-room-title");
-  await until("link#alibi-case-styles");
+  await until("link#pretext-case-styles");
   await ui(async () => {
-    const styles = document.querySelector("#alibi-case-styles");
+    const styles = document.querySelector("#pretext-case-styles");
     if (styles.sheet) return;
     await new Promise(resolve => styles.addEventListener("load", resolve, {once: true}));
   });

@@ -8,14 +8,26 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import app as application
-from alibi.v2 import playtest
-from alibi.v2.engine import SessionStore
-from alibi_agents.v2_generation import V2Generator
+from pretext.config import getenv
+from pretext.v2 import playtest
+from pretext.v2.engine import SessionStore
+from pretext_agents.v2_generation import V2Generator
 from evaluation.generation_fake import ScriptedModel
 from evaluation.v2_generation_creative_fixtures import DRAFTS, CreativeModels, MockDetective
 from evaluation.v2_generation_fixtures import GOLD, investigation_steps
 
 SESSIONS = "/api/v2/sessions"
+
+
+def test_pretext_settings_take_precedence_over_legacy_names(monkeypatch):
+    key = "PRETEXT_V2_PREGENERATED_PATH"
+    monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("ALIBI_V2_PREGENERATED_PATH", "/tmp/accepted-case.json")
+    assert getenv(key) == "/tmp/accepted-case.json"
+    monkeypatch.setenv(key, "")
+    assert getenv(key) == ""
+    monkeypatch.setenv(key, "/tmp/new-case.json")
+    assert getenv(key) == "/tmp/new-case.json"
 
 
 def test_launcher_only_offers_ai_generation_when_enabled(monkeypatch):
@@ -36,7 +48,7 @@ def test_launcher_only_offers_ai_generation_when_enabled(monkeypatch):
 def test_launcher_distinguishes_accepted_replay_from_live_generation(monkeypatch):
     client = TestClient(application.app)
     monkeypatch.setattr(application, "V2_LIVE_GENERATION", True)
-    monkeypatch.setenv("ALIBI_V2_PREGENERATED_PATH", "/tmp/accepted-case.json")
+    monkeypatch.setenv("PRETEXT_V2_PREGENERATED_PATH", "/tmp/accepted-case.json")
     monkeypatch.setattr(playtest, "accepted_replay_available", lambda path: True)
     launcher = client.get("/").text
     assert 'value="replay">Factually verified case replay · no live generation</option>' in launcher

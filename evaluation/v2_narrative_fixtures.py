@@ -3,8 +3,8 @@
 import json
 from dataclasses import dataclass
 
-from alibi_agents.v2_critic import CriticVerdict, NarrativeCriticVerdict
-from alibi_agents.v2_narrative_review import Criterion, NarrativeNote, NarrativeReview
+from pretext_agents.v2_critic import CriticVerdict, NarrativeCriticVerdict
+from pretext_agents.v2_narrative_review import Criterion, NarrativeNote, NarrativeReview
 from evaluation.generation_fake import ScriptedModel
 from evaluation.v2_generation_fixtures import GOLD, investigation_steps
 

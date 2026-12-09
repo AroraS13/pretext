@@ -12,19 +12,19 @@ from fastapi.testclient import TestClient
 from httpx import Request
 from openai import APIConnectionError
 
-from alibi.v2.contracts import AccusationRequest, InterrogateRequest, ProofGroup, UnlockRequest
-from alibi.v2.engine import GameSession, SessionStore
-from alibi.v2.routes import GENERATOR_TIMEOUT, create_router
-from alibi.v2.validation import combination, hypotheses, indexed, reachable, validate_case
-from alibi_agents.v2_critic import MAX_BATCHES, CriticInvestigation, Inquiry, simulate_witness
-from alibi_agents.v2_critic_review import review_filing
-from alibi_agents.v2_generation import (
+from pretext.v2.contracts import AccusationRequest, InterrogateRequest, ProofGroup, UnlockRequest
+from pretext.v2.engine import GameSession, SessionStore
+from pretext.v2.routes import GENERATOR_TIMEOUT, create_router
+from pretext.v2.validation import combination, hypotheses, indexed, reachable, validate_case
+from pretext_agents.v2_critic import MAX_BATCHES, CriticInvestigation, Inquiry, simulate_witness
+from pretext_agents.v2_critic_review import review_filing
+from pretext_agents.v2_generation import (
     EXTENDED_TIMEOUTS, MAX_OUTPUT, SYNCHRONOUS_TIMEOUTS, V2Generator, load_pregenerated, save_pregenerated,
 )
-from alibi_agents.v2_generation_case import compile_mystery
-from alibi_agents.v2_generation_creative import ESSENTIAL, compile_creative
-from alibi_agents.v2_generation_draft import MysteryDraft
-from alibi_agents.v2_generation_writer import PresentationOverlay, apply_overlay, fact_packets
+from pretext_agents.v2_generation_case import compile_mystery
+from pretext_agents.v2_generation_creative import ESSENTIAL, compile_creative
+from pretext_agents.v2_generation_draft import MysteryDraft
+from pretext_agents.v2_generation_writer import PresentationOverlay, apply_overlay, fact_packets
 from evaluation.generation_fake import ScriptedModel
 from evaluation.v2_generation_eval import invalid_cases, offline_eval
 from evaluation.v2_generation_creative_fixtures import (
@@ -77,7 +77,7 @@ def test_validator_rejects_entire_candidate_before_an_interview(monkeypatch):
     def bad_compile(*args):
         validate_case(invalid)
 
-    monkeypatch.setattr("alibi_agents.v2_generation.compile_creative", bad_compile)
+    monkeypatch.setattr("pretext_agents.v2_generation.compile_creative", bad_compile)
     models = CreativeModels(drafts=DRAFTS)
     outcome = asyncio.run(V2Generator(models)())
     assert models.calls == ["generator", "generator"]
@@ -166,7 +166,7 @@ class StallingCritic(ScriptedModel):
 
 
 def test_stage_timeout_cancels_and_preserves_completed_usage(caplog):
-    caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
+    caplog.set_level(logging.INFO, logger="pretext_agents.v2_generation")
     critic = StallingCritic([("investigate", {"interviews": [], "locks": []})])
     models = CreativeModels(drafts=[DRAFTS[0]], critics=[critic])
     outcome = asyncio.run(V2Generator(models, critic_timeout=0.1)())
@@ -221,7 +221,7 @@ def test_http_generation_still_uses_the_synchronous_profile(monkeypatch):
         observed.append(timeouts)
         return start_stage(role, timeouts, deadline)
 
-    monkeypatch.delenv("ALIBI_V2_PREGENERATED_PATH", raising=False)
+    monkeypatch.delenv("PRETEXT_V2_PREGENERATED_PATH", raising=False)
     monkeypatch.setattr(generator, "start_stage", track)
     app = FastAPI()
     app.include_router(create_router(SessionStore(), generator=generator))
@@ -231,7 +231,7 @@ def test_http_generation_still_uses_the_synchronous_profile(monkeypatch):
     assert observed[0].deadline == 135
 
 def test_malformed_draft_and_raw_provider_error_are_redacted(caplog):
-    caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
+    caplog.set_level(logging.INFO, logger="pretext_agents.v2_generation")
     sentinel = "PRIVATE_PAYLOAD_NEVER_RETURNED"
     models = CreativeModels(drafts=[json.dumps({"prose": sentinel}), RuntimeError(sentinel)])
     outcome = asyncio.run(V2Generator(models)())
@@ -432,7 +432,7 @@ def test_writer_overlay_diagnostic_is_specific_and_redacted(change, reason, capl
     premise = DRAFTS[0]
     models = CreativeModels(drafts=[premise], writers=[MockWriter(change), MockWriter()],
                             critics=[MockDetective(premise)])
-    caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
+    caplog.set_level(logging.INFO, logger="pretext_agents.v2_generation")
     outcome, run = asyncio.run(V2Generator(models).generate())
     assert outcome.source == "generated"
     assert run.attempts[0].fidelity == "invalid_overlay"
@@ -629,7 +629,7 @@ def test_pregenerated_outcome_retains_trace_without_requesting_models(tmp_path, 
     assert load_pregenerated(artifact) == outcome
     with pytest.raises(FileExistsError):
         save_pregenerated(artifact, outcome, run)
-    monkeypatch.setenv("ALIBI_V2_PREGENERATED_PATH", str(artifact))
+    monkeypatch.setenv("PRETEXT_V2_PREGENERATED_PATH", str(artifact))
     models = CreativeModels()
     assert asyncio.run(V2Generator(models)()) == outcome.model_copy(update={"replayed": True})
     changed = json.loads(artifact.read_text())

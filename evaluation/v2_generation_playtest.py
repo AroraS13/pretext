@@ -12,13 +12,13 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from alibi.v2.engine import GameError, SessionStore
-from alibi.v2.routes import create_router
-from alibi_agents.v2_director import run_director
-from alibi_agents.v2_generation_creative import with_creative_grounding
-from alibi_agents.v2_generation_templates import CURRENT_SETTING
-from alibi_agents.v2_suspect import run_suspect
-from alibi_agents.v2_suspect_verifier import verify_wording
+from pretext.v2.engine import GameError, SessionStore
+from pretext.v2.routes import create_router
+from pretext_agents.v2_director import run_director
+from pretext_agents.v2_generation_creative import with_creative_grounding
+from pretext_agents.v2_generation_templates import CURRENT_SETTING
+from pretext_agents.v2_suspect import run_suspect
+from pretext_agents.v2_suspect_verifier import verify_wording
 from evaluation.v2_generation_checkpoint import (
     PROJECT_ROOT, CheckpointError, check_checkpoint, private_directory, read_checkpoint,
 )
@@ -84,11 +84,11 @@ def main() -> int:
     except (ValueError, OSError):
         parser.error("Unable to load the private checkpoint.")
     if args.live_characters:
-        with NamedTemporaryFile(mode="w", encoding="utf-8", prefix="alibi-preview-", suffix=".log",
+        with NamedTemporaryFile(mode="w", encoding="utf-8", prefix="pretext-preview-", suffix=".log",
                                 delete=False) as log:
             handler = logging.StreamHandler(log)
             handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-            for name in ("alibi_agents.v2_suspect_runtime", "alibi.v2.routes"):
+            for name in ("pretext_agents.v2_suspect_runtime", "pretext.v2.routes"):
                 logger = logging.getLogger(name)
                 logger.setLevel(logging.INFO)
                 logger.addHandler(handler)

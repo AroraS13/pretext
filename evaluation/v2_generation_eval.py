@@ -11,18 +11,18 @@ from random import Random
 from statistics import median
 from time import monotonic
 
-from alibi.v2.contracts import Gate, Rule
-from alibi.v2.validation import validate_case
-from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, MODEL_TIMEOUT_ERRORS
-from alibi_agents.v2_generation import (
+from pretext.v2.contracts import Gate, Rule
+from pretext.v2.validation import validate_case
+from pretext_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, MODEL_TIMEOUT_ERRORS
+from pretext_agents.v2_generation import (
     EXTENDED_TIMEOUTS, REJECTED_OUTPUT, SYNCHRONOUS_TIMEOUTS, GenerationRun,
     V2Generator, generation_model, save_pregenerated, verify_presentation,
 )
-from alibi_agents.v2_generation_creative import compile_creative
-from alibi_agents.provider_errors import provider_failure
-from alibi_agents.v2_generation_writer import fact_packets
-from alibi_agents.v2_narrative_fidelity import FidelityPassage, assess_findings
-from alibi_agents.v2_generation_case import compile_mystery
+from pretext_agents.v2_generation_creative import compile_creative
+from pretext_agents.provider_errors import provider_failure
+from pretext_agents.v2_generation_writer import fact_packets
+from pretext_agents.v2_narrative_fidelity import FidelityPassage, assess_findings
+from pretext_agents.v2_generation_case import compile_mystery
 from evaluation.live_budget import BudgetedModel, LiveBudget, require_budgeted_model
 
 TIMEOUT_PROFILES = {"synchronous": SYNCHRONOUS_TIMEOUTS, "extended": EXTENDED_TIMEOUTS}

@@ -10,16 +10,16 @@ import httpx
 import pytest
 from agents import ModelBehaviorError, ModelRefusalError
 
-from alibi.v2.contracts import DialogueSegment, InterrogateRequest, SuspectDecision
-from alibi.v2.validation import combination, indexed
-from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL
-from alibi_agents.v2_generation import MAX_OUTPUT, V2Generator, load_pregenerated, outcome_digest
-from alibi_agents.v2_generation_creative import CHARACTER_OBJECTIVE, compile_creative, validate_creative_grounding
-from alibi_agents.v2_generation_draft import ArchitectOutputSchema, MysteryDraft
-from alibi_agents.v2_generation_templates import LEGACY_SETTING
-from alibi_agents.v2_critic import CriticInvestigation, CriticOutputSchema, InvalidCriticVerdict
-from alibi_agents.v2_generation_writer import PresentationOverlay, apply_overlay, fact_packets
-from alibi.v2.engine import GameSession
+from pretext.v2.contracts import DialogueSegment, InterrogateRequest, SuspectDecision
+from pretext.v2.validation import combination, indexed
+from pretext_agents.model import FLASH_LITE_MODEL, FLASH_MODEL
+from pretext_agents.v2_generation import MAX_OUTPUT, V2Generator, load_pregenerated, outcome_digest
+from pretext_agents.v2_generation_creative import CHARACTER_OBJECTIVE, compile_creative, validate_creative_grounding
+from pretext_agents.v2_generation_draft import ArchitectOutputSchema, MysteryDraft
+from pretext_agents.v2_generation_templates import LEGACY_SETTING
+from pretext_agents.v2_critic import CriticInvestigation, CriticOutputSchema, InvalidCriticVerdict
+from pretext_agents.v2_generation_writer import PresentationOverlay, apply_overlay, fact_packets
+from pretext.v2.engine import GameSession
 from evaluation.generation_fake import ScriptedModel
 from evaluation.live_budget import INPUT_TOKEN_RESERVATION, LiveBudget
 from evaluation.v2_generation_checkpoint import (
@@ -133,8 +133,8 @@ def test_generated_dossiers_have_authored_shape_and_keep_private_concerns_privat
 
 
 def test_creative_grounding_rejects_missing_background_and_open_disclosures():
-    from alibi.v2.contracts import Gate, InterrogateRequest
-    from alibi_agents.v2_generation_draft import cast
+    from pretext.v2.contracts import Gate, InterrogateRequest
+    from pretext_agents.v2_generation_draft import cast
 
     draft = DRAFTS[0]
     case = compile_creative(draft, Random(36))
@@ -785,8 +785,8 @@ def test_private_preview_live_characters_use_production_vertex_adapters(vertex_h
     profile = next(item for item in candidate["knowledge"]
                    if any(claim["id"] == "parcel_account" for claim in item["claims"]))
     parcel = next(claim for claim in profile["claims"] if claim["id"] == "parcel_account")
-    caplog.set_level("INFO", logger="alibi_agents.v2_suspect_runtime")
-    caplog.set_level("INFO", logger="alibi.v2.routes")
+    caplog.set_level("INFO", logger="pretext_agents.v2_suspect_runtime")
+    caplog.set_level("INFO", logger="pretext.v2.routes")
 
     app = asyncio.run(preview_app(directory, live_characters=True))
     client = TestClient(app, base_url="http://127.0.0.1")

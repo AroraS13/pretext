@@ -1,6 +1,6 @@
 # Pretext V2 contracts
 
-The game is at `/`. The application connects the engine and model adapters in `alibi/v2/playtest.py`. The transport contracts are defined in `alibi/v2/contracts.py` and `alibi/v2/filing.py` and exposed in FastAPI's OpenAPI schema.
+The game is at `/`. The application connects the engine and model adapters in `pretext/v2/playtest.py`. The transport contracts are defined in `pretext/v2/contracts.py` and `pretext/v2/filing.py` and exposed in FastAPI's OpenAPI schema.
 
 ## Frontend
 
@@ -8,7 +8,7 @@ The game is at `/`. The application connects the engine and model adapters in `a
 
 ## V2 HTTP API
 
-All paths below are under `/api/v2/sessions`. Create and generation requests have no required body. Other write bodies reject extra fields. The complete transport schema is in `alibi/v2/contracts.py` and FastAPI's local OpenAPI output.
+All paths below are under `/api/v2/sessions`. Create and generation requests have no required body. Other write bodies reject extra fields. The complete transport schema is in `pretext/v2/contracts.py` and FastAPI's local OpenAPI output.
 
 | Method and path | Body | Success |
 | --- | --- | --- |

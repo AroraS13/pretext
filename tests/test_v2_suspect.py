@@ -12,18 +12,18 @@ from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient, Request, Response
 from openai import APIConnectionError, APIStatusError
 
-from alibi.v2.contracts import (
+from pretext.v2.contracts import (
     DirectorContext, DirectorOption, InterviewRuntimeError, InterrogateRequest, PublicClaim, WordingVerdict,
 )
-from alibi.v2.engine import GameError, SessionStore
-from alibi.v2.interview_budget import CharacterBudget, INPUT_RESERVATION
-from alibi.v2.interview_limits import InterviewDeadlines
-from alibi.v2.reference import reference_case
-from alibi.v2.routes import create_router
-from alibi_agents import v2_director
-from alibi_agents.v2_director import run_director
-from alibi_agents.v2_suspect import run_suspect
-from alibi_agents.v2_suspect_verifier import verify_wording
+from pretext.v2.engine import GameError, SessionStore
+from pretext.v2.interview_budget import CharacterBudget, INPUT_RESERVATION
+from pretext.v2.interview_limits import InterviewDeadlines
+from pretext.v2.reference import reference_case
+from pretext.v2.routes import create_router
+from pretext_agents import v2_director
+from pretext_agents.v2_director import run_director
+from pretext_agents.v2_suspect import run_suspect
+from pretext_agents.v2_suspect_verifier import verify_wording
 from evaluation.v2_suspect_gold import GOLD_REVIEWS, score_verifier
 from evaluation.v2_suspect_offline import OfflineModel
 from vertex_mock import vertex_http
@@ -267,7 +267,7 @@ def test_suspect_guardrail_rejects_before_verification(selection, caplog):
     ({"approved": True}, "invalid_output"),
 ])
 def test_verification_rejects_flags_missing_duplicate_and_malformed_claims(reply, code, caplog):
-    caplog.set_level("INFO", logger="alibi.v2.routes")
+    caplog.set_level("INFO", logger="pretext.v2.routes")
     suspect = OfflineModel(propose("I admit I stole the real object.", "collector_alibi"))
     verifier = OfflineModel(reply)
     client = api(suspect, verifier)
@@ -318,11 +318,11 @@ def test_provider_timeout_is_logged_with_the_same_attempt_id(caplog):
 
 
 def test_interview_timeout_config_requires_headroom(monkeypatch):
-    monkeypatch.setenv("ALIBI_V2_SUSPECT_TIMEOUT", "14")
-    monkeypatch.setenv("ALIBI_V2_VERIFIER_TIMEOUT", "9")
-    monkeypatch.setenv("ALIBI_V2_INTERVIEW_TIMEOUT", "25")
+    monkeypatch.setenv("PRETEXT_V2_SUSPECT_TIMEOUT", "14")
+    monkeypatch.setenv("PRETEXT_V2_VERIFIER_TIMEOUT", "9")
+    monkeypatch.setenv("PRETEXT_V2_INTERVIEW_TIMEOUT", "25")
     assert InterviewDeadlines.from_env() == InterviewDeadlines(14, 9, 25)
-    monkeypatch.setenv("ALIBI_V2_INTERVIEW_TIMEOUT", "24")
+    monkeypatch.setenv("PRETEXT_V2_INTERVIEW_TIMEOUT", "24")
     with pytest.raises(ValueError, match="headroom"):
         InterviewDeadlines.from_env()
 
@@ -694,7 +694,7 @@ def test_timing_summary_labels_stages_and_never_outputs_raw_exceptions():
 
 @pytest.mark.parametrize("failure_stage", ["suspect", "verifier"])
 def test_live_failure_uses_question_and_gates_for_recovery(failure_stage, caplog):
-    caplog.set_level("INFO", logger="alibi.v2.routes")
+    caplog.set_level("INFO", logger="pretext.v2.routes")
     suspect = OfflineModel(TimeoutError("PRIVATE_PROVIDER_DATA") if failure_stage == "suspect"
                            else propose("The suspect stole it."))
     verifier = OfflineModel(TimeoutError("PRIVATE_PROVIDER_DATA"))
@@ -778,8 +778,8 @@ def test_rejected_model_fact_cannot_choose_a_recovery_subject(question):
 def test_recovery_cannot_advance_claim_when_question_contains_theft_premise():
     from random import Random
 
-    from alibi.v2.engine import GameSession
-    from alibi_agents.v2_generation_creative import compile_creative
+    from pretext.v2.engine import GameSession
+    from pretext_agents.v2_generation_creative import compile_creative
     from evaluation.v2_generation_creative_fixtures import DRAFTS
 
     case = compile_creative(DRAFTS[0], Random(2))
@@ -809,10 +809,10 @@ def test_recovery_rechecks_revision_and_does_not_mutate_stale_turn():
 
 def test_live_model_roles_can_use_independent_ids(monkeypatch):
     from agents.extensions.models import litellm_model
-    from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, model_for
+    from pretext_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, model_for
 
-    monkeypatch.setenv("ALIBI_V2_SUSPECT_MODEL", FLASH_LITE_MODEL)
-    monkeypatch.setenv("ALIBI_V2_VERIFIER_MODEL", FLASH_MODEL)
+    monkeypatch.setenv("PRETEXT_V2_SUSPECT_MODEL", FLASH_LITE_MODEL)
+    monkeypatch.setenv("PRETEXT_V2_VERIFIER_MODEL", FLASH_MODEL)
     monkeypatch.setattr(litellm_model, "LitellmModel", lambda model, api_key: type("Fake", (), {"model": model})())
     suspect, _ = model_for("v2_suspect")
     verifier, _ = model_for("v2_verifier")
@@ -820,11 +820,11 @@ def test_live_model_roles_can_use_independent_ids(monkeypatch):
 
 
 def test_vertex_roles_have_independent_model_and_thinking_defaults_and_overrides(monkeypatch, vertex_http):
-    from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, MODEL_PROFILES, model_for
+    from pretext_agents.model import FLASH_LITE_MODEL, FLASH_MODEL, MODEL_PROFILES, model_for
 
     for env, _, _, fallback in MODEL_PROFILES.values():
-        monkeypatch.delenv(f"ALIBI_V2_{env}_MODEL", raising=False)
-        monkeypatch.delenv(f"ALIBI_V2_{env}_THINKING_LEVEL", raising=False)
+        monkeypatch.delenv(f"PRETEXT_V2_{env}_MODEL", raising=False)
+        monkeypatch.delenv(f"PRETEXT_V2_{env}_THINKING_LEVEL", raising=False)
         if fallback:
             monkeypatch.delenv(fallback, raising=False)
     expected = {
@@ -839,9 +839,9 @@ def test_vertex_roles_have_independent_model_and_thinking_defaults_and_overrides
         return model.model, settings.extra_args["extra_body"]["generationConfig"]["thinkingConfig"]["thinkingLevel"]
 
     assert {role: configured(role) for role in expected} == expected
-    monkeypatch.setenv("ALIBI_V2_FACTUAL_VERIFIER_MODEL", FLASH_LITE_MODEL)
-    monkeypatch.setenv("ALIBI_V2_INTERVIEW_VERIFIER_THINKING_LEVEL", " high ")
-    monkeypatch.setenv("ALIBI_V2_DIRECTOR_THINKING_LEVEL", "low")
+    monkeypatch.setenv("PRETEXT_V2_FACTUAL_VERIFIER_MODEL", FLASH_LITE_MODEL)
+    monkeypatch.setenv("PRETEXT_V2_INTERVIEW_VERIFIER_THINKING_LEVEL", " high ")
+    monkeypatch.setenv("PRETEXT_V2_DIRECTOR_THINKING_LEVEL", "low")
     assert configured("factual_verifier") == (FLASH_LITE_MODEL, "LOW")
     assert configured("v2_verifier") == (FLASH_MODEL, "HIGH")
     assert configured("director") == (FLASH_LITE_MODEL, "LOW")

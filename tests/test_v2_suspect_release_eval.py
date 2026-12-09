@@ -5,10 +5,10 @@ import json
 
 import pytest
 
-from alibi.v2.contracts import InterrogateRequest
-from alibi.v2.engine import SessionStore
-from alibi.v2.interview_budget import INPUT_RESERVATION, CharacterBudget
-from alibi_agents.model import FLASH_MODEL
+from pretext.v2.contracts import InterrogateRequest
+from pretext.v2.engine import SessionStore
+from pretext.v2.interview_budget import INPUT_RESERVATION, CharacterBudget
+from pretext_agents.model import FLASH_MODEL
 from evaluation import v2_suspect_release_eval as release
 from evaluation.v2_suspect_offline import OfflineModel
 

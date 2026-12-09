@@ -10,7 +10,7 @@ const fixtures = require("./fixtures/v2/public_views.json");
 const mime = new Map([
   [".html", "text/html"], [".js", "text/javascript"], [".css", "text/css"], [".svg", "image/svg+xml"],
 ]);
-const origin = "http://alibi.test";
+const origin = "http://pretext.test";
 
 async function play(browser, viewport) {
   const page = await browser.newPage({viewport});

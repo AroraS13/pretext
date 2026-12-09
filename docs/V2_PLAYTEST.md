@@ -6,7 +6,7 @@ Stop the first server before switching modes on that port. A server restart clea
 ## Offline mode
 
 ```sh
-ALIBI_V2_LIVE_CHARACTERS=0 ALIBI_V2_LIVE_GENERATION=0 \
+PRETEXT_V2_LIVE_CHARACTERS=0 PRETEXT_V2_LIVE_GENERATION=0 \
   uv run uvicorn app:app --host 127.0.0.1 --port 8878 --no-access-log
 ```
 
@@ -18,20 +18,20 @@ The samples are compiled from the generator's existing templates. The routes use
 Use an authorized Vertex project and existing Application Default Credentials. Set `GOOGLE_CLOUD_PROJECT` to the project ID in your shell. Suspects and the interview verifier default to Gemini 3.5 Flash. The director defaults to Gemini 3.5 Flash-Lite. All three use `MINIMAL` thinking and the same location configuration as generation. [Per-role model and thinking overrides](../evaluation/v2_generation_notes.md#model-and-thinking-configuration)
 
 ```sh
-ALIBI_V2_LIVE_CHARACTERS=1 ALIBI_V2_LIVE_GENERATION=0 uv run python - <<'PY'
+PRETEXT_V2_LIVE_CHARACTERS=1 PRETEXT_V2_LIVE_GENERATION=0 uv run python - <<'PY'
 import logging
 
 import uvicorn
 
 logging.basicConfig(level=logging.WARNING)
-logging.getLogger("alibi_agents.v2_suspect_runtime").setLevel(logging.INFO)
+logging.getLogger("pretext_agents.v2_suspect_runtime").setLevel(logging.INFO)
 uvicorn.run("app:app", host="127.0.0.1", port=8878, access_log=False)
 PY
 ```
 
-Choose **The Queen's Fare · authored investigation**. The game serves the authored mystery and marks the session **Live characters**. This process-wide switch enables character model calls in the template samples too. The sample cases themselves still compile locally. `ALIBI_V2_LIVE_GENERATION=1` is a separate opt-in that adds **AI mystery generation · experimental (live)** to the launcher when no replay path is configured. Leave it at `0` for the character playtest.
+Choose **The Queen's Fare · authored investigation**. The game serves the authored mystery and marks the session **Live characters**. This process-wide switch enables character model calls in the template samples too. The sample cases themselves still compile locally. `PRETEXT_V2_LIVE_GENERATION=1` is a separate opt-in that adds **AI mystery generation · experimental (live)** to the launcher when no replay path is configured. Leave it at `0` for the character playtest.
 
-The app injects `run_suspect`, `verify_wording` and `run_director` into the V2 router. Each uses one SDK turn and zero automatic retries. The initial suspect, verifier and overall interview deadlines are 12, 8 and 22 seconds. Override them in seconds with `ALIBI_V2_SUSPECT_TIMEOUT`, `ALIBI_V2_VERIFIER_TIMEOUT` and `ALIBI_V2_INTERVIEW_TIMEOUT`. Stage settings need at least two seconds each, and the overall setting must exceed their sum by at least two seconds, up to 60 seconds. Provider deadlines are one second shorter than their stage deadlines. The director has an 8-second stage deadline and at most the time remaining in the interview window if it runs after a reply. Output caps are 768, 320 and 192 tokens.
+The app injects `run_suspect`, `verify_wording` and `run_director` into the V2 router. Each uses one SDK turn and zero automatic retries. The initial suspect, verifier and overall interview deadlines are 12, 8 and 22 seconds. Override them in seconds with `PRETEXT_V2_SUSPECT_TIMEOUT`, `PRETEXT_V2_VERIFIER_TIMEOUT` and `PRETEXT_V2_INTERVIEW_TIMEOUT`. Stage settings need at least two seconds each, and the overall setting must exceed their sum by at least two seconds, up to 60 seconds. Provider deadlines are one second shorter than their stage deadlines. The director has an 8-second stage deadline and at most the time remaining in the interview window if it runs after a reply. Output caps are 768, 320 and 192 tokens.
 
 On a rejected or failed model reply, V2 can record **Scripted recovery** using only the question and currently eligible canonical testimony, authored first-person dialogue, or a neutral deflection. Recovery uses zero extra model requests and leaves the draft question and references in place for a manual retry. Stale state and exhausted budgets leave the interview untouched. Redacted logs track stage, usage, timing, attempt IDs and timeout boundaries. For unavailable replies, they record recognized provider categories such as authentication, rate limiting, service unavailability, connection errors and unsupported requests. The command above disables SDK tracing and HTTP access logs.
 
@@ -47,7 +47,7 @@ Generated cases require deterministic proof and factual verification. An indepen
 ## Offline regression
 
 ```sh
-ALIBI_V2_LIVE_CHARACTERS=0 ALIBI_V2_LIVE_GENERATION=0 uv run pytest -q
+PRETEXT_V2_LIVE_CHARACTERS=0 PRETEXT_V2_LIVE_GENERATION=0 uv run pytest -q
 uv run python -m evaluation.v2_generation_eval
 uv run python -m evaluation.v2_suspect_offline
 uv run python -m evaluation.v2_suspect_release_eval
@@ -56,19 +56,19 @@ uv run python -m evaluation.v2_suspect_release_eval
 With the offline server running, open headless Chrome with a fresh temporary profile and `--remote-debugging-port=9339`. Run the desktop and mobile replay from the repository root.
 
 ```sh
-ALIBI_UI_URL=http://127.0.0.1:8878 node tests/test_v2_case_ui.mjs
+PRETEXT_UI_URL=http://127.0.0.1:8878 node tests/test_v2_case_ui.mjs
 ```
 
 To replay the real character adapters with scripted SDK responses, launch the test app in a second terminal. It uses the same frontend and routes.
 
 ```sh
-ALIBI_V2_LIVE_CHARACTERS=1 ALIBI_V2_LIVE_GENERATION=0 \
+PRETEXT_V2_LIVE_CHARACTERS=1 PRETEXT_V2_LIVE_GENERATION=0 \
   uv run python -m uvicorn v2_playtest_mock_app:app --app-dir tests \
   --host 127.0.0.1 --port 8879 --no-access-log
 ```
 
 ```sh
-ALIBI_UI_URL=http://127.0.0.1:8879 ALIBI_UI_LIVE_MOCK=1 node tests/test_v2_case_ui.mjs
+PRETEXT_UI_URL=http://127.0.0.1:8879 PRETEXT_UI_LIVE_MOCK=1 node tests/test_v2_case_ui.mjs
 ```
 
 ## Reference case suspect comparison
@@ -84,17 +84,17 @@ The accepted production release uses these Cloud Run environment variables.
 | Variable | Release setting |
 | --- | --- |
 | `GOOGLE_CLOUD_PROJECT` | Authorized Vertex project ID |
-| `ALIBI_VERTEX_LOCATION` | `global` |
-| `ALIBI_V2_LIVE_CHARACTERS` | `1` |
-| `ALIBI_V2_LIVE_GENERATION` | `1` |
-| `ALIBI_V2_PREGENERATED_PATH` | Unset for fresh generation |
+| `PRETEXT_VERTEX_LOCATION` | `global` |
+| `PRETEXT_V2_LIVE_CHARACTERS` | `1` |
+| `PRETEXT_V2_LIVE_GENERATION` | `1` |
+| `PRETEXT_V2_PREGENERATED_PATH` | Unset for fresh generation |
 
-Use the code defaults by leaving per-role model and thinking overrides, interview timeout overrides, and legacy overrides such as `ALIBI_MODEL`, `ALIBI_V2_VERIFIER_MODEL`, and `ALIBI_CRITIC_MODEL` unset. The architect uses Gemini 3.5 Flash with MINIMAL thinking. The writer, factual verifier, and critic use Flash with LOW thinking. The suspect and interview verifier use Flash with MINIMAL thinking, and the director uses Flash-Lite with MINIMAL thinking. The suspect, verifier, and overall interview deadlines are 12, 8, and 22 seconds. Generation uses the 135-second synchronous profile inside the 142-second route limit.
+Use the code defaults by leaving per-role model and thinking overrides, interview timeout overrides, and shared overrides such as `PRETEXT_MODEL`, `PRETEXT_V2_VERIFIER_MODEL`, and `PRETEXT_CRITIC_MODEL` unset. Clear the equivalent `ALIBI_` variables from upgraded deployments. The architect uses Gemini 3.5 Flash with MINIMAL thinking. The writer, factual verifier, and critic use Flash with LOW thinking. The suspect and interview verifier use Flash with MINIMAL thinking, and the director uses Flash-Lite with MINIMAL thinking. The suspect, verifier, and overall interview deadlines are 12, 8, and 22 seconds. Generation uses the 135-second synchronous profile inside the 142-second route limit.
 
 ### Merge and deploy
 
 1. Obtain the required GitHub review and owner authorization to merge and deploy. Check whether a Cloud Build or Developer Connect trigger watches `main`. A matching trigger can start a deployment as soon as the PR merges. Merge PR #68 into `main` once the deployment timing is authorized.
-2. In the authorized Cloud Run project and region, choose continuous deployment with Developer Connect, select `AroraS13/alibi` and branch `main`, and choose the root `Dockerfile` as the build configuration. Verify that Cloud Run, Cloud Build, Artifact Registry, Developer Connect, Vertex AI, and IAP APIs are available. Use an approved Cloud Run service account with `roles/aiplatform.user` or equivalent model invocation permission in the Vertex project. Cloud Run uses that service identity for ADC. [Continuous deployment](https://docs.cloud.google.com/run/docs/continuous-deployment) · [Vertex AI permissions](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/access-control)
+2. In the authorized Cloud Run project and region, choose continuous deployment with Developer Connect. Select `AroraS13/pretext` after the repository rename, or its current name `AroraS13/alibi` if the setup precedes the rename. Choose branch `main` and the root `Dockerfile`. Verify that Cloud Run, Cloud Build, Artifact Registry, Developer Connect, Vertex AI, and IAP APIs are available. Use an approved Cloud Run service account with `roles/aiplatform.user` or equivalent model invocation permission in the Vertex project. Cloud Run uses that service identity for ADC. [Continuous deployment](https://docs.cloud.google.com/run/docs/continuous-deployment) · [Vertex AI permissions](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/access-control)
 3. Configure the root image's one-worker entrypoint, an instance maximum of one, and a 180-second request timeout. Cloud Run injects `PORT`. Enable IAP and grant access to the approved Columbia grader group or accounts. For the initial service smoke test, use the release environment above with both live flags set to `0`. [Cloud Run container contract](https://docs.cloud.google.com/run/docs/container-contract) · [Request timeout](https://docs.cloud.google.com/run/docs/configuring/request-timeout) · [Cloud Run IAP](https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run)
 4. Confirm the ready revision was built from the merged commit. Verify that an unauthorized visitor is denied access and that an approved Columbia account can reach `/healthz` and complete the three grader walkthroughs. Apply the production live flags when authorized and check the launcher modes. Obtain a separate model-call budget before performing live interviews or generation. Record the verified grader URL in the README and the course submission.
 

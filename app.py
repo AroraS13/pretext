@@ -1,5 +1,4 @@
 """Pretext application and API."""
-import os
 from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import request_validation_exception_handler
@@ -7,14 +6,15 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from alibi.v2.engine import GameError as V2GameError, SessionStore as V2SessionStore
-from alibi.v2.playtest import launcher_options, playtest_router
+from pretext.config import getenv
+from pretext.v2.engine import GameError as V2GameError, SessionStore as V2SessionStore
+from pretext.v2.playtest import launcher_options, playtest_router
 
 app = FastAPI(title="Pretext", version="2.0")
 ROOT = Path(__file__).parent
 app.mount("/static", StaticFiles(directory=ROOT / "frontend"), name="static")
-V2_LIVE_GENERATION = os.getenv("ALIBI_V2_LIVE_GENERATION") == "1"
-V2_LIVE_CHARACTERS = os.getenv("ALIBI_V2_LIVE_CHARACTERS") == "1"
+V2_LIVE_GENERATION = getenv("PRETEXT_V2_LIVE_GENERATION") == "1"
+V2_LIVE_CHARACTERS = getenv("PRETEXT_V2_LIVE_CHARACTERS") == "1"
 app.include_router(playtest_router(
     V2SessionStore(), live_generation=V2_LIVE_GENERATION, live_characters=V2_LIVE_CHARACTERS,
 ))

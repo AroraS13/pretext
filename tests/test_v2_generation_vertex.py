@@ -9,18 +9,18 @@ import httpx
 import pytest
 from agents import ModelBehaviorError
 
-from alibi.v2.contracts import Theory
-from alibi.v2.engine import GameSession
-from alibi_agents.model import FLASH_LITE_MODEL, FLASH_MODEL
-from alibi_agents.v2_critic import CriticInvestigation
-from alibi_agents.v2_generation import EXTENDED_TIMEOUTS, MAX_OUTPUT, SYNCHRONOUS_TIMEOUTS
-from alibi_agents.v2_generation_creative import compile_creative
-from alibi_agents.v2_generation_draft import MysteryDraft
-from alibi_agents.v2_generation_vertex import ReviewOutputSchema
-from alibi_agents.v2_generation_writer import (
+from pretext.v2.contracts import Theory
+from pretext.v2.engine import GameSession
+from pretext_agents.model import FLASH_LITE_MODEL, FLASH_MODEL
+from pretext_agents.v2_critic import CriticInvestigation
+from pretext_agents.v2_generation import EXTENDED_TIMEOUTS, MAX_OUTPUT, SYNCHRONOUS_TIMEOUTS
+from pretext_agents.v2_generation_creative import compile_creative
+from pretext_agents.v2_generation_draft import MysteryDraft
+from pretext_agents.v2_generation_vertex import ReviewOutputSchema
+from pretext_agents.v2_generation_writer import (
     AssembledFidelityVerdict, GenerationFidelityVerdict, PresentationOverlay, apply_overlay, fact_packets,
 )
-from alibi_agents.v2_narrative_fidelity import CANONICAL_BRIEFING
+from pretext_agents.v2_narrative_fidelity import CANONICAL_BRIEFING
 from evaluation.live_budget import INPUT_TOKEN_RESERVATION, BudgetedModel, LiveBudget
 from evaluation.v2_generation_creative_fixtures import DRAFTS, mock_fidelity, mock_writer_edits, walkthrough
 from evaluation.v2_generation_eval import compare_writers, live_eval, main, verifier_probe
@@ -64,11 +64,11 @@ def test_v2_structured_generation_and_batched_critic_use_verified_vertex_route(
     monkeypatch, vertex_http, critic_model, timeouts, stage_seconds, provider_seconds,
 ):
     requests, auth_providers, replies = vertex_http
-    monkeypatch.setenv("ALIBI_V2_CRITIC_MODEL", critic_model)
-    monkeypatch.setenv("ALIBI_V2_WRITER_MODEL", FLASH_LITE_MODEL)
-    monkeypatch.setenv("ALIBI_V2_FACTUAL_VERIFIER_MODEL", FLASH_MODEL)
-    monkeypatch.setenv("ALIBI_V2_GENERATOR_MODEL", FLASH_MODEL)
-    monkeypatch.setattr("alibi_agents.v2_generation.SystemRandom", lambda: Random(9))
+    monkeypatch.setenv("PRETEXT_V2_CRITIC_MODEL", critic_model)
+    monkeypatch.setenv("PRETEXT_V2_WRITER_MODEL", FLASH_LITE_MODEL)
+    monkeypatch.setenv("PRETEXT_V2_FACTUAL_VERIFIER_MODEL", FLASH_MODEL)
+    monkeypatch.setenv("PRETEXT_V2_GENERATOR_MODEL", FLASH_MODEL)
+    monkeypatch.setattr("pretext_agents.v2_generation.SystemRandom", lambda: Random(9))
     premise = DRAFTS[0]
     case = compile_creative(premise, Random(9))
     replies.extend(map(vertex_reply, [premise.model_dump_json(), *replies_for(case, premise, check_assembly=True)]))
@@ -231,9 +231,9 @@ def test_extended_architect_timeout_preserves_unsettled_reservation(monkeypatch,
     ("Request contains an invalid argument.", None, "provider_bad_request"),
 ])
 def test_redacted_vertex_bad_request_classification(monkeypatch, vertex_http, caplog, message, field, expected):
-    caplog.set_level(logging.INFO, logger="alibi_agents.v2_generation")
+    caplog.set_level(logging.INFO, logger="pretext_agents.v2_generation")
     requests, _, replies = vertex_http
-    monkeypatch.setattr("alibi_agents.v2_generation.SystemRandom", lambda: Random(9))
+    monkeypatch.setattr("pretext_agents.v2_generation.SystemRandom", lambda: Random(9))
     premise = DRAFTS[0]
     case = compile_creative(premise, Random(9))
     replies.extend(map(vertex_reply, [premise.model_dump_json(), replies_for(case, premise)[0]]))

@@ -4,9 +4,9 @@ from dataclasses import dataclass
 
 from agents import Model, ModelSettings
 from agents.usage import Usage
-from alibi_agents.generation_runtime import GenerationBudgetExceeded
+from pretext_agents.generation_runtime import GenerationBudgetExceeded
 
-from alibi_agents.model import VERTEX_GEMINI_35_MODELS
+from pretext_agents.model import VERTEX_GEMINI_35_MODELS
 
 # Published context bound for both models. This includes schemas, tool results,
 # and repeated history without relying on an estimate of LiteLLM's payload.

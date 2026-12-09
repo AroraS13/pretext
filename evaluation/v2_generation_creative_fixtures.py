@@ -4,9 +4,9 @@ import json
 
 from agents import ModelSettings
 
-from alibi.v2.contracts import Theory
-from alibi_agents.v2_generation_creative import HOW, WHO, WHY
-from alibi_agents.v2_generation_draft import MysteryDraft, cast
+from pretext.v2.contracts import Theory
+from pretext_agents.v2_generation_creative import HOW, WHO, WHY
+from pretext_agents.v2_generation_draft import MysteryDraft, cast
 from evaluation.generation_fake import ScriptedModel
 from evaluation.v2_generation_fixtures import Walkthrough
 from evaluation.v2_narrative_fixtures import mock_narrative_verdict, review_steps

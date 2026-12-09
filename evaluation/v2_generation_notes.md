@@ -8,7 +8,7 @@ Generation allows one revision before factual verification completes. An archite
 
 ## Model and thinking configuration
 
-Set `ALIBI_V2_<ROLE>_MODEL` or `ALIBI_V2_<ROLE>_THINKING_LEVEL` to override one stage. Model IDs use the `vertex_ai/` prefix. The Gemini 3.5 adapter supports `MINIMAL`, `LOW`, `MEDIUM` and `HIGH`. [Vertex thinking levels](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking)
+Set `PRETEXT_V2_<ROLE>_MODEL` or `PRETEXT_V2_<ROLE>_THINKING_LEVEL` to override one stage. Model IDs use the `vertex_ai/` prefix. The Gemini 3.5 adapter supports `MINIMAL`, `LOW`, `MEDIUM` and `HIGH`. [Vertex thinking levels](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking)
 
 | Stage | Role | Default model | Thinking | Output cap |
 | --- | --- | --- | --- | --- |
@@ -20,7 +20,7 @@ Set `ALIBI_V2_<ROLE>_MODEL` or `ALIBI_V2_<ROLE>_THINKING_LEVEL` to override one 
 | Interview verifier | `INTERVIEW_VERIFIER` | Gemini 3.5 Flash | MINIMAL | 320 |
 | Director | `DIRECTOR` | Gemini 3.5 Flash-Lite | MINIMAL | 192 |
 
-Explicit role overrides take precedence. The legacy `ALIBI_V2_VERIFIER_MODEL` can still select both verifiers, `ALIBI_CRITIC_MODEL` can select the critic, and `ALIBI_MODEL` can select the character stages. Remove a legacy override to use the new defaults. Vertex location uses `ALIBI_VERTEX_LOCATION`, then `VERTEXAI_LOCATION`, then `global`. Checkpoints record the actual model, thinking level, output cap and turn bound for each stage.
+Explicit role overrides take precedence. The legacy `PRETEXT_V2_VERIFIER_MODEL` can still select both verifiers, `PRETEXT_CRITIC_MODEL` can select the critic, and `PRETEXT_MODEL` can select the character stages. Remove a legacy override to use the new defaults. Vertex location uses `PRETEXT_VERTEX_LOCATION`, then `VERTEXAI_LOCATION`, then `global`. Checkpoints record the actual model, thinking level, output cap and turn bound for each stage.
 
 ## Timeout profiles
 
@@ -62,7 +62,7 @@ uv run python -m evaluation.v2_generation_eval --live --verifier-only \
 ## Offline regression
 
 ```sh
-ALIBI_V2_LIVE_GENERATION=0 ALIBI_V2_LIVE_CHARACTERS=0 uv run pytest -q
+PRETEXT_V2_LIVE_GENERATION=0 PRETEXT_V2_LIVE_CHARACTERS=0 uv run pytest -q
 uv run python -m evaluation.v2_generation_eval --timeout-profile extended
 ```
 
@@ -77,9 +77,9 @@ Start one architect request with the configured model and an owner-only director
 
 ```sh
 umask 077
-alibi_checkpoint="$(mktemp -d)"
+pretext_checkpoint="$(mktemp -d)"
 uv run python -m evaluation.v2_generation_checkpoint --live \
-  --checkpoint-dir "$alibi_checkpoint" --stage architect \
+  --checkpoint-dir "$pretext_checkpoint" --stage architect \
   --max-calls 1 --max-tokens 1056000 --deadline 30
 ```
 
@@ -87,29 +87,29 @@ To compare the two architect models, use a fresh parent directory. Each arm gets
 
 ```sh
 umask 077
-alibi_architect_pair="$(mktemp -d)"
+pretext_architect_pair="$(mktemp -d)"
 uv run python -m evaluation.v2_generation_checkpoint --live \
-  --checkpoint-dir "$alibi_architect_pair" --stage compare-architects \
+  --checkpoint-dir "$pretext_architect_pair" --stage compare-architects \
   --max-calls 2 --max-tokens 2112000 --deadline 60
 ```
 
-After the comparison, set `alibi_checkpoint` to the passing arm's `flash-lite` or `flash` subdirectory. The comparison already compiles passing arms. For an architect-only checkpoint, run the local compile step first. An already completed stage returns its checkpoint status without a request. A compiled checkpoint with a writer failure can rerun the writer command directly. The relaxed writer policy requires no checkpoint migration.
+After the comparison, set `pretext_checkpoint` to the passing arm's `flash-lite` or `flash` subdirectory. The comparison already compiles passing arms. For an architect-only checkpoint, run the local compile step first. An already completed stage returns its checkpoint status without a request. A compiled checkpoint with a writer failure can rerun the writer command directly. The relaxed writer policy requires no checkpoint migration.
 
 ```sh
 uv run python -m evaluation.v2_generation_checkpoint \
-  --checkpoint-dir "$alibi_checkpoint" --stage compile \
+  --checkpoint-dir "$pretext_checkpoint" --stage compile \
   --max-calls 0 --max-tokens 0 --deadline 10
 
 uv run python -m evaluation.v2_generation_checkpoint --live \
-  --checkpoint-dir "$alibi_checkpoint" --stage writer \
+  --checkpoint-dir "$pretext_checkpoint" --stage writer \
   --max-calls 1 --max-tokens 1052000 --deadline 40
 
 uv run python -m evaluation.v2_generation_checkpoint --live \
-  --checkpoint-dir "$alibi_checkpoint" --stage verifier \
+  --checkpoint-dir "$pretext_checkpoint" --stage verifier \
   --max-calls 1 --max-tokens 1056000 --deadline 30
 
 uv run python -m evaluation.v2_generation_checkpoint --live \
-  --checkpoint-dir "$alibi_checkpoint" --stage critic --export \
+  --checkpoint-dir "$pretext_checkpoint" --stage critic --export \
   --max-calls 7 --max-tokens 7400000 --deadline 80
 ```
 
@@ -124,7 +124,7 @@ must pass a fresh factual verification before the independent critic can run.
 
 ```sh
 uv run python -m evaluation.v2_generation_checkpoint --live \
-  --checkpoint-dir "$alibi_checkpoint" --stage verifier --repair-fidelity \
+  --checkpoint-dir "$pretext_checkpoint" --stage verifier --repair-fidelity \
   --max-calls 3 --max-tokens 1200000 --deadline 100
 ```
 
@@ -136,7 +136,7 @@ its own approved budget.
 
 The private checkpoint records stage results, model configuration, tool provenance, cumulative reported usage, and unsettled reservations. It checks the stored digest, recompiles with the stored seed, reapplies the writer overlay, checks factual review coverage, and replays the critic's investigation against the current rules before export. The digest detects accidental edits to trusted local artifacts. Keep the checkpoint directory and its accepted replay file outside Git and frontend assets. Earlier checkpoints and accepted replays retain their original case names when resumed or played.
 
-A factually verified checkpoint with a recorded critic outcome can produce `accepted-case.json` through `--export`. If review completed previously, use `--stage export --max-calls 0 --max-tokens 0 --deadline 10`. To play the resulting case, set `ALIBI_V2_PREGENERATED_PATH="$alibi_checkpoint/accepted-case.json"` in the launcher command below.
+A factually verified checkpoint with a recorded critic outcome can produce `accepted-case.json` through `--export`. If review completed previously, use `--stage export --max-calls 0 --max-tokens 0 --deadline 10`. To play the resulting case, set `PRETEXT_V2_PREGENERATED_PATH="$pretext_checkpoint/accepted-case.json"` in the launcher command below.
 
 
 ## Run the advisory detective critic
@@ -148,7 +148,7 @@ IDs. The seven-call ceiling covers six investigation batches and one final answe
 
 ```sh
 uv run python -m evaluation.v2_generation_checkpoint --live \
-  --checkpoint-dir "$alibi_checkpoint" --stage critic --export \
+  --checkpoint-dir "$pretext_checkpoint" --stage critic --export \
   --max-calls 7 --max-tokens 7400000 --deadline 80
 ```
 
@@ -160,7 +160,7 @@ after a recorded outcome makes zero model requests.
 
 ```sh
 uv run python -m evaluation.v2_generation_playtest \
-  --checkpoint-dir "$alibi_checkpoint" --port 8878
+  --checkpoint-dir "$pretext_checkpoint" --port 8878
 ```
 
 Open `http://127.0.0.1:8878/`. This developer-only server binds to loopback, uses scripted
@@ -173,10 +173,10 @@ Set up existing course Vertex ADC and an authorized `GOOGLE_CLOUD_PROJECT`. The 
 
 ```sh
 umask 077
-alibi_eval_dir="$(mktemp -d)"
+pretext_eval_dir="$(mktemp -d)"
 uv run python -m evaluation.v2_generation_eval --live --samples 1 \
   --timeout-profile extended --deadline 210 --max-calls 13 --max-tokens 13720000 \
-  --save-case "$alibi_eval_dir/case.json" > "$alibi_eval_dir/generation.json"
+  --save-case "$pretext_eval_dir/case.json" > "$pretext_eval_dir/generation.json"
 ```
 
 Use `--rates /path/to/approved-vertex-rates.json` to include estimated USD per stage. That file maps exact model IDs to `[input USD per million, output USD per million]` for the billing tier and date. Estimates use reported input and output counts. Use the provider billing record for requests with unknown usage or charges outside those figures. The report contains elapsed time, actual model IDs, stage outcomes, token counts, factual verification and the advisory critic outcome.
@@ -184,8 +184,8 @@ Use `--rates /path/to/approved-vertex-rates.json` to include estimated USD per s
 Use the observed stage times to assess whether synchronous generation fits the 135-second budget. Keep the resulting case JSON private. It contains the full solution and must live outside the frontend and git. Its stored digest checks for accidental edits. Loading is intended for trusted evaluator artifacts.
 
 ```sh
-ALIBI_V2_LIVE_GENERATION=1 ALIBI_V2_LIVE_CHARACTERS=0 \
-  ALIBI_V2_PREGENERATED_PATH="$alibi_eval_dir/case.json" \
+PRETEXT_V2_LIVE_GENERATION=1 PRETEXT_V2_LIVE_CHARACTERS=0 \
+  PRETEXT_V2_PREGENERATED_PATH="$pretext_eval_dir/case.json" \
   uv run uvicorn app:app --host 127.0.0.1 --port 8878
 ```
 
@@ -197,10 +197,10 @@ The command below generates one shared architecture and runs a Flash-Lite writer
 
 ```sh
 umask 077
-alibi_writer_dir="$(mktemp -d)"
+pretext_writer_dir="$(mktemp -d)"
 uv run python -m evaluation.v2_generation_eval --live --compare-writers --samples 1 \
   --timeout-profile extended --deadline 210 --max-calls 19 --max-tokens 20100000 \
-  --save-arms "$alibi_writer_dir" > "$alibi_writer_dir/comparison.json"
+  --save-arms "$pretext_writer_dir" > "$pretext_writer_dir/comparison.json"
 ```
 
 Use the same optional rates file for both arms. Keep outputs private, mask which model wrote each arm for editorial preference, and give each cold player only one arm because the solution is shared. Record completion time and stalls. The release case should be an accepted generated artifact and pass a fresh human playtest within the intended 15–30 minutes. No live trial or comparative quality claim is included in this change.
