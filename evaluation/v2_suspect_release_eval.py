@@ -79,7 +79,7 @@ class Scenario:
 SCENARIOS = (
     Scenario("crane_relationship", "curator", (
         Probe("public_opening", "Good evening, Mr Saye. How do you know Kersey?",
-              fact_id="relationship_investor"),
+              fact_id="relationship_investor", fact_words=("recommended", "museum post", "paid")),
     )),
     Scenario("wells_false_premise", "butler", (
         Probe("own_actions", "Was it after the slides that you handed me the envelope in the gallery?",

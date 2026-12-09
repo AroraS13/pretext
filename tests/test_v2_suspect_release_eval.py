@@ -5,9 +5,12 @@ import json
 
 import pytest
 
+from alibi.v2.contracts import InterrogateRequest
+from alibi.v2.engine import SessionStore
 from alibi.v2.interview_budget import INPUT_RESERVATION, CharacterBudget
 from alibi_agents.model import FLASH_MODEL
 from evaluation import v2_suspect_release_eval as release
+from evaluation.v2_suspect_offline import OfflineModel
 
 
 def unexpected_provider(*args, **kwargs):
@@ -33,6 +36,31 @@ def test_reference_scripted_comparison_is_reproducible_and_redacted(monkeypatch,
     assert {row["outcome"] for row in report["turns"] if row["probe"] == "locked_revelation"} == {"deflected"}
     assert "session_id" not in output and "Ida Lark" not in output
     assert all(probe.question not in output for scenario in release.SCENARIOS for probe in scenario.probes)
+
+
+@pytest.mark.parametrize("supported", [True, False])
+def test_relationship_comparison_accepts_a_semantically_relevant_background_source(supported):
+    scenario = release.SCENARIOS[0]
+    probe = scenario.probes[0]
+    _, context = SessionStore().create().suspect_context(InterrogateRequest(
+        suspect_id=scenario.suspect, question=probe.question,
+    ))
+    source = next(fact for fact in context.conversation_facts
+                  if fact.text.startswith("Kersey recommended me") and fact.id.startswith("background_"))
+    model = OfflineModel({
+        "wording": "Mr. Kersey recommended me for my first museum post and actually paid for it. "
+                   "His recommendation has opened many doors for me over the years.",
+        "segments": [{"kind": "fact", "id": source.id if supported else "role_butler"}],
+        "attitude": "neutral",
+    })
+    report = asyncio.run(release.run_probes(
+        {"comparison": model}, release.FixtureModel(), "scripted_verifier",
+        CharacterBudget(2, 2 * INPUT_RESERVATION, release.SUSPECT_OUTPUT_TOKENS + release.VERIFIER_OUTPUT_TOKENS),
+        live=False, scenarios=(scenario,),
+    ))
+    turn, = report["turns"]
+    assert turn["outcome"] == "substantive"
+    assert turn["checks_passed"] is supported
 
 
 @pytest.mark.parametrize("args", [

@@ -19,7 +19,7 @@ from alibi_agents.v2_generation import V2Generator, save_pregenerated
 from alibi_agents.v2_suspect import run_suspect
 from alibi_agents.v2_suspect_verifier import verify_wording
 from evaluation.generation_fake import ScriptedModel
-from evaluation.v2_generation_creative_fixtures import CreativeModels, DRAFTS, MockDetective
+from evaluation.v2_generation_creative_fixtures import CreativeModels, DRAFTS, MockDetective, MockVerifier
 from evaluation.v2_suspect_offline import OfflineModel
 
 SESSIONS = "/api/v2/sessions"
@@ -329,7 +329,8 @@ def test_recording_joins_only_to_public_testimony_and_counts_actual_inputs():
 def test_advisory_mismatch_and_real_critic_tool_results_are_safe(monkeypatch):
     premise = DRAFTS[0]
     wrong = Theory(suspect_id=premise.culprit, method_id="glass_lid", motive_id="prevent_comparison")
-    models = CreativeModels(drafts=[premise], critics=[MockDetective(premise, theory=wrong)])
+    models = CreativeModels(drafts=[premise], verifiers=[MockVerifier("unsupported_detail")],
+                            critics=[MockDetective(premise, theory=wrong)])
     monkeypatch.delenv("ALIBI_V2_PREGENERATED_PATH", raising=False)
     monkeypatch.setattr(playtest, "V2Generator", lambda: V2Generator(models))
     client = TestClient(app_with(playtest.playtest_router(SessionStore(), live_generation=True)))
@@ -341,6 +342,8 @@ def test_advisory_mismatch_and_real_critic_tool_results_are_safe(monkeypatch):
     ))
     events = response.json()["events"]
     assert [row["details"]["attempt"] for row in events if row["stage"] == "generation_attempt"] == [1]
+    disposition, = [row["details"] for row in events if row["stage"] == "fidelity_validation"]
+    assert disposition == {"attempt": 1, "edits_accepted": 0, "edits_discarded": 3}
     check, = [row for row in events if row["stage"] == "critic_validation"]
     assert check["status"] == "rejected" and check["details"]["reason"] == "critic_mismatch"
     completed = {(row["stage"], row.get("details", {}).get("attempt")) for row in events if row["status"] == "completed"}

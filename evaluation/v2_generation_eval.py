@@ -100,11 +100,11 @@ async def offline_eval(*, timeouts=SYNCHRONOUS_TIMEOUTS):
         outcome.source == "generated" and outcome.case.title == first.title
         and report.attempts[0].fidelity == "pass" and outcome.trace[-1].event == "timeout"
     )
-    outcome, report = await run("fidelity_revision", drafts=[first], critics=[MockDetective(first)],
-                                verifiers=[MockVerifier("unsupported_detail"), MockVerifier()])
-    checks["fidelity_revision"] = (
-        outcome.source == "generated" and report.attempts[0].fidelity == "semantic_rejection"
-        and report.attempts[0].logic == "not_run" and report.attempts[1].fidelity == "pass"
+    outcome, report = await run("editorial_reversion", drafts=[first], critics=[MockDetective(first)],
+                                verifiers=[MockVerifier("unsupported_detail")])
+    checks["editorial_reversion"] = (
+        outcome.source == "generated" and report.attempts[0].fidelity == "pass"
+        and report.metrics[2].writer_edits.accepted == 0 and report.metrics[2].writer_edits.discarded > 0
     )
     return {"mode": "offline_mocked", "timeouts": asdict(timeouts), "checks": checks, "runs": runs}
 

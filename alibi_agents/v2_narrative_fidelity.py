@@ -14,6 +14,7 @@ from alibi_agents.model import MODEL_TIMEOUT_ERRORS
 MAX_PASSAGES = 96
 MAX_REVIEW_CHARS = 36_000
 FIDELITY_TIMEOUT = 15.0
+CANONICAL_BRIEFING = "canonical_briefing"
 PassageKey = Annotated[str, StringConstraints(pattern=r"^[a-z_]+(:[a-z][a-z0-9_]{0,47})?$")]
 PassageText = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=2000)]
 
@@ -87,7 +88,7 @@ def _passages(case: CaseDefinition) -> dict[str, str]:
 
 async def assess_fidelity(
     authoritative: CaseDefinition, candidate: CaseDefinition, verifier: FidelityVerifier, *,
-    timeout: float | None = FIDELITY_TIMEOUT, verify_unchanged: bool = False,
+    timeout: float | None = FIDELITY_TIMEOUT, verify_unchanged: bool = False, audit_baseline: bool = False,
 ) -> FidelityAssessment:
     """Verify authorized edits. A caller may supply an independent verifier deadline with timeout=None."""
     if authoritative.model_dump(exclude=_PROSE) != candidate.model_dump(exclude=_PROSE):
@@ -111,6 +112,9 @@ async def assess_fidelity(
             FidelityPassage(key=key, source=text, candidate=proposed[key])
             for key, text in source.items() if key in changed
         )
+        if audit_baseline and any(pair.source != pair.candidate for pair in passages):
+            passages += (FidelityPassage(key=CANONICAL_BRIEFING, source=authoritative.briefing,
+                                         candidate=authoritative.briefing),)
     except ValidationError:
         return FidelityAssessment("invalid_input")
     if (len(passages) > MAX_PASSAGES or any(not pair.candidate.strip() for pair in passages)

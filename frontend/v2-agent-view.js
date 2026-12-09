@@ -64,7 +64,7 @@ const checks = {
   verify_wording_result: "The wording verifier accepted the proposed wording.",
   check_reply: "The game checked authorized disclosures and the current case revision before recording the reply.",
   compile_case: "The deterministic compiler built and validated the case structure.",
-  overlay_validation: "The writer’s allowable presentation changes were applied to the compiled case.",
+  overlay_validation: "The proposed edits passed local checks and are ready for factual review.",
   fidelity_validation: "The candidate passed the factual and structural checks.",
   critic_validation: "The critic correctly identified the culprit, method and motive.",
 };

@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
 from hashlib import sha256
 from pathlib import Path
@@ -40,12 +41,15 @@ from alibi_agents.v2_generation_draft import (
 )
 from alibi_agents.v2_generation_templates import CHARACTERS
 from alibi_agents.v2_generation_writer import (
-    DRAFT_AUDIT_INSTRUCTIONS, WRITER_INSTRUCTIONS, DraftIssue, GenerationFidelityVerdict, OverlayError,
-    PresentationOverlay, WriterEdits, apply_overlay, fact_packets,
+    ASSEMBLY_AUDIT_INSTRUCTIONS, DRAFT_AUDIT_INSTRUCTIONS, WRITER_INSTRUCTIONS, AppliedOverlay,
+    AssembledFidelityVerdict, GenerationFidelityVerdict, OverlayError, PresentationOverlay, WriterEdits,
+    apply_overlay, fact_packets,
 )
 from alibi_agents.provider_errors import TRANSIENT_FAILURES, provider_failure
 from alibi_agents.v2_generation_vertex import ReviewOutputSchema
-from alibi_agents.v2_narrative_fidelity import FIDELITY_INSTRUCTIONS, FidelityPassage, FidelityVerdict, assess_fidelity
+from alibi_agents.v2_narrative_fidelity import (
+    CANONICAL_BRIEFING, FIDELITY_INSTRUCTIONS, FidelityPassage, FidelityVerdict, assess_fidelity,
+)
 from alibi_agents.v2_narrative_review import NarrativeFailure, review_narrative
 
 logger = logging.getLogger(__name__)
@@ -134,6 +138,8 @@ class Stage:
     critic_failure: str | None = field(init=False, default=None)
     critic_verdict_output_tokens: int | None = field(init=False, default=None)
     critic_verdict_output_limit: int | None = field(init=False, default=None)
+    editorial_findings: dict[str, str] | None = field(init=False, default=None)
+    assembly_issue: str | None = field(init=False, default=None)
 
     async def run(self, factory: ModelFactory, prompt: str, context, *, instructions, schema, timeout=None, tools=(), max_turns=None):
         limits = self.limits or getattr(SYNCHRONOUS_TIMEOUTS, self.role)
@@ -262,6 +268,8 @@ class GenerationMetric:
     critic_stop: str | None = None
     critic_verdict_output_tokens: int | None = None
     critic_verdict_output_limit: int | None = None
+    editorial_findings: dict[str, str] | None = None
+    assembly_issue: str | None = None
 
 
 @dataclass
@@ -287,7 +295,8 @@ class GenerationRun:
                                              usage.input_tokens, usage.output_tokens, stage.timeout_seconds,
                                              stage.provider_timeout_seconds, stage.sdk_timeout_seconds,
                                              stage.timeout_boundary, stage.validation_issues, stage.writer_edits, stage.critic_stop,
-                                             stage.critic_verdict_output_tokens, stage.critic_verdict_output_limit))
+                                             stage.critic_verdict_output_tokens, stage.critic_verdict_output_limit,
+                                             stage.editorial_findings, stage.assembly_issue))
         self.trace.append(TraceEvent(role="critic" if stage.role == "critic" else "generator",
                                      event="timeout" if stage.role == "critic" and reason == "timeout" else event,
                                      duration_ms=duration, requests=usage.requests,
@@ -295,11 +304,13 @@ class GenerationRun:
         logger.info(
             "V2 %s %s reason=%s duration_ms=%s requests=%s input_tokens=%s output_tokens=%s "
             "timeout_boundary=%s timeout_seconds=%s sdk_timeout_seconds=%s provider_timeout_seconds=%s "
-            "validation_issues=%s writer_edits=%s critic_stop=%s verdict_output_tokens=%s verdict_output_limit=%s",
+            "validation_issues=%s writer_edits=%s editorial_findings=%s assembly_issue=%s "
+            "critic_stop=%s verdict_output_tokens=%s verdict_output_limit=%s",
             stage.role, event, reason, duration, usage.requests, usage.input_tokens, usage.output_tokens,
             stage.timeout_boundary, stage.timeout_seconds, stage.sdk_timeout_seconds, stage.provider_timeout_seconds,
             [asdict(issue) for issue in stage.validation_issues],
-            asdict(stage.writer_edits) if stage.writer_edits else None, stage.critic_stop,
+            asdict(stage.writer_edits) if stage.writer_edits else None,
+            stage.editorial_findings, stage.assembly_issue, stage.critic_stop,
             stage.critic_verdict_output_tokens, stage.critic_verdict_output_limit,
         )
 
@@ -369,6 +380,7 @@ class Revision(ValueError):
 
 async def verify_presentation(
     factory: ModelFactory, stage: Stage, passages: tuple[FidelityPassage, ...], architect_fragments: dict | None,
+    *, check_assembly: bool = False,
 ) -> GenerationFidelityVerdict:
     audit = DRAFT_AUDIT_INSTRUCTIONS if architect_fragments is not None else (
         "This transport probe supplies synthetic records only, without an architecture to review. "
@@ -380,7 +392,8 @@ async def verify_presentation(
             "architect_fragments": architect_fragments,
             "passages": [passage.model_dump() for passage in passages],
         }, ensure_ascii=False),
-        None, instructions=audit + FIDELITY_INSTRUCTIONS, schema=GenerationFidelityVerdict,
+        None, instructions=audit + FIDELITY_INSTRUCTIONS + ("\n" + ASSEMBLY_AUDIT_INSTRUCTIONS if check_assembly else ""),
+        schema=AssembledFidelityVerdict if check_assembly else GenerationFidelityVerdict,
     )
 
 
@@ -419,7 +432,7 @@ class V2Generator:
         outcome, _ = await self.generate()
         return outcome
 
-    async def write_presentation(self, stage: Stage, case: CaseDefinition, feedback: dict | None) -> CaseDefinition:
+    async def write_presentation(self, stage: Stage, case: CaseDefinition, feedback: dict | None) -> AppliedOverlay:
         overlay = await stage.run(
             self.model_factory, json.dumps({
                 "packets": [packet.model_dump() for packet in fact_packets(case)],
@@ -429,7 +442,7 @@ class V2Generator:
         )
         applied = apply_overlay(case, overlay)
         stage.writer_edits = applied.report
-        return applied.case
+        return applied
 
     async def generate(self, *, timeouts: GenerationTimeouts = SYNCHRONOUS_TIMEOUTS,
                        deadline_seconds: float | None = None, fixed_draft: MysteryDraft | None = None,
@@ -445,7 +458,10 @@ class V2Generator:
         review_window = min(timeouts.verifier.seconds, deadline_seconds / 2)
         draft_deadline = deadline - review_window
         run = GenerationRun()
-        draft = canonical = candidate = None
+        draft = canonical = presentation = None
+        proposed_keys: set[str] = set()
+        editorial_rejections: dict[str, str] = {}
+        empty_overlay = PresentationOverlay(edits=[])
         revision = None
         while len(run.attempts) < max_attempts and monotonic() < deadline:
             attempt = Attempt()
@@ -469,15 +485,15 @@ class V2Generator:
                         run.record(stage, "validated")
                 attempt.compilation = "pass"
 
-                if candidate is None:
+                if presentation is None:
                     stage = self.start_stage("writer", timeouts, draft_deadline)
                     if monotonic() >= draft_deadline:
-                        candidate = canonical
+                        presentation = apply_overlay(canonical, empty_overlay)
                         stage.timeout_boundary = "pipeline_deadline"
                         run.record(stage, "unavailable", "timeout")
                     else:
                         try:
-                            candidate = await self.write_presentation(
+                            presentation = await self.write_presentation(
                                 stage, canonical, revision.feedback if revision and revision.rewrite else None,
                             )
                         except OverlayError as error:
@@ -485,35 +501,39 @@ class V2Generator:
                             if len(run.attempts) < max_attempts:
                                 raise Revision(error.code, feedback={"issue": str(error)}, rewrite=True) from None
                             run.record(stage, "rejected", error.code)
-                            candidate = canonical
+                            presentation = apply_overlay(canonical, empty_overlay)
                         except REJECTED_OUTPUT:
                             if len(run.attempts) < max_attempts:
                                 raise
                             run.record(stage, "rejected", "invalid_output")
-                            candidate = canonical
+                            presentation = apply_overlay(canonical, empty_overlay)
                         except MODEL_TIMEOUT_ERRORS:
                             if len(run.attempts) < max_attempts:
                                 raise
                             run.record(stage, "unavailable", "timeout")
-                            candidate = canonical
+                            presentation = apply_overlay(canonical, empty_overlay)
                         except Exception as error:
                             category = provider_failure(error)
                             if category not in TRANSIENT_FAILURES or len(run.attempts) < max_attempts:
                                 raise
                             run.record(stage, "unavailable", category)
-                            candidate = canonical
+                            presentation = apply_overlay(canonical, empty_overlay)
                         else:
                             run.record(stage, "validated")
 
+                    proposed_keys = {edit.key for edit in presentation.overlay.edits}
+                    editorial_rejections = {}
+
                 stage = self.start_stage("verifier", timeouts, deadline)
-                draft_issue: DraftIssue | None = None
+                verdict: AssembledFidelityVerdict | None = None
                 verifier_failure: str | None = None
 
                 async def verify(passages):
-                    nonlocal draft_issue, verifier_failure
+                    nonlocal verdict, verifier_failure
                     try:
                         verdict = await verify_presentation(
                             self.model_factory, stage, passages, draft.model_dump(exclude={"culprit"}, exclude_none=True),
+                            check_assembly=True,
                         )
                     except REJECTED_OUTPUT:
                         raise ValueError("Invalid fidelity verdict") from None
@@ -523,33 +543,69 @@ class V2Generator:
                     except Exception as error:
                         verifier_failure = provider_failure(error)
                         raise
-                    draft_issue = verdict.draft_issue
                     return FidelityVerdict(findings=verdict.findings)
 
-                # The stage owns cancellation here so fidelity validation cannot mask its timeout boundary.
-                fidelity = await assess_fidelity(canonical, candidate, verify, timeout=None, verify_unchanged=True)
+                fidelity = await assess_fidelity(
+                    canonical, presentation.case, verify, timeout=None, verify_unchanged=True, audit_baseline=True,
+                )
                 attempt.fidelity = fidelity.status
                 if fidelity.status in {"timeout", "unavailable"}:
                     run.record(stage, "unavailable", fidelity.status if fidelity.status == "timeout" else verifier_failure)
                     if (fidelity.status == "timeout" or verifier_failure in TRANSIENT_FAILURES) and monotonic() < deadline:
                         continue
                     break
-                if draft_issue:
+                if fidelity.status == "invalid_review":
+                    run.record(stage, "rejected", "invalid_review")
+                    continue
+                if verdict is None:
+                    if not presentation.overlay.edits:
+                        raise Revision(fidelity.status)
+                    editorial_rejections.update(dict.fromkeys(proposed_keys, fidelity.status))
+                    presentation = apply_overlay(canonical, empty_overlay)
+                    run.record(stage, "rejected", fidelity.status)
+                    continue
+
+                findings = {item.key: item.issue for item in fidelity.findings}
+                stage.editorial_findings = {key: issue for key, issue in findings.items() if issue != "faithful"}
+                stage.assembly_issue = verdict.assembly_issue
+                if verdict.draft_issue:
                     attempt.fidelity = "draft_rejected"
-                    raise Revision("draft_rejected", feedback=draft_issue.model_dump())
-                if fidelity.status != "pass":
-                    if fidelity.status == "invalid_review":
-                        run.record(stage, "rejected", "invalid_review")
+                    raise Revision("draft_rejected", feedback=verdict.draft_issue.model_dump())
+                edits = presentation.overlay.edits
+                baseline_key = CANONICAL_BRIEFING if edits else "briefing"
+                if findings[baseline_key] != "faithful" or (not edits and verdict.assembly_issue):
+                    attempt.fidelity = "canonical_rejected"
+                    raise Revision("canonical_rejected", feedback={"issue": "Make the opening consistent with the source facts "
+                                                                 "and keep the solution out of the public premise."})
+
+                editorial_rejections.update(
+                    (edit.key, findings[edit.key]) for edit in edits if findings[edit.key] != "faithful"
+                )
+                approved = [edit for edit in edits if findings[edit.key] == "faithful"]
+                candidate = presentation.case
+                if len(approved) != len(edits) or verdict.assembly_issue:
+                    if (0 < len(approved) < len(edits) and len(run.attempts) < max_attempts
+                            and monotonic() < deadline - review_window):
+                        presentation = apply_overlay(canonical, PresentationOverlay(edits=approved))
+                        run.record(stage, "rejected", "semantic_rejection")
                         continue
-                    feedback = [{"key": finding.key, "issue": finding.issue}
-                                for finding in fidelity.findings if finding.issue != "faithful"]
-                    raise Revision(fidelity.status, feedback={"issue": fidelity.status, "edits": feedback}, rewrite=True)
+                    # Any remaining combination without joint approval is reverted as a whole.
+                    # The complete verdict already verified the unchanged baseline independently.
+                    candidate = canonical
+                    approved = []
+
+                validate_case(candidate)
+                retained_keys = {edit.key for edit in approved}
+                reverted = proposed_keys - retained_keys
+                reasons = Counter(editorial_rejections.get(key, "assembly_not_approved") for key in reverted)
+                stage.writer_edits = WriterEdits(len(retained_keys), len(reverted), dict(reasons))
+                attempt.fidelity = "pass"
                 run.record(stage, "validated")
 
             except Revision as failure:
                 revision = failure
                 run.record(stage, "rejected", failure.reason)
-                candidate = None
+                presentation = None
                 if not failure.rewrite:
                     canonical = None
             except REJECTED_OUTPUT:

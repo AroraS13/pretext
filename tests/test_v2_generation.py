@@ -494,22 +494,99 @@ def test_generation_audits_a_case_even_when_the_writer_keeps_all_compiler_prose(
     assert passage["key"] == "briefing" and passage["source"] == passage["candidate"]
     assert prompt["architect_fragments"]["object_name"] == premise.object_name
 
-def test_fidelity_rejection_revises_same_writer_input_and_never_reaches_critic():
-    first, _ = DRAFTS
-    writer_a, writer_b = MockWriter(), MockWriter()
-    verifier = MockVerifier("premature_disclosure")
-    models = CreativeModels(drafts=[first], writers=[writer_a, writer_b], verifiers=[verifier, MockVerifier()],
-                            critics=[MockDetective(first)])
+@pytest.mark.parametrize("second_issue", [None, "premature_disclosure"])
+def test_mixed_editorial_findings_recheck_the_retained_set_before_the_critic(second_issue):
+    premise = DRAFTS[0]
+    first = MockVerifier(issues={"briefing": "unsupported_detail", "statement:parcel_account": "uncertain"})
+    second = MockVerifier(second_issue)
+    models = CreativeModels(drafts=[premise], verifiers=[first, second], critics=[MockDetective(premise)])
+    canonical = compile_creative(premise, Random(10))
     outcome, run = asyncio.run(V2Generator(models, rng=Random(10)).generate())
     assert outcome.source == "generated" and len(run.attempts) == 2
-    assert models.calls == ["generator", "writer", "verifier", "writer", "verifier", "critic"]
-    prompts = [json.loads(writer.requests[0][1][0]["content"]) for writer in (writer_a, writer_b)]
-    assert prompts[0]["packets"] == prompts[1]["packets"]
-    assert prompts[1]["revision_feedback"]["edits"][0] == {"key": "briefing", "issue": "premature_disclosure"}
-    review = json.loads(verifier.requests[0][1][0]["content"])
-    assert all(set(pair) == {"key", "source", "candidate"} for pair in review["passages"])
-    assert "culprit" not in review["architect_fragments"]
-    assert "archive_letter" not in json.dumps(review)
+    assert models.calls == ["generator", "writer", "verifier", "verifier", "critic"]
+    assert run.attempts[0].fidelity == "semantic_rejection" and run.attempts[0].logic == "not_run"
+    assert run.attempts[1].fidelity == "pass"
+    initial, recheck = [json.loads(verifier.requests[0][1][0]["content"]) for verifier in (first, second)]
+    assert "culprit" not in initial["architect_fragments"]
+    assert "archive_letter" not in json.dumps(initial)
+    assert all(set(pair) == {"key", "source", "candidate"} for pair in initial["passages"])
+    assert {pair["key"] for pair in recheck["passages"]} == {"evidence:empty_display", "canonical_briefing"}
+    assert run.metrics[2].editorial_findings == {
+        "briefing": "unsupported_detail", "statement:parcel_account": "uncertain",
+    }
+    assert outcome.case.briefing == canonical.briefing
+    assert outcome.case.knowledge == canonical.knowledge
+    actual = indexed(outcome.case.evidence)["empty_display"]
+    expected = indexed(canonical.evidence)["empty_display"]
+    assert (actual == expected) is bool(second_issue)
+    report = run.metrics[3].writer_edits
+    assert (report.accepted, report.discarded) == ((0, 3) if second_issue else (1, 2))
+    if second_issue:
+        assert report.reasons[second_issue] == 1
+    else:
+        assert actual.text == next(pair["candidate"] for pair in recheck["passages"]
+                                   if pair["key"] == "evidence:empty_display")
+
+
+@pytest.mark.parametrize("assembly_issue", [None, "inconsistent"])
+def test_complete_editorial_reversion_keeps_audited_canonical_case(assembly_issue):
+    premise = DRAFTS[0]
+    verifier = MockVerifier(None if assembly_issue else "premature_disclosure", assembly_issue=assembly_issue)
+    models = CreativeModels(drafts=[premise], verifiers=[verifier], critics=[MockDetective(premise)])
+    canonical = compile_creative(premise, Random(10))
+    outcome, run = asyncio.run(V2Generator(models, rng=Random(10)).generate())
+    assert outcome.source == "generated"
+    assert outcome.case.model_dump(exclude={"id"}) == canonical.model_dump(exclude={"id"})
+    assert len(run.attempts) == 1 and run.attempts[0].fidelity == "pass"
+    assert run.metrics[2].writer_edits.accepted == 0
+    assert run.metrics[2].writer_edits.discarded == 3
+    assert run.metrics[2].assembly_issue == assembly_issue
+
+
+@pytest.mark.parametrize("invalid", ["missing_assembly", "missing_baseline", "duplicate_key", "unavailable"])
+def test_generation_cannot_publish_without_complete_verifier_approval(invalid):
+    from evaluation.v2_generation_creative_fixtures import mock_fidelity
+
+    class InvalidReview(ScriptedModel):
+        async def get_response(self, system_instructions, input, *args, **kwargs):
+            rows = json.loads(input[0]["content"])["passages"]
+            if invalid == "unavailable":
+                self.steps.append(APIConnectionError(request=Request("POST", "https://provider.invalid")))
+            else:
+                verdict = mock_fidelity(rows) | {"assembly_issue": None}
+                if invalid == "missing_assembly":
+                    del verdict["assembly_issue"]
+                elif invalid == "missing_baseline":
+                    verdict["findings"].pop()
+                else:
+                    verdict["findings"][-1] = verdict["findings"][0]
+                self.steps.append(json.dumps(verdict))
+            return await super().get_response(system_instructions, input, *args, **kwargs)
+
+    models = CreativeModels(drafts=[DRAFTS[0]], verifiers=[InvalidReview([]), InvalidReview([])])
+    outcome, run = asyncio.run(V2Generator(models).generate())
+    assert outcome.source == "fallback" and len(run.attempts) == 2
+    assert models.calls == ["generator", "writer", "verifier", "verifier"]
+    assert all(attempt.fidelity == ("unavailable" if invalid == "unavailable" else "invalid_review")
+               for attempt in run.attempts)
+
+
+def test_faithful_edits_do_not_make_an_invalid_draft_acceptable():
+    issue = {"field": "decision", "correction": "Connect the ownership decision to the original document."}
+    models = CreativeModels(drafts=DRAFTS, verifiers=[MockVerifier(draft_issue=issue), MockVerifier(draft_issue=issue)])
+    outcome, run = asyncio.run(V2Generator(models).generate())
+    assert outcome.source == "fallback"
+    assert models.calls == ["generator", "writer", "verifier"] * 2
+    assert [attempt.fidelity for attempt in run.attempts] == ["draft_rejected", "draft_rejected"]
+
+
+def test_rejected_canonical_briefing_cannot_be_rescued_by_an_approved_overlay():
+    verifiers = [MockVerifier(issues={"canonical_briefing": "premature_disclosure"}) for _ in DRAFTS]
+    models = CreativeModels(drafts=DRAFTS, verifiers=verifiers)
+    outcome, run = asyncio.run(V2Generator(models).generate())
+    assert outcome.source == "fallback"
+    assert models.calls == ["generator", "writer", "verifier"] * 2
+    assert [attempt.fidelity for attempt in run.attempts] == ["canonical_rejected", "canonical_rejected"]
 
 
 def test_draft_audit_rejection_returns_specific_revision_to_architect():

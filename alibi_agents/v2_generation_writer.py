@@ -73,6 +73,22 @@ class GenerationFidelityVerdict(FidelityVerdict):
     draft_issue: DraftIssue | None
 
 
+class AssembledFidelityVerdict(GenerationFidelityVerdict):
+    assembly_issue: Literal["inconsistent", "premature_disclosure", "uncertain"] | None
+
+
+ASSEMBLY_AUDIT_INSTRUCTIONS = """Judge the architect and canonical briefing independently of edits.
+The canonical_briefing row, when present, is the unedited baseline. Evaluate it against the architect
+fragments and mechanism for factual support, coherence and premature disclosure. When only an unchanged
+briefing is supplied, treat that row as the baseline. Give the baseline its own finding.
+Separately check the edited passages together against their canonical sources and the baseline.
+Flag conflicting meaning across edits or a deduction, attribution or disclosure that becomes stronger
+when a player puts them together in any discovery order. Set assembly_issue to inconsistent,
+premature_disclosure or uncertain if the presentation fails that joint check, and null if it passes.
+Use assembly_issue alongside complete individual findings. Do not excuse a failing edit because
+some other passage corrects it."""
+
+
 # Preserve exact instructions, letter, tape and attribution source for the final revelation.
 FORMATS = {
     "empty_display": "observation",
