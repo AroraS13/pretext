@@ -2,7 +2,7 @@
 
 Pretext is an agent-powered detective game set at the Lorn Estate. During a private sale, a ruby necklace is replaced with a glass replica. Explore the estate, collect evidence, and question guests in your own words. In live interviews, suspect agents respond based on what each character knows, remembers, and has been shown. A separate detective agent tests generated mysteries for solvability. Use your casebook to compare accounts and make an accusation that explains who took the necklace, how they did it, and why.
 
-Play Pretext: [Insert Live Link] 
+Play Pretext: https://pretext-929339198698.us-central1.run.app/
 
 ## Walkthrough 
 
@@ -32,6 +32,9 @@ Start each task from a fresh page.
 4. Switch to **Explore**, then return to **Casebook**.
 
 **Expected result** — The case is titled **The Wren Clock’s Last Strike**. The **Clock dais** pin and note are still saved.
+
+
+Notes: There are still some infrequent known bugs in generation and character communication. If the call fails, please retry up to twice, it should work. 
 
 
 ## Course concepts
