@@ -115,7 +115,7 @@ def test_v2_structured_generation_and_batched_critic_use_verified_vertex_route(
         else:
             assert wire_schema is None
         assert config["max_output_tokens"] == MAX_OUTPUT[role]
-        assert config["thinkingConfig"] == {"thinkingLevel": "LOW" if role == "verifier" else "MEDIUM"}
+        assert config["thinkingConfig"] == {"thinkingLevel": "MINIMAL" if role == "generator" else "LOW"}
         payload = json.dumps(body["contents"], ensure_ascii=False)
         assert case.crime.reconstruction not in payload
         if role == "critic" and schema:
@@ -207,7 +207,8 @@ def test_extended_architect_timeout_preserves_unsettled_reservation(monkeypatch,
     assert run["attempts"][0]["compilation"] == "not_run"
     assert report["budget"]["input_tokens_reserved_or_spent"] == INPUT_TOKEN_RESERVATION
     assert report["budget"]["output_tokens_reserved_or_spent"] == MAX_OUTPUT["generator"]
-    stage, = run["stages"]
+    stage, denied = run["stages"]
+    assert denied["reason"] == "budget_exhausted" and not denied["requests"]
     assert stage["reason"] == "timeout"
     assert stage["timeout_boundary"] == "provider"
     assert not stage["requests"] and not stage["input_tokens"] and not stage["output_tokens"]

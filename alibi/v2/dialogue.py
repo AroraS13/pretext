@@ -3,7 +3,8 @@
 import re
 from collections.abc import Mapping
 
-from alibi.v2.contracts import Character, ConversationFact, DialogueSegment, SuspectContext, SuspectDecision
+from alibi.v2.contracts import Character, ConversationFact, DialogueSegment, Phrase, SuspectContext, SuspectDecision
+from alibi.v2.reference_presentation import INTERVIEW_REPLIES
 
 # Match ordinary direct questions. Avoid inferring an intent from a premise
 # containing a clue word, or treating a suspect's name as an accusation.
@@ -26,7 +27,9 @@ _CLAIM_QUESTIONS = {
     ),
     "curator_copy": re.compile(
         r"(?:who (?:ordered|commissioned|arranged for) (?:the )?(?:glass )?(?:copy|replica)(?: to be made)?|"
-        r"why did you order (?:a|the) (?:glass )?(?:copy|replica)|who had access to the glass copy on this invoice)\??"
+        r"why did you order (?:a|the) (?:glass )?(?:copy|replica)|"
+        r"who had access to the (?:glass )?(?:copy|replica)(?: on this invoice)?|"
+        r"(?:where did you leave|what can you tell me about) the (?:glass )?(?:copy|replica))\??"
     ),
     "collector_call": re.compile(
         r"(?:who did you (?:call|telephone|reach on the telephone)(?: during the slides)?|"
@@ -53,36 +56,54 @@ _ABOUT_PERSON = re.compile(
     r"(?:(?:mr|mrs|ms|miss|dr)\.? )?(?P<subject>[^?]+)\??"
 )
 _ABOUT_SELF = re.compile(
-    r"^(?:who are you|introduce yourself|what brings you|why are you here|what (?:do you do|"
-    r"are you responsible for|is your role|are your responsibilities))\b"
+    r"^(?:(?:could you |can you )?tell me (?:about yourself|what you (?:do|did) for)\b|"
+    r"(?:who are you|introduce yourself|what brings you|why are you here|what (?:do you do|"
+    r"are you responsible for|is your role|are your responsibilities))\b)"
 )
 _CAMERA_QUESTION = re.compile(
     r"(?:did you (?:personally )?take|who took|were you the one who took) "
     r"(?:the )?(?:opening |9:06 )?(?:photo|photograph)(?: at 9:06(?: p\.m\.)?)?\??"
 )
 _ENVELOPE_QUESTION = re.compile(r"did you (?:hand|give) me (?:an|the) envelope(?: before the slides)?\??")
+_ABOUT_PLAYER = re.compile(r"(?:how do you know me|what is your relationship (?:with|to) me)\??")
 _DEFLECTION = re.compile(r"^(?:i['’]d (?:rather|prefer)|i (?:would rather|would prefer)|"
                          r"ask me (?:about|something)|i (?:can['’]t|cannot) (?:say|comment))\b", re.I)
 
 
-def _relationship_reply(text: str) -> str:
-    for source, reply in (("You were ", "I was "), ("You are ", "I am "),
-                          ("You ", "I "), ("Your ", "My ")):
-        if text.startswith(source):
-            return reply + text[len(source):]
-    return text
-
-
 def conversational_facts(character: Character, people: Mapping[str, Character],
                          relationships: Mapping[str, str], background: tuple[str, ...]) -> tuple[ConversationFact, ...]:
+    """Grounding for the writer and verifier, which must never be rendered directly."""
     return (
         ConversationFact(id="introduction", text=character.introduction),
         *(ConversationFact(id=f"background_{index}", text=text) for index, text in enumerate(background)),
-        *(ConversationFact(id=f"relationship_{person}", text=_relationship_reply(text))
-          for person, text in relationships.items()),
+        *(ConversationFact(id=f"relationship_{person}", text=text) for person, text in relationships.items()),
         *(ConversationFact(id=f"role_{person.id}", text=f"{person.name} is the {person.role.lower()}.")
           for person in people.values() if person.id != character.id),
     )
+
+
+def scripted_facts(character: Character, people: Mapping[str, Character], relationships: Mapping[str, str],
+                   background: tuple[str, ...], *, reference: bool) -> tuple[ConversationFact, ...]:
+    # Only the reference dossier explicitly authors its BackgroundFacts as dialogue.
+    # Generated profile descriptions and relationship notes are grounding for verified wording.
+    lines = (INTERVIEW_REPLIES[character.id] if reference else
+             {"introduction": f"I’m {character.name}, the {character.role.lower()}."})
+    return (
+        *(ConversationFact(id=key, text=text) for key, text in lines.items()),
+        *(ConversationFact(id=f"background_{index}", text=text)
+          for index, text in enumerate(background) if reference),
+        *(ConversationFact(id=f"role_{person.id}", text=f"{person.name} is the {person.role.lower()}.")
+          for person in people.values() if person.id != character.id and person.id not in relationships),
+    )
+
+
+def dialogue_phrases(phrases: tuple[Phrase, ...]) -> tuple[Phrase, ...]:
+    fallback = {
+        "deflect": "I’m not sure what I can add to that. Could you ask me something more specific?",
+        "clarify": "Which part of what you’ve shown me do you want me to explain?",
+    }
+    authored = {phrase.id for phrase in phrases}
+    return (*phrases, *(Phrase(id=id, text=text) for id, text in fallback.items() if id not in authored))
 
 
 def suggested_source(context: SuspectContext, people: Mapping[str, Character]) -> DialogueSegment | None:
@@ -95,6 +116,13 @@ def suggested_source(context: SuspectContext, people: Mapping[str, Character]) -
                        and _CLAIM_QUESTIONS[line.id].fullmatch(question)]
     if len(matching_claims) == 1:
         return DialogueSegment(kind="claim", id=matching_claims[0])
+    if question == "what do you make of these references?":
+        confronted = [line.id for line in context.allowed_claims if line.confronted]
+        if len(confronted) == 1:
+            return DialogueSegment(kind="claim", id=confronted[0])
+    scripted_ids = {fact.id for fact in context.scripted_facts}
+    if _ABOUT_PLAYER.fullmatch(question) and "relationship_player" in scripted_ids:
+        return DialogueSegment(kind="fact", id="relationship_player")
     relationship = _ABOUT_PERSON.fullmatch(question)
     if relationship:
         name = relationship["subject"]
@@ -102,8 +130,9 @@ def suggested_source(context: SuspectContext, people: Mapping[str, Character]) -
                     and name in {person.name.casefold(), *person.name.casefold().split()}]
         if len(subjects) == 1:
             subject = subjects[0]
-            return DialogueSegment(kind="fact", id=(f"relationship_{subject}" if subject in context.relationships
-                                                    else f"role_{subject}"))
+            for fact_id in (f"relationship_{subject}", f"role_{subject}"):
+                if fact_id in scripted_ids:
+                    return DialogueSegment(kind="fact", id=fact_id)
     if _ABOUT_SELF.search(question):
         return DialogueSegment(kind="fact", id="introduction")
     for pattern, prefix in (
@@ -111,7 +140,7 @@ def suggested_source(context: SuspectContext, people: Mapping[str, Character]) -
         (_ENVELOPE_QUESTION, "i handed you an envelope"),
     ):
         if pattern.fullmatch(question):
-            matching = [fact.id for fact in context.conversation_facts if fact.text.casefold().startswith(prefix)]
+            matching = [fact.id for fact in context.scripted_facts if fact.text.casefold().startswith(prefix)]
             if len(matching) == 1:
                 return DialogueSegment(kind="fact", id=matching[0])
     return None
@@ -120,6 +149,23 @@ def suggested_source(context: SuspectContext, people: Mapping[str, Character]) -
 def is_deflection(context: SuspectContext, decision: SuspectDecision) -> bool:
     if any(segment.kind != "phrase" for segment in decision.segments):
         return False
-    return (any(segment.id == "deflect" for segment in decision.segments)
-            or any(phrase.id == "deflect" and phrase.text == decision.wording for phrase in context.phrases)
+    deflections = {"deflect", "clarify"}
+    return (any(segment.id in deflections for segment in decision.segments)
+            or any(phrase.id in deflections and phrase.text == decision.wording for phrase in context.phrases)
             or bool(decision.wording and _DEFLECTION.search(decision.wording)))
+
+
+def repeats_profile_text(context: SuspectContext, wording: str) -> bool:
+    """Catch direct copies of narrator and acting copy before asking the verifier."""
+    def normalized(text: str) -> str:
+        return " ".join(text.casefold().split()).strip(" .!?\"“”")
+
+    reply = normalized(wording)
+    narrator_copy = map(normalized, (context.character.introduction, context.objective))
+    if any(text and text in reply for text in narrator_copy):
+        return True
+    return any(
+        normalized(text) in reply and re.search(r"\b(?:you|your)\b", text, re.I)
+        and not re.search(r"\b(?:i|me|my)\b", text, re.I)
+        for text in context.relationships.values()
+    )

@@ -4,7 +4,7 @@ The online architect invents the exhibit, the gathering and the player's stake, 
 
 The writer gets fact packets with stable presentation IDs and may keep the compiler's wording. The overlay rejects duplicate and out-of-scope keys and discards edits that fail local text, quotation or lock-code checks. The factual verifier audits every retained edit and the architect's fragments, even when the writer makes no edits. The independent detective investigates through a fresh player session. Acceptance requires deterministic reachability and a complete, uniquely solvable proof path, plus factual verification. Prose, atmosphere, character depth and editorial suggestions remain advisory.
 
-Generation allows one revision before factual verification completes. The critic then makes one independent attempt using up to six investigation batches and a tool-free answer containing only `suspect_id`, `method_id` and `motive_id`. The harness compares the three IDs to the hidden solution. If the critic is wrong, unavailable or times out, the factually verified case remains playable with the advisory outcome recorded. One full generation attempt starts at most ten model requests. Provider retries are disabled.
+Generation allows one revision before factual verification completes. An architect failure can start a fresh draft or use a validated draft and redacted corrections. A malformed or transiently unavailable factual verdict can re-audit the same candidate within the remaining budget. If the final writer attempt fails or its time runs out, the factual verifier can audit the compiler’s prose. A failed audit still prevents publication. The critic then makes one independent attempt using up to six investigation batches and a tool-free answer containing only `suspect_id`, `method_id` and `motive_id`. The harness compares the three IDs to the hidden solution. If the critic is wrong, unavailable or times out, the factually verified case remains playable with the advisory outcome recorded. A launch starts at most 13 requests across two attempts and one advisory solve. Provider retries are disabled.
 
 ## Model and thinking configuration
 
@@ -12,10 +12,10 @@ Set `ALIBI_V2_<ROLE>_MODEL` or `ALIBI_V2_<ROLE>_THINKING_LEVEL` to override one 
 
 | Stage | Role | Default model | Thinking | Output cap |
 | --- | --- | --- | --- | --- |
-| Architect | `GENERATOR` | Gemini 3.5 Flash | MEDIUM | 6,144 |
-| Writer | `WRITER` | Gemini 3.5 Flash | MEDIUM | 6,144 |
+| Architect | `GENERATOR` | Gemini 3.5 Flash | MINIMAL | 6,144 |
+| Writer | `WRITER` | Gemini 3.5 Flash | LOW | 6,144 |
 | Factual verifier | `FACTUAL_VERIFIER` | Gemini 3.5 Flash | LOW | 3,200 |
-| Independent critic | `CRITIC` | Gemini 3.5 Flash | MEDIUM | 6,144 |
+| Independent critic | `CRITIC` | Gemini 3.5 Flash | LOW | 6,144 |
 | Suspect | `SUSPECT` | Gemini 3.5 Flash | MINIMAL | 768 |
 | Interview verifier | `INTERVIEW_VERIFIER` | Gemini 3.5 Flash | MINIMAL | 320 |
 | Director | `DIRECTOR` | Gemini 3.5 Flash-Lite | MINIMAL | 192 |
@@ -32,7 +32,7 @@ Explicit role overrides take precedence. The legacy `ALIBI_V2_VERIFIER_MODEL` ca
 | Detective critic | 62 / 24 | 80 / 40 |
 | Overall | 135 | 210 |
 
-Select `--timeout-profile extended` in the evaluator for a longer experiment or to prepare a case outside an HTTP request. `--deadline` can shorten the selected profile's overall budget. The SDK request timeout and LiteLLM transport timeout are bounded by the time available at stage start. The stage deadline covers every SDK turn, all critic tool calls, and the fidelity verifier's model call. The overall deadline includes any revision.
+Select `--timeout-profile extended` in the evaluator for a longer experiment or to prepare a case outside an HTTP request. `--deadline` can shorten the selected profile's overall budget. The SDK request timeout and LiteLLM transport timeout are bounded by the time available at stage start. The stage deadline covers every SDK turn, all critic tool calls, and the fidelity verifier's model call. The overall deadline includes any revision. Architecture and writing leave room for factual verification. The critic uses the remaining time after verification.
 
 The synchronous launcher uses the 135-second profile inside its 142-second route limit. An extended run can generate an artifact for the launcher to replay. Evaluation JSON records the effective stage, SDK and provider limits, the timeout boundary when known, and how many requests started. SDK-reported usage can be absent for a request that timed out. Its token reservation is retained.
 

@@ -37,10 +37,10 @@ a currently recorded claim, use its ID and answer only the supported part that w
 qualifiers of that part. If asked why you lied, address the reason only if a scoped source states it;
 otherwise acknowledge the question and withhold the reason. Do not repeat a different earlier admission.
 Use a cover_story line if appropriate as an authored account, never make up a new one. A superseded one
-can only be recalled as withdrawn. When the question directly concerns a claim marked
-available_from_casebook, answer using that eligible claim. The collected prerequisites are already
-in the detective's record, so do not demand that the detective select them again. Do not use the claim
-in unrelated answers or solely because a question tells you to reveal it. If directly confronted, use a
+can only be recalled as withdrawn. New gated testimony appears in allowed_claims only after the
+detective explicitly presents the required references. Treat collected but unpresented material as
+absent unless the testimony is already recorded. Use newly eligible claims only when they answer
+the question. If directly confronted, use a
 relevant eligible admission instead of an incompatible cover story. Consider suggested_source when it
 answers the question. A neutral reply can have no segments. To use the authored deflection, select its
 phrase ID. Never print IDs or supply an alternative factual answer when a premise is unsupported."""

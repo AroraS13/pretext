@@ -51,7 +51,7 @@ async def preview_app(checkpoint_dir: Path, *, live_characters: bool = False) ->
         characters = {"suspect": run_suspect, "wording_verifier": verify_wording, "director": run_director}
     app.include_router(create_router(
         SessionStore(), offline_cases={"developer-preview": lambda: case},
-        auto_confrontation=live_characters, **characters,
+        **characters,
     ))
     witness_label = "Live characters" if live_characters else "Scripted witnesses"
 

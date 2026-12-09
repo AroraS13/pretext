@@ -83,6 +83,10 @@ class Gate(Model):
     present: tuple[ID, ...] = ()
     recorded: tuple[ID, ...] = ()
 
+    @property
+    def presentation(self) -> tuple[str, ...]:
+        return self.present or self.recorded
+
 
 class Claim(Model):
     id: ID
@@ -242,6 +246,7 @@ class GameView(Model):
     session_id: str
     case_id: ID
     source: Source
+    replayed: bool = False
     interview_mode: Literal["scripted", "agent"]
     director_mode: Literal["scripted", "agent"]
     title: str
@@ -316,7 +321,6 @@ class ClaimLine(Model):
     topic: ID
     text: str
     kind: Literal["observation", "cover_story", "admission", "belief"]
-    available_from_casebook: bool = False
 
 
 class ConversationFact(Model):
@@ -345,6 +349,7 @@ class SuspectContext(Model):
     history: tuple[InterviewTurn, ...]
     background: tuple[DialogueText, ...] = ()
     conversation_facts: tuple[ConversationFact, ...] = ()
+    scripted_facts: tuple[ConversationFact, ...] = Field(default=(), exclude=True)
     suggested_source: DialogueSegment | None = None
 
 
@@ -411,6 +416,12 @@ class InterviewFailure(Model):
     ]
     usage: InterviewUsage | None = None
     timeout_boundary: Literal["stage", "provider"] | None = None
+    provider_category: Literal[
+        "provider_authentication", "provider_permission", "provider_model_or_endpoint", "provider_rate_limit",
+        "provider_service_unavailable", "provider_server_error", "provider_connection",
+        "provider_unsupported_configuration", "provider_schema_rejected", "provider_invalid_parameters",
+        "provider_bad_request", "provider_status_error", "runtime_failure",
+    ] | None = None
 
 
 class InterviewRuntimeError(RuntimeError):
@@ -443,6 +454,7 @@ class DirectorDecision(Model):
 class GenerationOutcome(Model):
     case: CaseDefinition
     source: Literal["generated", "fallback"]
+    replayed: bool = Field(default=False, exclude=True)
     trace: tuple[TraceEvent, ...] = Field(default=(), max_length=24)
 
 

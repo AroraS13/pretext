@@ -10,6 +10,7 @@ from agents.exceptions import (
     MaxTurnsExceeded,
     ModelBehaviorError,
     ModelRefusalError,
+    ModelTimeoutError,
     OutputGuardrailTripwireTriggered,
 )
 from agents.retry import ModelRetrySettings
@@ -17,8 +18,9 @@ from pydantic import BaseModel, ValidationError
 
 from alibi.v2.contracts import InterviewFailure, InterviewRuntimeError, InterviewUsage
 from alibi.v2.interview_budget import active_budget
-from alibi.v2.interview_limits import active_interview
+from alibi.v2.interview_limits import active_interview, active_stage_deadline
 from alibi_agents.model import MODEL_TIMEOUT_ERRORS, model_for
+from alibi_agents.provider_errors import provider_failure
 
 Context = TypeVar("Context", bound=BaseModel)
 Output = TypeVar("Output", bound=BaseModel)
@@ -54,6 +56,10 @@ async def run_structured(
     attempt_id = attempt.id if attempt else "-"
     if attempt and stage != "director":
         timeout = getattr(attempt.limits, stage)
+    deadline = started + timeout
+    route_deadline = active_stage_deadline.get()
+    if route_deadline is not None:
+        deadline = min(deadline, route_deadline)
     measured = None
     timeout_boundary = None
 
@@ -65,15 +71,21 @@ async def run_structured(
                 agent, packet, context=context, max_turns=1,
                 run_config=RunConfig(tracing_disabled=True, trace_include_sensitive_data=False),
             )
-        except MODEL_TIMEOUT_ERRORS as error:
-            raise ProviderTimeout() from error
+        except ModelTimeoutError:
+            raise
+        except MODEL_TIMEOUT_ERRORS:
+            raise ProviderTimeout() from None
 
     try:
         role = {"suspect": "v2_suspect", "verifier": "v2_verifier", "director": "director"}[stage]
         selected_model, settings = model_for(role, model=model)
         packet = context.model_dump_json()
-        provider_timeout = max(0.001, timeout - (monotonic() - started) - 1)
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        provider_timeout = min(remaining, max(0.001, remaining - 1))
         settings.max_tokens = max_output_tokens
+        settings.timeout = remaining
         settings.retry = ModelRetrySettings(max_retries=0)
         settings.extra_args = {
             **(settings.extra_args or {}),
@@ -82,7 +94,7 @@ async def run_structured(
             "max_retries": 0,
         }
         agent = template.clone(model=selected_model, model_settings=settings)
-        result = await asyncio.wait_for(request(), timeout=max(0, timeout - (monotonic() - started)))
+        result = await asyncio.wait_for(request(), timeout=max(0, deadline - monotonic()))
         measured = result.context_wrapper.usage
         output = output_type.model_validate(result.final_output)
     except InterviewRuntimeError as error:
@@ -99,7 +111,7 @@ async def run_structured(
         if isinstance(error, ProviderTimeout):
             code = "timeout"
             timeout_boundary = "provider"
-        elif isinstance(error, (TimeoutError, asyncio.TimeoutError)):
+        elif isinstance(error, (TimeoutError, ModelTimeoutError)):
             code = "timeout"
             timeout_boundary = "stage"
         elif isinstance(error, OutputGuardrailTripwireTriggered):
@@ -111,7 +123,8 @@ async def run_structured(
         else:
             code = "unavailable"
         failure = InterviewFailure(code=code, usage=numeric_usage(measured) if measured is not None else None,
-                                   timeout_boundary=timeout_boundary)
+                                   timeout_boundary=timeout_boundary,
+                                   provider_category=provider_failure(error) if code == "unavailable" else None)
     else:
         failure = None
 
@@ -131,8 +144,8 @@ async def run_structured(
         return output
 
     logger.warning(
-        "v2_agent stage=%s code=%s elapsed_ms=%d usage=%s attempt=%s timeout_boundary=%s",
+        "v2_agent stage=%s code=%s elapsed_ms=%d usage=%s attempt=%s timeout_boundary=%s provider_category=%s",
         stage, failure.code, round((monotonic() - started) * 1000),
-        usage.model_dump() if usage is not None else None, attempt_id, failure.timeout_boundary,
+        usage.model_dump() if usage is not None else None, attempt_id, failure.timeout_boundary, failure.provider_category,
     )
-    raise InterviewRuntimeError(failure)
+    raise InterviewRuntimeError(failure) from None

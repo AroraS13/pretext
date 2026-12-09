@@ -28,7 +28,7 @@ from alibi_agents.v2_generation import (
 from alibi_agents.v2_generation_creative import compile_creative
 from alibi_agents.v2_generation_draft import MysteryDraft
 from alibi_agents.v2_generation_templates import CURRENT_SETTING, LEGACY_SETTING, GenerationSetting
-from alibi_agents.v2_generation_vertex import provider_failure
+from alibi_agents.provider_errors import provider_failure
 from alibi_agents.v2_generation_writer import (
     WRITER_INSTRUCTIONS, GenerationFidelityVerdict, OverlayError, PresentationEdit, PresentationOverlay, apply_overlay, fact_packets,
 )

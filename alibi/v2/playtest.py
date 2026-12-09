@@ -43,9 +43,8 @@ def playtest_router(store: SessionStore, *, live_generation: bool, live_characte
         pipeline.model_factory = observe_generation_models(pipeline.model_factory)
 
         async def generator():
-            replay = bool(os.getenv("ALIBI_V2_PREGENERATED_PATH"))
             outcome = await pipeline()
-            if replay and outcome.source == "generated":
+            if outcome.replayed:
                 replay_activity(outcome.trace)
             return outcome
 
@@ -53,7 +52,7 @@ def playtest_router(store: SessionStore, *, live_generation: bool, live_characte
         store,
         generator=generator,
         offline_cases={scenario: partial(offline_sample, scenario) for scenario in SAMPLE_NAMES},
-        auto_confrontation=live_characters,
+
         recover_failed_interviews=live_characters,
         **characters,
     )

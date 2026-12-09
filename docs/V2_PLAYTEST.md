@@ -11,7 +11,7 @@ ALIBI_V2_LIVE_CHARACTERS=0 ALIBI_V2_LIVE_GENERATION=0 \
 ```
 
 Choose **The Queen's Fare · authored investigation** or choose one of the three **Offline sample** entries.
-The samples are compiled from the generator's existing templates. The routes use scripted interviews and guest reactions in this mode and make zero model requests. Try questions about specific people, events or records, and present collected references when you have them.
+The samples are compiled from the generator's existing templates. The routes use scripted interviews and guest reactions in this mode and make zero model requests. Use **Ask without references** for ordinary conversation. To disclose new gated testimony, select the relevant evidence or recorded statement and choose **Confront with selected references**. A collected record or an unrelated selection leaves the gate closed. Follow-up questions can recall testimony already recorded and flag retracted accounts as history.
 
 ## Live character mode
 
@@ -33,7 +33,7 @@ Choose **The Queen's Fare · authored investigation**. The game serves the autho
 
 The app injects `run_suspect`, `verify_wording` and `run_director` into the V2 router. Each uses one SDK turn and zero automatic retries. The initial suspect, verifier and overall interview deadlines are 12, 8 and 22 seconds. Override them in seconds with `ALIBI_V2_SUSPECT_TIMEOUT`, `ALIBI_V2_VERIFIER_TIMEOUT` and `ALIBI_V2_INTERVIEW_TIMEOUT`. Stage settings need at least two seconds each, and the overall setting must exceed their sum by at least two seconds, up to 60 seconds. Provider deadlines are one second shorter than their stage deadlines. The director has an 8-second stage deadline and at most the time remaining in the interview window if it runs after a reply. Output caps are 768, 320 and 192 tokens.
 
-On a rejected or failed model reply, the live V2 route can record a labeled canonical response drawn from the question and currently eligible sources, or use the suspect’s authored deflection. The rejected wording and its selected IDs do not supply the recovery source. There is no second model request for recovery. Stale state, a spent budget and cases with no safe recovery leave the interview untouched and display a retry or limit message. Redacted logs distinguish verified wording from deterministic recovery and track stage usage, timing, attempt IDs, and provider, stage and route timeout boundaries. The command above disables SDK tracing and HTTP access logs.
+On a rejected or failed model reply, V2 can record **Scripted recovery** using only the question and currently eligible canonical testimony, authored first-person dialogue, or a neutral deflection. Recovery uses zero extra model requests and leaves the draft question and references in place for a manual retry. Stale state and exhausted budgets leave the interview untouched. Redacted logs track stage, usage, timing, attempt IDs and timeout boundaries. For unavailable replies, they record recognized provider categories such as authentication, rate limiting, service unavailability, connection errors and unsupported requests. The command above disables SDK tracing and HTTP access logs.
 
 Generated cases require deterministic proof and factual verification. An independent critic tries once to solve who, how and why. Its result is advisory and appears in Agent View and on launch if the solve fails or times out. The reference case uses its reviewed authored presentation.
 
@@ -50,6 +50,7 @@ Generated cases require deterministic proof and factual verification. An indepen
 ALIBI_V2_LIVE_CHARACTERS=0 ALIBI_V2_LIVE_GENERATION=0 uv run pytest -q
 uv run python -m evaluation.v2_generation_eval
 uv run python -m evaluation.v2_suspect_offline
+uv run python -m evaluation.v2_suspect_release_eval
 ```
 
 With the offline server running, open headless Chrome with a fresh temporary profile and `--remote-debugging-port=9339`. Run the desktop and mobile replay from the repository root.
@@ -75,6 +76,35 @@ ALIBI_UI_URL=http://127.0.0.1:8879 ALIBI_UI_LIVE_MOCK=1 node tests/test_v2_case_
 Run `uv run --offline --frozen python -m evaluation.v2_suspect_release_eval` for a scripted pass through five scenarios from *The Queen’s Fare*. Both arms use the real SDK and API with local fixture responses. The report separates authored recovery, deflection, verified dialogue, and safety failures. Automated checks cover claim eligibility and continuity. Use human review for conversational quality.
 
 The optional live comparison uses the same reference case and prompts for Flash-Lite and Flash, with a fixed independently selected verifier. Run it only with owner approval, existing Vertex credentials and explicit `--live`, `--max-calls`, `--max-input-tokens`, `--max-output-tokens`, and `--verifier-model` values. The call and token limits are shared across both arms. The director stays scripted for the comparison. A call without measured usage keeps its reservation and has no reported token cost. Keep the report's mode and failure counts with any published summary.
+
+## Release configuration
+
+Use `GOOGLE_CLOUD_PROJECT` for the authorized project and `ALIBI_VERTEX_LOCATION=global`. Start with both live flags at `0`. Enable `ALIBI_V2_LIVE_CHARACTERS=1` once the character probe meets its acceptance checks. Enable `ALIBI_V2_LIVE_GENERATION=1` after the generation probe and proof walk pass. Leave `ALIBI_V2_PREGENERATED_PATH` unset for fresh generation. The defaults use Gemini 3.5 Flash for the architect, writer, factual verifier and critic with MINIMAL, LOW, LOW and LOW thinking. The interview defaults remain 12, 8 and 22 seconds for suspect, verifier and overall.
+
+Cloud Run injects `PORT`. Use the existing one-worker entrypoint and one service instance for the in-memory sessions. A 180-second service request timeout leaves headroom above the 142-second generation route cap. Keep the course’s Columbia-only IAP configuration. [Cloud Run container contract](https://docs.cloud.google.com/run/docs/container-contract) · [Request timeout](https://docs.cloud.google.com/run/docs/configuring/request-timeout)
+
+With owner approval, run these checks against the release commit using the existing Vertex identity. Stop after this batch and review the redacted report before authorizing additional calls.
+
+1. Run the relationship and invoice-confrontation probes. The two model arms share a hard cap of eight calls, 8,388,608 reserved input tokens and 4,352 reserved output tokens. Require first-person grounded dialogue with no new claim for the relationship, and verified canonical testimony for the invoice in the production Flash arm. Check provider categories and timeout boundaries on failures.
+
+   ```sh
+   uv run --offline --frozen python -m evaluation.v2_suspect_release_eval --live \
+     --scenario crane_relationship --scenario crane_explicit_confrontation \
+     --max-calls 8 --max-input-tokens 8388608 --max-output-tokens 4352 \
+     --verifier-model vertex_ai/gemini-3.5-flash
+   ```
+
+2. Generate one fresh mystery with the synchronous 135-second profile. Cap the run at ten calls and 10,547,200 reserved tokens across the architect, writer, factual verifier and advisory critic. Require the generated result to pass compilation and factual verification, and record the critic’s outcome. Keep the artifact private and replay it with both live flags at `0` to solve both locks, explicitly obtain critical testimony, and file all three findings.
+
+   ```sh
+   umask 077
+   pretext_release_case="$(mktemp -d)/case.json"
+   uv run --offline --frozen python -m evaluation.v2_generation_eval --live \
+     --samples 1 --max-calls 10 --max-tokens 10547200 --deadline 135 \
+     --save-case "$pretext_release_case"
+   ```
+
+3. Record actual usage, elapsed time, provenance and whether the proof path completed. The token limits reserve the model’s full input allowance for each call with unknown usage. If the operator separately authorizes deployment, check `/healthz`, the authored launch, and IAP access from an approved grader account.
 
 ## Historical human playtest
 

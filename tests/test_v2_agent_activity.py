@@ -187,7 +187,7 @@ def test_accepted_replay_has_only_historical_provenance_and_scripted_gameplay(tm
     view = client.post(f"{SESSIONS}/generated").json()
     packet = client.get(SESSION_FEED, headers={SESSION_HEADER: view["session_id"]}).json()
     stages = [row for row in packet["events"] if row["kind"] != "deterministic"]
-    assert len(stages) == len(accepted.trace) and view["source"] == "generated"
+    assert len(stages) == len(accepted.trace) and view["source"] == "generated" and view["replayed"]
     assert {(row["kind"], row["status"]) for row in stages} == {("replay", "replay")}
     assert stages[-1]["stage"] == "critic_replay" and stages[-1]["historical_status"] == "completed"
     assert all(row["started_at_ms"] is row["ended_at_ms"] is row["model"] is None for row in stages)

@@ -9,6 +9,8 @@ from random import Random
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from httpx import Request
+from openai import APIConnectionError
 
 from alibi.v2.contracts import AccusationRequest, InterrogateRequest, ProofGroup, UnlockRequest
 from alibi.v2.engine import GameSession, SessionStore
@@ -17,7 +19,7 @@ from alibi.v2.validation import combination, hypotheses, indexed, reachable, val
 from alibi_agents.v2_critic import MAX_BATCHES, CriticInvestigation, Inquiry, simulate_witness
 from alibi_agents.v2_critic_review import review_filing
 from alibi_agents.v2_generation import (
-    EXTENDED_TIMEOUTS, SYNCHRONOUS_TIMEOUTS, V2Generator, load_pregenerated, save_pregenerated,
+    EXTENDED_TIMEOUTS, MAX_OUTPUT, SYNCHRONOUS_TIMEOUTS, V2Generator, load_pregenerated, save_pregenerated,
 )
 from alibi_agents.v2_generation_case import compile_mystery
 from alibi_agents.v2_generation_creative import ESSENTIAL, compile_creative
@@ -224,7 +226,7 @@ def test_http_generation_still_uses_the_synchronous_profile(monkeypatch):
     app = FastAPI()
     app.include_router(create_router(SessionStore(), generator=generator))
     response = TestClient(app).post("/api/v2/sessions/generated")
-    assert response.status_code == 200 and response.json()["source"] == "generated"
+    assert response.status_code == 200 and response.json()["source"] == "generated" and not response.json()["replayed"]
     assert observed == [SYNCHRONOUS_TIMEOUTS] * 4
     assert observed[0].deadline == 135
 
@@ -236,6 +238,81 @@ def test_malformed_draft_and_raw_provider_error_are_redacted(caplog):
     assert outcome.source == "fallback" and models.calls == ["generator", "generator"]
     assert [event.event for event in outcome.trace] == ["rejected", "unavailable"]
     assert sentinel not in caplog.text and sentinel not in outcome.model_dump_json()
+
+
+def test_truncated_architect_gets_one_compact_revision_with_no_partial_draft():
+    premise = DRAFTS[0]
+
+    class TruncatedDraft(ScriptedModel):
+        async def get_response(self, *args, **kwargs):
+            response = await super().get_response(*args, **kwargs)
+            response.usage.output_tokens = MAX_OUTPUT["generator"]
+            response.usage.total_tokens = response.usage.input_tokens + response.usage.output_tokens
+            return response
+
+    first = TruncatedDraft(['{"title":"PRIVATE_TRUNCATED_DRAFT'])
+    second = ScriptedModel([premise.model_dump_json()])
+    models = CreativeModels(critics=[MockDetective(premise)])
+    models.queue["generator"] = iter((first, second))
+
+    def factory(role):
+        model, settings = models(role)
+        settings.max_tokens = MAX_OUTPUT[role]
+        return model, settings
+
+    outcome, run = asyncio.run(V2Generator(factory).generate())
+    assert outcome.source == "generated" and len(run.attempts) == 2
+    assert run.metrics[0].reason == "output_limit"
+    packet = json.loads(second.requests[0][1][0]["content"])
+    assert packet["previous_draft"] is None
+    assert packet["revision_feedback"]["corrections"][0]["category"] == "output_limit"
+    assert "PRIVATE_TRUNCATED_DRAFT" not in json.dumps(packet)
+
+
+def test_second_writer_failure_keeps_compiler_prose_only_after_audit():
+    premise = DRAFTS[0]
+    writers = [ScriptedModel(['{"edits":[{"key":"room:private","text":"Unusable"}]}']) for _ in range(2)]
+    verifier = MockVerifier()
+    models = CreativeModels(drafts=[premise], writers=writers, verifiers=[verifier],
+                            critics=[MockDetective(premise)])
+    outcome, run = asyncio.run(V2Generator(models).generate())
+    assert outcome.source == "generated" and run.attempts[1].fidelity == "pass"
+    assert models.calls == ["generator", "writer", "writer", "verifier", "critic"]
+    passage, = json.loads(verifier.requests[0][1][0]["content"])["passages"]
+    assert passage["source"] == passage["candidate"] == outcome.case.briefing
+    assert [metric.reason for metric in run.metrics if metric.stage == "writer"] == ["overlay_unknown_key"] * 2
+
+
+@pytest.mark.parametrize("failure", ["invalid", "transient"])
+def test_factual_audit_rechecks_same_candidate_after_transport_or_output_failure(failure):
+    premise = DRAFTS[0]
+    bad_reply = "malformed" if failure == "invalid" else APIConnectionError(
+        request=Request("POST", "https://provider.invalid"),
+    )
+    unverified, verifier = ScriptedModel([bad_reply]), MockVerifier()
+    models = CreativeModels(drafts=[premise], verifiers=[unverified, verifier], critics=[MockDetective(premise)])
+    outcome, run = asyncio.run(V2Generator(models).generate())
+    assert outcome.source == "generated" and run.attempts[1].fidelity == "pass"
+    assert run.attempts[0].fidelity == ("invalid_review" if failure == "invalid" else "unavailable")
+    assert models.calls == ["generator", "writer", "verifier", "verifier", "critic"]
+    assert unverified.requests[0][1] == verifier.requests[0][1]
+
+
+def test_writer_retry_cannot_consume_the_factual_audit_window():
+    premise = DRAFTS[0]
+
+    class SlowWriter(ScriptedModel):
+        async def get_response(self, *args, **kwargs):
+            await asyncio.sleep(10)
+
+    verifier = MockVerifier()
+    models = CreativeModels(drafts=[premise], writers=[SlowWriter([])], verifiers=[verifier],
+                            critics=[MockDetective(premise)])
+    outcome, run = asyncio.run(V2Generator(models).generate(deadline_seconds=1.2))
+    assert outcome.source == "generated" and run.attempts[1].fidelity == "pass"
+    assert models.calls == ["generator", "writer", "verifier", "critic"]
+    assert run.metrics[1].reason == "timeout" and run.metrics[1].timeout_boundary == "pipeline_deadline"
+    assert len(verifier.requests) == 1
 
 
 def test_generated_game_starts_clean_and_can_be_solved_via_http():
@@ -477,7 +554,7 @@ def test_pregenerated_outcome_retains_trace_without_requesting_models(tmp_path, 
         save_pregenerated(artifact, outcome, run)
     monkeypatch.setenv("ALIBI_V2_PREGENERATED_PATH", str(artifact))
     models = CreativeModels()
-    assert asyncio.run(V2Generator(models)()) == outcome
+    assert asyncio.run(V2Generator(models)()) == outcome.model_copy(update={"replayed": True})
     changed = json.loads(artifact.read_text())
     changed["outcome"]["case"]["briefing"] = "Manually rewritten."
     artifact.write_text(json.dumps(changed))

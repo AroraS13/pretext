@@ -16,6 +16,7 @@ from agents import Agent, MaxTurnsExceeded, ModelBehaviorError, ModelRefusalErro
 from agents.exceptions import ModelTimeoutError
 from agents.retry import ModelRetrySettings
 from agents.usage import Usage
+from httpx import TimeoutException
 from openai import APITimeoutError
 from pydantic import ValidationError
 
@@ -25,7 +26,7 @@ from alibi.v2.contracts import CaseDefinition, GenerationOutcome, Theory, TraceE
 from alibi.v2.engine import GameSession
 from alibi.v2.reference import reference_case
 from alibi.v2.validation import validate_case
-from alibi_agents.generation_runtime import ModelFactory
+from alibi_agents.generation_runtime import GenerationBudgetExceeded, ModelFactory
 from alibi_agents.model import MODEL_TIMEOUT_ERRORS, model_for
 from alibi_agents.v2_critic import (
     MAX_BATCHES, CriticInvestigation, CriticOutputSchema, CriticVerdict, InvalidCriticVerdict,
@@ -42,7 +43,8 @@ from alibi_agents.v2_generation_writer import (
     DRAFT_AUDIT_INSTRUCTIONS, WRITER_INSTRUCTIONS, DraftIssue, GenerationFidelityVerdict, OverlayError,
     PresentationOverlay, WriterEdits, apply_overlay, fact_packets,
 )
-from alibi_agents.v2_generation_vertex import ReviewOutputSchema, provider_failure
+from alibi_agents.provider_errors import TRANSIENT_FAILURES, provider_failure
+from alibi_agents.v2_generation_vertex import ReviewOutputSchema
 from alibi_agents.v2_narrative_fidelity import FIDELITY_INSTRUCTIONS, FidelityPassage, FidelityVerdict, assess_fidelity
 from alibi_agents.v2_narrative_review import NarrativeFailure, review_narrative
 
@@ -184,7 +186,7 @@ class Stage:
             except ModelTimeoutError:
                 self.timeout_boundary = "sdk_request"
                 raise
-            except APITimeoutError:
+            except (APITimeoutError, TimeoutException):
                 self.timeout_boundary = "provider"
                 raise
             except TimeoutError:
@@ -199,7 +201,13 @@ class Stage:
             raise
         except REJECTED_OUTPUT as error:
             if isinstance(output_type, ArchitectOutputSchema):
-                self.validation_issues = architect_validation(error, output_type)
+                if settings.max_tokens and self.usage.output_tokens - output_before >= settings.max_tokens:
+                    self.validation_issues = (DraftProblem(
+                        "output_limit", "draft", "Use short clauses and three background facts per guest. "
+                        "Return every required field as one complete JSON object.",
+                    ),)
+                else:
+                    self.validation_issues = architect_validation(error, output_type)
             if isinstance(output_type, CriticOutputSchema):
                 self.validation_issues = output_type.problems
             if self.role == "critic":
@@ -393,9 +401,9 @@ class V2Generator:
     async def architect(self, stage: Stage, *, feedback=None, prior=None) -> MysteryDraft:
         return await stage.run(
             self.model_factory, json.dumps({
-                "cast": CHARACTERS, "mechanism": MECHANISM,
+                "cast": CHARACTERS,
                 "revision_feedback": feedback, "previous_draft": prior,
-            }, ensure_ascii=False),
+            }, ensure_ascii=False, separators=(",", ":")),
             None, instructions=ARCHITECT_INSTRUCTIONS, schema=MysteryDraft,
         )
 
@@ -403,13 +411,25 @@ class V2Generator:
         path = os.getenv("ALIBI_V2_PREGENERATED_PATH")
         if path:
             try:
-                return load_pregenerated(Path(path))
+                return load_pregenerated(Path(path)).model_copy(update={"replayed": True})
             except (OSError, ValueError):
                 logger.warning("V2 pre-generated case unavailable or invalid")
                 return GenerationOutcome(case=reference_case(), source="fallback",
                                          trace=(TraceEvent(role="generator", event="unavailable"),))
         outcome, _ = await self.generate()
         return outcome
+
+    async def write_presentation(self, stage: Stage, case: CaseDefinition, feedback: dict | None) -> CaseDefinition:
+        overlay = await stage.run(
+            self.model_factory, json.dumps({
+                "packets": [packet.model_dump() for packet in fact_packets(case)],
+                "revision_feedback": feedback,
+            }, ensure_ascii=False, separators=(",", ":")),
+            None, instructions=WRITER_INSTRUCTIONS, schema=PresentationOverlay,
+        )
+        applied = apply_overlay(case, overlay)
+        stage.writer_edits = applied.report
+        return applied.case
 
     async def generate(self, *, timeouts: GenerationTimeouts = SYNCHRONOUS_TIMEOUTS,
                        deadline_seconds: float | None = None, fixed_draft: MysteryDraft | None = None,
@@ -421,14 +441,17 @@ class V2Generator:
                 or not 1 <= max_attempts <= MAX_ATTEMPTS):
             raise ValueError("Invalid generation budget")
         deadline = monotonic() + deadline_seconds
+        # Architecture and optional editorial work must leave time to audit the case.
+        review_window = min(timeouts.verifier.seconds, deadline_seconds / 2)
+        draft_deadline = deadline - review_window
         run = GenerationRun()
-        draft = canonical = None
+        draft = canonical = candidate = None
         revision = None
-        while len(run.attempts) < max_attempts:
+        while len(run.attempts) < max_attempts and monotonic() < deadline:
             attempt = Attempt()
             run.attempts.append(attempt)
             begin_generation_attempt(len(run.attempts))
-            stage = self.start_stage("generator", timeouts, deadline)
+            stage = self.start_stage("generator", timeouts, draft_deadline)
 
             try:
                 if canonical is None:
@@ -446,23 +469,41 @@ class V2Generator:
                         run.record(stage, "validated")
                 attempt.compilation = "pass"
 
-                stage = self.start_stage("writer", timeouts, deadline)
-                packets = fact_packets(canonical)
-                overlay = await stage.run(
-                    self.model_factory, json.dumps({
-                        "packets": [packet.model_dump() for packet in packets],
-                        "revision_feedback": revision.feedback if revision and revision.rewrite else None,
-                    }, ensure_ascii=False),
-                    None, instructions=WRITER_INSTRUCTIONS, schema=PresentationOverlay,
-                )
-                try:
-                    applied = apply_overlay(canonical, overlay)
-                    candidate = applied.case
-                    stage.writer_edits = applied.report
-                except OverlayError as error:
-                    attempt.fidelity = "invalid_overlay"
-                    raise Revision(error.code, feedback={"issue": str(error)}, rewrite=True) from None
-                run.record(stage, "validated")
+                if candidate is None:
+                    stage = self.start_stage("writer", timeouts, draft_deadline)
+                    if monotonic() >= draft_deadline:
+                        candidate = canonical
+                        stage.timeout_boundary = "pipeline_deadline"
+                        run.record(stage, "unavailable", "timeout")
+                    else:
+                        try:
+                            candidate = await self.write_presentation(
+                                stage, canonical, revision.feedback if revision and revision.rewrite else None,
+                            )
+                        except OverlayError as error:
+                            attempt.fidelity = "invalid_overlay"
+                            if len(run.attempts) < max_attempts:
+                                raise Revision(error.code, feedback={"issue": str(error)}, rewrite=True) from None
+                            run.record(stage, "rejected", error.code)
+                            candidate = canonical
+                        except REJECTED_OUTPUT:
+                            if len(run.attempts) < max_attempts:
+                                raise
+                            run.record(stage, "rejected", "invalid_output")
+                            candidate = canonical
+                        except MODEL_TIMEOUT_ERRORS:
+                            if len(run.attempts) < max_attempts:
+                                raise
+                            run.record(stage, "unavailable", "timeout")
+                            candidate = canonical
+                        except Exception as error:
+                            category = provider_failure(error)
+                            if category not in TRANSIENT_FAILURES or len(run.attempts) < max_attempts:
+                                raise
+                            run.record(stage, "unavailable", category)
+                            candidate = canonical
+                        else:
+                            run.record(stage, "validated")
 
                 stage = self.start_stage("verifier", timeouts, deadline)
                 draft_issue: DraftIssue | None = None
@@ -472,10 +513,13 @@ class V2Generator:
                     nonlocal draft_issue, verifier_failure
                     try:
                         verdict = await verify_presentation(
-                            self.model_factory, stage, passages, draft.model_dump(exclude={"culprit"}),
+                            self.model_factory, stage, passages, draft.model_dump(exclude={"culprit"}, exclude_none=True),
                         )
                     except REJECTED_OUTPUT:
                         raise ValueError("Invalid fidelity verdict") from None
+                    except GenerationBudgetExceeded:
+                        verifier_failure = "budget_exhausted"
+                        raise
                     except Exception as error:
                         verifier_failure = provider_failure(error)
                         raise
@@ -487,11 +531,16 @@ class V2Generator:
                 attempt.fidelity = fidelity.status
                 if fidelity.status in {"timeout", "unavailable"}:
                     run.record(stage, "unavailable", fidelity.status if fidelity.status == "timeout" else verifier_failure)
+                    if (fidelity.status == "timeout" or verifier_failure in TRANSIENT_FAILURES) and monotonic() < deadline:
+                        continue
                     break
                 if draft_issue:
                     attempt.fidelity = "draft_rejected"
                     raise Revision("draft_rejected", feedback=draft_issue.model_dump())
                 if fidelity.status != "pass":
+                    if fidelity.status == "invalid_review":
+                        run.record(stage, "rejected", "invalid_review")
+                        continue
                     feedback = [{"key": finding.key, "issue": finding.issue}
                                 for finding in fidelity.findings if finding.issue != "faithful"]
                     raise Revision(fidelity.status, feedback={"issue": fidelity.status, "edits": feedback}, rewrite=True)
@@ -500,6 +549,7 @@ class V2Generator:
             except Revision as failure:
                 revision = failure
                 run.record(stage, "rejected", failure.reason)
+                candidate = None
                 if not failure.rewrite:
                     canonical = None
             except REJECTED_OUTPUT:
@@ -512,10 +562,16 @@ class V2Generator:
                 run.record(stage, "rejected", revision.reason)
             except MODEL_TIMEOUT_ERRORS:
                 run.record(stage, "unavailable", "timeout")
+                if stage.role == "generator" and monotonic() >= draft_deadline:
+                    break
+            except GenerationBudgetExceeded:
+                run.record(stage, "unavailable", "budget_exhausted")
                 break
             except Exception as error:
-                run.record(stage, "unavailable", provider_failure(error))
-                break
+                category = provider_failure(error)
+                run.record(stage, "unavailable", category)
+                if category not in TRANSIENT_FAILURES:
+                    break
             else:
                 stage = self.start_stage("critic", timeouts, deadline)
                 try:
@@ -525,6 +581,9 @@ class V2Generator:
                     run.record(stage, "rejected", attempt.logic)
                 except MODEL_TIMEOUT_ERRORS:
                     attempt.logic = "timeout"
+                    run.record(stage, "unavailable", attempt.logic)
+                except GenerationBudgetExceeded:
+                    attempt.logic = "budget_exhausted"
                     run.record(stage, "unavailable", attempt.logic)
                 except Exception as error:
                     attempt.logic = provider_failure(error)

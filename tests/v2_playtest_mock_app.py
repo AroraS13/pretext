@@ -4,6 +4,7 @@ import json
 
 from alibi.v2.contracts import SuspectContext
 from alibi.v2.demo import scripted_suspect
+from alibi.v2.reference_presentation import INTERVIEW_REPLIES
 from alibi_agents import v2_suspect_runtime
 from alibi_agents.model import model_for
 from app import V2_LIVE_CHARACTERS, V2_LIVE_GENERATION, app
@@ -24,7 +25,8 @@ class BrowserModel(OfflineModel):
         if output_schema.name() == "SuspectDecision":
             context = SuspectContext.model_validate(payload)
             decision = await scripted_suspect(context)
-            lines = {line.id: line.text for line in (*context.allowed_claims, *context.phrases)}
+            lines = {line.id: line.text for line in (*context.allowed_claims, *context.phrases, *context.conversation_facts)}
+            lines.update(INTERVIEW_REPLIES[context.character.id])
             wording = " ".join(lines[segment.id] for segment in decision.segments)
             if context.question == UNSUPPORTED_QUESTION:
                 wording = UNSUPPORTED_REPLY

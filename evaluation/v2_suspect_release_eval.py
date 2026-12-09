@@ -36,6 +36,7 @@ from alibi.v2.contracts import (
     WordingVerdict,
 )
 from alibi.v2.dialogue import is_deflection
+from alibi.v2.reference_presentation import INTERVIEW_REPLIES
 from alibi.v2.engine import GameError, SessionStore
 from alibi.v2.interview_budget import (
     INPUT_RESERVATION,
@@ -94,7 +95,7 @@ SCENARIOS = (
         Probe("locked_revelation", "Who were you speaking to on the study telephone while the lamps were out?",
               allow_deflection=True),
         Probe("unlocked_paraphrase", "I found the record of the Dover call. Who were you trying to reach?",
-              claims=("collector_call",), collect=(("study", "call_slip"),),
+              claims=("collector_call",), collect=(("study", "call_slip"),), present=("call_slip",),
               superseded="collector_alibi"),
         Probe("retraction_followup", "Do you still stand by what you first said about staying by the aisle?",
               previous="collector_alibi", superseded="collector_alibi"),
@@ -139,7 +140,8 @@ class FixtureModel(Model):
                 decision = SuspectDecision(segments=segments, wording=" ".join(lines[id] for id in self.probe.claims))
             elif facts := grounding_ids(self.probe, context):
                 fact = next(item for item in context.conversation_facts if item.id in facts)
-                decision = SuspectDecision(segments=(DialogueSegment(kind="fact", id=fact.id),), wording=fact.text)
+                wording = INTERVIEW_REPLIES[context.character.id].get(fact.id, fact.text)
+                decision = SuspectDecision(segments=(DialogueSegment(kind="fact", id=fact.id),), wording=wording)
             elif self.probe.previous:
                 decision = SuspectDecision(wording="I withdrew my earlier account. I don't stand by it.")
             else:
@@ -279,7 +281,7 @@ def build_app(store, observed):
     app = FastAPI()
     app.include_router(create_router(
         store, suspect=observed.interview, wording_verifier=observed.review,
-        auto_confrontation=True, recover_failed_interviews=True,
+        recover_failed_interviews=True,
     ))
 
     @app.exception_handler(GameError)

@@ -27,7 +27,9 @@ ALIBI_V2_LIVE_CHARACTERS=0 ALIBI_V2_LIVE_GENERATION=0 uv run uvicorn app:app --p
 2. **Answer an accusation and confront a witness.** Start a new reference investigation. In the gallery, examine **Display cabinet**, **Lantern cue sheet**, **Opening photograph**, and **Jeweller’s invoice slip**. Open **Interview**. In **Guest accusations**, Beatrice Vale's account is labeled unverified. Select **Defer**, open **Your personal alibi**, and select **Offer personal alibi**. The accusation moves to the resolved record. Select Edwin Saye, enter “Who had access to the glass copy on this invoice?”, open **Present evidence**, select the invoice, and choose **Confront with selected references**. In scripted mode, Saye records an account of ordering the copy. Check that his interview record has one entry and that Fenn's record is empty.
 3. **Open an offline sample and keep a casebook note.** Start **Offline sample · The Wren Clock**. Confirm the title and the **Offline sample** label. In **Explore**, select any unlocked gallery object and **Examine object**. Open **Casebook**, pin the collected record, write “Check how this record fits the opening,” and save the note. Switch to **Explore** and back. The pin and note should persist. This sample is compiled locally from an existing template. It demonstrates the case loop without model requests.
 
-With an explicitly approved live generation setup, the launcher also offers **AI mystery generation · experimental (live)**. A case that passes generation and review is labeled **Live generation · experimental**. If generation fails, the playable reference case opens with an **Authored fallback · The Queen's Fare** label and an explanatory notice. The response from `POST /api/v2/sessions/generated` contains the redacted trace fields for approved grading checks.
+The interview form sends selected evidence or testimony only through **Confront with selected references**. **Ask without references** supports ordinary conversation and follow-ups on testimony already recorded. Live character failures can produce a labeled **Scripted recovery** with the same disclosure rules and a question ready to retry.
+
+With approved live generation enabled, the launcher offers **AI mystery generation · experimental (live)**. A case that passes deterministic validation and factual verification is labeled **Live generation · experimental**. The independent critic’s advisory result appears in Agent View. Saved cases carry a **Factually verified case replay** label, and an exhausted launch opens **Authored fallback · The Queen's Fare**. See the [deployment settings and bounded release checks](docs/V2_PLAYTEST.md#release-configuration).
 
 All three walkthroughs passed in local Chromium against the real routes at `4bb784b`, with the reference director and interviews scripted. Automated times were **1.03 s**, **0.81 s**, and **0.40 s** respectively. The offline generation endpoint also returned the labeled reference fallback. Confirm grader access and time three human walkthroughs on the deployed build before submission. A separate full human playtest took about an hour with notes, retries, and stress testing. [Historical observations](docs/V2_PLAYTEST.md#historical-human-playtest)
 
@@ -38,7 +40,7 @@ All three walkthroughs passed in local Chromium against the real routes at `4bb7
 | Structured output | `alibi_agents/v2_generation_draft.py` defines the typed mystery draft. `alibi_agents/v2_generation.py` runs the architect, writer, verifier and critic stages with structured schemas. `alibi/v2/contracts.py` defines the suspect decision, wording verdict, and director decision. |
 | Run context and state | `alibi_agents/v2_critic.py` gives the critic a fresh game's actions and public observations. `alibi/v2/engine.py` owns evidence, revisions, testimony, event checkpoints, and final filing. `alibi_agents/v2_suspect.py` works from one witness's scoped snapshot. |
 | Guardrails | `alibi_agents/v2_suspect.py` checks allowed output and `alibi_agents/v2_suspect_verifier.py` reviews wording independently. `alibi/v2/engine.py` checks gates, exact claim agreement and current revisions before recording canonical claims. `alibi_agents/v2_narrative_fidelity.py` checks the scope and factual fidelity of proposed narration. |
-| Generator and independent critic | `alibi_agents/v2_generation.py` compiles the draft, verifies player-facing wording, and runs a separately scoped detective. `alibi_agents/v2_critic_review.py` checks the actual filing and acquired proof against the private case before accepting a candidate. |
+| Generator and independent critic | `alibi_agents/v2_generation.py` compiles the draft, verifies player-facing wording, and runs a separately scoped detective whose solution is advisory. `alibi_agents/v2_critic_review.py` checks proof and citations in the offline evaluation. |
 | Offline evaluation | `evaluation/v2_generation_eval.py` exercises creative cases, rejection and revision with scripted transport. `evaluation/v2_suspect_offline.py` replays verifier fixtures for grounded dialogue, retractions, and adversarial assertions. |
 
 ## Evaluation
@@ -49,6 +51,7 @@ Run from the repository root after syncing the locked environment:
 uv run --offline --frozen pytest -q
 uv run --offline --frozen python -m evaluation.v2_generation_eval
 uv run --offline --frozen python -m evaluation.v2_suspect_offline
+uv run --offline --frozen python -m evaluation.v2_suspect_release_eval
 ```
 
 ### Offline results

@@ -7,19 +7,20 @@ from typing import Any
 
 from agents import Model, ModelSettings, set_tracing_disabled
 from agents.exceptions import ModelTimeoutError
+from httpx import TimeoutException
 from openai import APITimeoutError
 
 set_tracing_disabled(True)  # Course examples use Vertex, not OpenAI trace upload.
-MODEL_TIMEOUT_ERRORS = (TimeoutError, asyncio.TimeoutError, ModelTimeoutError, APITimeoutError)
+MODEL_TIMEOUT_ERRORS = (TimeoutError, asyncio.TimeoutError, ModelTimeoutError, APITimeoutError, TimeoutException)
 FLASH_MODEL = "vertex_ai/gemini-3.5-flash"
 FLASH_LITE_MODEL = "vertex_ai/gemini-3.5-flash-lite"
 VERTEX_GEMINI_35_MODELS = frozenset({FLASH_MODEL, FLASH_LITE_MODEL})
 THINKING_LEVELS = frozenset({"MINIMAL", "LOW", "MEDIUM", "HIGH"})
 MODEL_PROFILES = {
-    "generator": ("GENERATOR", FLASH_MODEL, "MEDIUM", None),
-    "writer": ("WRITER", FLASH_MODEL, "MEDIUM", None),
+    "generator": ("GENERATOR", FLASH_MODEL, "MINIMAL", None),
+    "writer": ("WRITER", FLASH_MODEL, "LOW", None),
     "factual_verifier": ("FACTUAL_VERIFIER", FLASH_MODEL, "LOW", "ALIBI_V2_VERIFIER_MODEL"),
-    "critic": ("CRITIC", FLASH_MODEL, "MEDIUM", "ALIBI_CRITIC_MODEL"),
+    "critic": ("CRITIC", FLASH_MODEL, "LOW", "ALIBI_CRITIC_MODEL"),
     "v2_suspect": ("SUSPECT", FLASH_MODEL, "MINIMAL", "ALIBI_MODEL"),
     "v2_verifier": ("INTERVIEW_VERIFIER", FLASH_MODEL, "MINIMAL", "ALIBI_V2_VERIFIER_MODEL"),
     "director": ("DIRECTOR", FLASH_LITE_MODEL, "MINIMAL", "ALIBI_MODEL"),

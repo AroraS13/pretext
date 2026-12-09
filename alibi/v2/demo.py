@@ -21,6 +21,8 @@ TOPICS = {
 
 
 async def scripted_suspect(context: SuspectContext) -> SuspectDecision:
+    if context.suggested_source and context.suggested_source.kind == "fact":
+        return SuspectDecision(segments=(context.suggested_source,))
     # Reference profiles author a pause line. The generated templates have their own topics.
     if not any(phrase.id == "pause" for phrase in context.phrases):
         from alibi_agents.v2_critic import simulate_witness

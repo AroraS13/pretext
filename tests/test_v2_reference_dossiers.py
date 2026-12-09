@@ -3,14 +3,58 @@
 import pytest
 
 from alibi.v2.contracts import DialogueSegment, InterrogateRequest, SuspectDecision
-from alibi.v2.engine import GameSession
+from alibi.v2.engine import GameSession, ReplyRejected
 from alibi.v2.reference import reference_case
+
+
+@pytest.mark.parametrize(("suspect", "relationship", "opening", "reply"), [
+    ("curator", "Kersey", "I’m Edwin Saye.", "Kersey recommended me"),
+    ("collector", "Fenn", "I’m Beatrice Vale,", "My family has trusted Fenn"),
+    ("butler", "Saye", "I’m Martin Fenn,", "In my view, it’s hard for Saye"),
+    ("investor", "Saye", "I’m Hugh Kersey.", "I recommended Saye"),
+])
+def test_authored_intro_and_relationship_are_dialogue_without_testimony(suspect, relationship, opening, reply):
+    session = GameSession(reference_case())
+    for question, prefix in (("Who are you?", opening), (f"How do you know {relationship}?", reply)):
+        request = InterrogateRequest(suspect_id=suspect, question=question)
+        revision, _ = session.suspect_context(request)
+        turn, recorded = session.recover_interview(request, revision)
+        assert turn.reply.startswith(prefix)
+        assert turn.provenance == "deterministic_recovery" and not recorded
+    assert session.view().claims == ()
+
+
+def test_generated_raw_relationship_can_ground_verification_but_cannot_be_rendered():
+    from random import Random
+
+    from alibi_agents.v2_generation_creative import compile_creative
+    from evaluation.v2_generation_creative_fixtures import DRAFTS
+
+    case = compile_creative(DRAFTS[0], Random(19), legacy_grounding=True)
+    session = GameSession(case)
+    profile = next(p for p in case.knowledge if p.relationships)
+    target, raw = next(iter(profile.relationships.items()))
+    subject = session.characters[target]
+    request = InterrogateRequest(suspect_id=profile.suspect_id, question=f"How do you know {subject.name}?")
+    revision, context = session.suspect_context(request)
+    assert context.relationships[target] == raw and context.suggested_source is None
+    with pytest.raises(ReplyRejected, match="could not be verified"):
+        session.apply_decision(request, SuspectDecision(
+            segments=(DialogueSegment(kind="fact", id=f"relationship_{target}"),),
+        ), revision)
+    turn, added = session.recover_interview(request, revision)
+    assert turn.reply and raw not in turn.reply and not added and session.view().claims == ()
+    introduction = request.model_copy(update={"question": "Who are you?"})
+    revision, _ = session.suspect_context(introduction)
+    turn, added = session.recover_interview(introduction, revision)
+    assert turn.reply.startswith(f"I’m {context.character.name}, the ")
+    assert context.character.introduction not in turn.reply and not added
 
 
 def scope(session, suspect_id, question="What brings you here?"):
     return session.suspect_context(
         InterrogateRequest(suspect_id=suspect_id, question=question),
-        auto_confrontation=True,
+
     )[1]
 
 

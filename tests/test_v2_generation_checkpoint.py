@@ -150,11 +150,11 @@ def test_creative_grounding_rejects_missing_background_and_open_disclosures():
     session = GameSession(case)
     _, rival, observer, _ = cast(draft)
     inquiry = InterrogateRequest(suspect_id=observer, question="Were you at the desk for the call?")
-    _, before = session.suspect_context(inquiry, auto_confrontation=True)
+    _, before = session.suspect_context(inquiry)
     assert not any("signed for the telephone connection" in fact for fact in before.background)
     session.move("study")
     session.inspect("prop_desk_record")
-    _, observed = session.suspect_context(inquiry, auto_confrontation=True)
+    _, observed = session.suspect_context(inquiry)
     assert any("signed for the telephone connection" in fact for fact in observed.background)
     assert not any("remain at the hatch through the call" in fact for fact in observed.background)
     assert observed.allowed_claims == ()
@@ -163,13 +163,13 @@ def test_creative_grounding_rejects_missing_background_and_open_disclosures():
     parcel_request = InterrogateRequest(
         suspect_id=rival, question="What was in the parcel?", presented_evidence_ids=["parcel_receipt"],
     )
-    revision, _ = session.suspect_context(parcel_request, auto_confrontation=True)
+    revision, _ = session.suspect_context(parcel_request)
     session.apply_decision(
         parcel_request, SuspectDecision(segments=(DialogueSegment(kind="claim", id="parcel_account"),)), revision,
     )
-    _, after_recording = session.suspect_context(inquiry, auto_confrontation=True)
+    _, after_recording = session.suspect_context(inquiry)
     assert any("remain at the hatch through the call" in fact for fact in after_recording.background)
-    _, other = session.suspect_context(inquiry.model_copy(update={"suspect_id": rival}), auto_confrontation=True)
+    _, other = session.suspect_context(inquiry.model_copy(update={"suspect_id": rival}))
     assert not any("switchboard slip" in fact for fact in other.background)
 
 
@@ -303,14 +303,14 @@ def test_checkpoint_resume_preserves_stages_and_only_exports_after_acceptance(ve
     assert len(state["critic"]["batches"]) == 2
     assert state["runs"][0]["model"]["name"] == FLASH_MODEL
     assert {run["phase"]: run["model"]["thinking_level"] for run in state["runs"] if run["model"]} == {
-        "architect": "MEDIUM", "writer": "MEDIUM", "verifier": "LOW", "critic": "MEDIUM",
+        "architect": "MINIMAL", "writer": "LOW", "verifier": "LOW", "critic": "LOW",
     }
     assert (directory / CHECKPOINT_FILE).stat().st_mode & 0o777 == 0o600
     exported = load_pregenerated(directory / ARTIFACT_FILE)
     assert exported.source == "generated" and exported.case.title == premise.title
     artifact = json.loads((directory / ARTIFACT_FILE).read_text())
     assert artifact["models"]["critic"] == FLASH_MODEL
-    assert artifact["model_settings"]["critic"]["thinking_level"] == "MEDIUM"
+    assert artifact["model_settings"]["critic"]["thinking_level"] == "LOW"
     assert artifact["model_settings"]["critic"]["max_turns"] == 7
     assert run_stage(directory, "export", expected_live=False)["exported"] and len(requests) == 7
 
@@ -862,13 +862,12 @@ def test_private_preview_live_characters_use_production_vertex_adapters(vertex_h
     recovered = post("interrogate", question)
     assert recovered.status_code == 200
     turn = recovered.json()["turn"]
-    assert turn["provenance"] == "deterministic_recovery" and turn["reply"] == parcel["text"]
-    assert turn["claim_ids"] == [parcel["id"]]
+    assert turn["provenance"] == "deterministic_recovery" and parcel["text"] not in turn["reply"]
+    assert turn["claim_ids"] == []
     assert private_failure not in recovered.text + caplog.text
     assert "outcome=deterministic_recovery rejection=unsupported_assertion" in caplog.text
     suspect_context = packet(requests[-2])
-    allowed, = suspect_context["allowed_claims"]
-    assert allowed["id"] == parcel["id"] and allowed["available_from_casebook"]
+    assert suspect_context["allowed_claims"] == []
     assert suspect_context["presented_evidence"] == []
     retried = post("interrogate", question | {"presented_evidence_ids": ["parcel_receipt"]})
     assert retried.status_code == 200 and retried.json()["turn"]["claim_ids"] == [parcel["id"]]
@@ -934,11 +933,11 @@ def test_ledger_playtest_questions_use_facts_and_gated_canonical_testimony(verte
         assert early["turn"]["reply"] == deflect(who) and early["view"]["claims"] == []
 
     kersey = ask("butler", "What do you make of Kersey?", "I’d rather discuss something I can put on the record.")
-    assert kersey["turn"]["reply"] == profiles["butler"]["relationships"]["investor"]
-    assert kersey["turn"]["provenance"] == "deterministic_recovery" and kersey["view"]["claims"] == []
+    assert kersey["turn"]["reply"] == "I’d rather discuss something I can put on the record."
+    assert kersey["turn"]["provenance"] == "verified" and kersey["view"]["claims"] == []
     relationship = ask("butler", "What do you think of Beatrice Vale?", deflect("butler"),
                        segment=("phrase", "deflect"))
-    assert relationship["turn"]["reply"] == profiles["butler"]["relationships"]["collector"]
+    assert relationship["turn"]["reply"] == deflect("butler")
     assert relationship["view"]["claims"] == []
 
     # The rejected model’s fact selection cannot determine recovery relevance.
@@ -954,15 +953,14 @@ def test_ledger_playtest_questions_use_facts_and_gated_canonical_testimony(verte
                     segment=("phrase", "deflect"))
     assert unrelated["view"]["claims"] == []
 
-    automatic = ask("curator", parcel_question, deflect("curator"), segment=("phrase", "deflect"))
-    assert automatic["turn"]["reply"] == claims["parcel_account"]
-    assert automatic["turn"]["claim_ids"] == ["parcel_account"]
-    assert automatic["turn"]["provenance"] == "deterministic_recovery"
+    ordinary = ask("curator", parcel_question, deflect("curator"), segment=("phrase", "deflect"))
+    assert ordinary["turn"]["reply"] == deflect("curator") and ordinary["turn"]["claim_ids"] == []
     explicit = ask("curator", parcel_question, claims["parcel_account"], segment=("claim", "parcel_account"),
                    evidence=["parcel_receipt"])
     assert explicit["turn"]["provenance"] == "verified" and len(explicit["view"]["claims"]) == 1
 
-    photo = ask("butler", photo_question, deflect("butler"), segment=("phrase", "deflect"))
+    photo = ask("butler", photo_question, deflect("butler"), segment=("phrase", "deflect"),
+                evidence=["mount_photo"])
     assert photo["turn"]["reply"] == claims["mount_account"] and photo["turn"]["claim_ids"] == ["mount_account"]
     assert photo["turn"]["provenance"] == "deterministic_recovery"
     assert [claim["id"] for claim in photo["view"]["claims"]] == ["parcel_account", "mount_account"]
@@ -976,6 +974,6 @@ def test_ledger_playtest_questions_use_facts_and_gated_canonical_testimony(verte
                                               "code": combination(safe, indexed(stored.evidence))}).status_code == 200
     assert client.post(base + "/inspect", json={"object_id": "prop_archive_letter"}).status_code == 200
     still_unrelated = ask("butler", "What do you make of Kersey?", deflect("butler"), segment=("phrase", "deflect"))
-    assert still_unrelated["turn"]["reply"] == profiles["butler"]["relationships"]["investor"]
+    assert still_unrelated["turn"]["reply"] == deflect("butler")
     assert "objection_account" not in {claim["id"] for claim in still_unrelated["view"]["claims"]}
     assert (directory / CHECKPOINT_FILE).read_bytes() == saved

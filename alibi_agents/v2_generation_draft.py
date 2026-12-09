@@ -326,7 +326,8 @@ prevent that comparison. A suspicious parcel carried by the rival is unrelated, 
 transaction tied to a third object. Insurance has not begun. Do not put times, rooms, alibis,
 the theft mechanics or disclosures into any prose field.
 
-Use 3–{LABEL_MAX} characters for each label (title, object_name, historical_person.name, marked_owner,
+Return one complete JSON object with all required fields and no surrounding prose. Aim for short
+labels and one brief clause per field. Use 3–{LABEL_MAX} characters for each label (title, object_name, historical_person.name, marked_owner,
 recorded_owner, archive_record, culprit_benefit, rival_parcel and commercial_item). Use 3–{FRAGMENT_MAX}
 characters for each other free-text fragment. Ordinary punctuation, historical dates and
 descriptive quantities are fine. Omit invisible control and formatting characters. Leave clock
@@ -355,7 +356,7 @@ relationship_to and give a first-person relationship_opinion about that guest. P
 with a verb and stays out of voice, relationships and public facts. Public fields cannot hint at
 who actually took the exhibit, where it is, the result of the comparison, or what the unrelated
 parcel contains. For every guest, write a short voice instruction that describes style only, plus
-three or four distinct first-person public_background facts about harmless personal history, work
+three distinct short first-person public_background facts about harmless personal history, work
 or preferences. These facts become authorized canonical background. Keep private_concern, hidden
 evidence, secret actions, the culprit's solution and the result of the archive comparison out of
 them. other_relationships must cover each of the other two guests exactly once, with a first-person

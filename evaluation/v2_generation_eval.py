@@ -19,7 +19,7 @@ from alibi_agents.v2_generation import (
     V2Generator, generation_model, save_pregenerated, verify_presentation,
 )
 from alibi_agents.v2_generation_creative import compile_creative
-from alibi_agents.v2_generation_vertex import provider_failure
+from alibi_agents.provider_errors import provider_failure
 from alibi_agents.v2_generation_writer import fact_packets
 from alibi_agents.v2_narrative_fidelity import FidelityPassage, assess_findings
 from alibi_agents.v2_generation_case import compile_mystery

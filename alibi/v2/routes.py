@@ -12,7 +12,9 @@ from alibi.v2.activity_details import Details, Reason, safe_reason
 from alibi.v2.activity_routes import LAUNCH_HEADER, install_activity_routes
 from alibi.v2.agent_activity import ActivityStore, Kind, Stage, Status, mark, step
 from alibi.v2.interview_budget import meter_characters
-from alibi.v2.interview_limits import InterviewAttempt, InterviewDeadlines, active_interview
+from alibi.v2.interview_limits import (
+    DIRECTOR_STAGE_SECONDS, InterviewAttempt, InterviewDeadlines, active_interview, active_stage_deadline,
+)
 from alibi.v2.contracts import (
     Casebook, CaseDefinition, DirectorContext, DirectorDecision, DirectorRunner, EventResponseRequest,
     GameView, GenerationOutcome, Generator, HintRequest, HintResponse, InspectRequest, InterviewFailure,
@@ -23,10 +25,10 @@ from alibi.v2.demo import scripted_director, scripted_suspect, starter_fallback
 from alibi.v2.engine import GameError, GameSession, ReplyRejected, SessionStore
 from alibi.v2.filing import FilingRequest, FilingView
 from alibi.v2.reference import reference_case
+from alibi_agents.provider_errors import provider_failure
 from alibi_agents.v2_activity import character_stage
 
 logger = logging.getLogger(__name__)
-DIRECTOR_TIMEOUT = 10
 GENERATOR_TIMEOUT = 142
 RECOVERABLE_INTERVIEW_FAILURES = {"timeout", "unavailable", "invalid_output", "guardrail_rejected", "turn_limit",
                                   "selection", "contradiction", "claim_mismatch"}
@@ -42,11 +44,11 @@ async def run_interview_stage(runtime, context, output_type):
         raise InterviewRuntimeError(InterviewFailure(code="timeout", timeout_boundary="provider")) from None
     except ValidationError:
         raise InterviewRuntimeError(InterviewFailure(code="invalid_output")) from None
-    except Exception:
-        raise InterviewRuntimeError(InterviewFailure(code="unavailable")) from None
+    except Exception as error:
+        raise InterviewRuntimeError(InterviewFailure(code="unavailable", provider_category=provider_failure(error))) from None
 
 
-async def observed_character(stage, runtime, context, output_type, *, scripted=False):
+async def observed_character(stage, runtime, context, output_type, *, seconds, scripted=False):
     if isinstance(context, DirectorContext):
         details = Details(evidence_supplied=len(context.evidence), statements_supplied=len(context.claims))
     else:
@@ -60,20 +62,25 @@ async def observed_character(stage, runtime, context, output_type, *, scripted=F
         with step(stage, Kind.SCRIPTED, details=details):
             return await run_interview_stage(runtime, context, output_type)
     with character_stage(stage, details):
+        token = active_stage_deadline.set(monotonic() + seconds)
         try:
-            return await run_interview_stage(runtime, context, output_type)
+            return await asyncio.wait_for(run_interview_stage(runtime, context, output_type), seconds)
+        except (TimeoutError, asyncio.TimeoutError):
+            raise InterviewRuntimeError(InterviewFailure(code="timeout", timeout_boundary="stage")) from None
         except InterviewRuntimeError as error:
             if error.failure.code in {"guardrail_rejected", "invalid_output", "turn_limit"}:
                 mark(Stage.CHECK_CHARACTER_OUTPUT, Status.REJECTED,
                      details=Details(character=details.character,
                                      reason=safe_reason(error.failure.code, Reason.INVALID_OUTPUT)))
             raise
+        finally:
+            active_stage_deadline.reset(token)
 
 
 def create_router(store: SessionStore, *, generator: Generator = starter_fallback,
                   suspect: SuspectRunner = scripted_suspect, director: DirectorRunner = scripted_director,
                   wording_verifier: WordingVerifier | None = None,
-                  auto_confrontation: bool = False,
+
                   recover_failed_interviews: bool = False,
                   interview_deadlines: InterviewDeadlines | None = None,
                   offline_cases: Mapping[str, Callable[[], CaseDefinition]] | None = None) -> APIRouter:
@@ -87,7 +94,7 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
     }
 
     async def direct(session: GameSession, timeout: float | None = None) -> None:
-        timeout = DIRECTOR_TIMEOUT if timeout is None else timeout
+        timeout = DIRECTOR_STAGE_SECONDS if timeout is None else timeout
         if timeout <= 0:
             return
         ticket = session.reserve_director()
@@ -97,21 +104,21 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
         failure = None
         try:
             with meter_characters(session.character_budget):
-                decision = await asyncio.wait_for(
-                    observed_character(Stage.DIRECTOR, director, ticket.context.model_copy(deep=True),
-                                       DirectorDecision, scripted=director is scripted_director),
-                    timeout,
+                decision = await observed_character(
+                    Stage.DIRECTOR, director, ticket.context.model_copy(deep=True),
+                    DirectorDecision, seconds=timeout, scripted=director is scripted_director,
                 )
         except asyncio.CancelledError:
             failure = Details(reason=Reason.INTERRUPTED)
             raise
         except (TimeoutError, asyncio.TimeoutError):
             failure = Details(reason=Reason.TIMEOUT, timeout_at="route")
-            logger.warning("V2 director unavailable; checkpoint skipped")
+            logger.warning("V2 director timeout; checkpoint skipped")
         except InterviewRuntimeError as error:
             failure = Details(reason=safe_reason(error.failure.code, Reason.UNAVAILABLE),
                               timeout_at=error.failure.timeout_boundary)
-            logger.warning("V2 director unavailable; checkpoint skipped")
+            logger.warning("V2 director code=%s provider_category=%s timeout_boundary=%s; checkpoint skipped",
+                           error.failure.code, error.failure.provider_category, error.failure.timeout_boundary)
         except Exception:
             failure = Details(reason=Reason.UNAVAILABLE)
             logger.warning("V2 director unavailable; checkpoint skipped")
@@ -148,7 +155,7 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
         def publish(outcome):
             with step(Stage.PUBLISH_CASE):
                 case = outcome.case if outcome.source == "generated" else reference_case()
-                session = store.create(case, source=outcome.source, trace=outcome.trace, **modes)
+                session = store.create(case, source=outcome.source, trace=outcome.trace, replayed=outcome.replayed, **modes)
                 return session.view()
 
         with activity.bind(launch):
@@ -243,7 +250,7 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
     async def complete_interview(session: GameSession, request: InterrogateRequest, attempt: InterviewAttempt):
         started = monotonic()
         with step(Stage.PREPARE_INTERVIEW, details=Details(character=request.suspect_id)) as entry, session.lock:
-            revision, context = session.suspect_context(request, auto_confrontation=auto_confrontation)
+            revision, context = session.suspect_context(request)
             recorded_before = {key: item.superseded for key, item in session.recorded.items()}
             entry.finish(details=Details(casebook_evidence=len(session.collected),
                                          evidence_supplied=len(context.presented_evidence),
@@ -256,7 +263,8 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
         async def review_wording(review):
             nonlocal stage, rejection
             stage = "verifier"
-            verdict = await observed_character(Stage.WORDING_VERIFIER, wording_verifier, review, WordingVerdict)
+            verdict = await observed_character(Stage.WORDING_VERIFIER, wording_verifier, review, WordingVerdict,
+                                               seconds=limits.verifier)
             rejection = verdict.rejection
             mark(Stage.VERIFY_WORDING_RESULT, Status.REJECTED if rejection else Status.COMPLETED,
                  details=Details(character=request.suspect_id,
@@ -266,13 +274,12 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
         async def interview():
             nonlocal stage
             decision = await observed_character(Stage.SUSPECT, suspect, context, SuspectDecision,
-                                                scripted=suspect is scripted_suspect)
+                                                seconds=limits.suspect, scripted=suspect is scripted_suspect)
             stage = "validation"
             with step(Stage.CHECK_REPLY, details=Details(character=request.suspect_id)) as entry:
                 try:
                     result = await session.review_and_apply_decision(
                         request, decision, revision, review_wording if wording_verifier is not None else None,
-                        auto_confrontation=auto_confrontation,
                     )
                     if rejection is not None:
                         entry.finish(Status.REJECTED, details=Details(reason=safe_reason(rejection, Reason.INVALID_OUTPUT)))
@@ -286,10 +293,12 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
         except (InterviewRuntimeError, TimeoutError, asyncio.TimeoutError, ReplyRejected) as error:
             usage = None
             boundary = None
+            provider_category = None
             if isinstance(error, InterviewRuntimeError):
                 failure = error.failure
                 code, usage = failure.code, failure.usage
                 boundary = failure.timeout_boundary
+                provider_category = failure.provider_category
             elif isinstance(error, ReplyRejected):
                 code = error.code
             else:
@@ -301,13 +310,13 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
                  details=Details(character=request.suspect_id, reason=safe_reason(code, Reason.INVALID_OUTPUT),
                                  timeout_at=boundary))
             logger.warning(
-                "V2 interview failure stage=%s code=%s elapsed_ms=%d usage=%s attempt=%s timeout_boundary=%s",
+                "V2 interview failure stage=%s code=%s elapsed_ms=%d usage=%s attempt=%s timeout_boundary=%s provider_category=%s",
                 stage, code, round((monotonic() - started) * 1000),
-                usage.model_dump() if usage is not None else None, attempt.id, boundary,
+                usage.model_dump() if usage is not None else None, attempt.id, boundary, provider_category,
             )
             recovered = None
             if recover_failed_interviews and code in RECOVERABLE_INTERVIEW_FAILURES:
-                recovered = session.recover_interview(request, revision, auto_confrontation=auto_confrontation)
+                recovered = session.recover_interview(request, revision)
             if recovered is None:
                 if code == "timeout":
                     message = "The reply check timed out." if stage == "verifier" else "The suspect took too long to answer."
@@ -345,7 +354,7 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
                  details=Details(character=request.suspect_id, turn=turn.sequence,
                                  new_testimony=new_testimony, retractions=retractions))
         if recorded:
-            await direct(session, min(DIRECTOR_TIMEOUT, limits.overall - (monotonic() - started)))
+            await direct(session, min(DIRECTOR_STAGE_SECONDS, limits.overall - (monotonic() - started)))
         return InterrogateResponse(turn=turn, view=session.view())
 
     @router.post("/{session_id}/events/respond", response_model=GameView)

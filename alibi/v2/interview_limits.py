@@ -31,3 +31,5 @@ class InterviewAttempt:
 
 
 active_interview: ContextVar[InterviewAttempt | None] = ContextVar("v2_interview_attempt", default=None)
+active_stage_deadline: ContextVar[float | None] = ContextVar("v2_interview_stage_deadline", default=None)
+DIRECTOR_STAGE_SECONDS = 8

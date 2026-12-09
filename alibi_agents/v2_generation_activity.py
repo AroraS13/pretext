@@ -11,6 +11,7 @@ _CHECKS = {
 }
 _PROVIDER_REASONS = {
     "provider_rate_limit": Reason.PROVIDER_RATE_LIMIT,
+    "budget_exhausted": Reason.BUDGET_EXHAUSTED,
     "critic_turn_limit": Reason.TURN_LIMIT,
     "critic_invalid_output": Reason.INVALID_OUTPUT,
     "critic_invalid_verdict": Reason.INVALID_OUTPUT,

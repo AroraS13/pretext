@@ -1,5 +1,33 @@
 """Authored player-facing prose for The Queen’s Fare, keyed by canonical IDs."""
 
+INTERVIEW_REPLIES = {
+    "curator": {
+        "introduction": "I’m Edwin Saye. I authenticated the ruby and wrote the catalogue for tonight’s sale.",
+        "relationship_collector": "I’ve borrowed pieces from the Vale family’s collection for years.",
+        "relationship_butler": "In my view, Fenn knows Lorn’s old records better than anyone.",
+        "relationship_investor": "Kersey recommended me for my first museum post and paid for it.",
+    },
+    "collector": {
+        "introduction": "I’m Beatrice Vale, Esther’s younger sister. I went to court to settle the estate after the search for her was called off.",
+        "relationship_curator": "Saye has borrowed pieces from my family’s collection for years. I remember how eager he was to work at Lorn.",
+        "relationship_butler": "My family has trusted Fenn with private matters.",
+        "relationship_investor": "I think Hugh is in a hurry to settle family business.",
+    },
+    "butler": {
+        "introduction": "I’m Martin Fenn, the butler here at Lorn. I used to drive guests to the landing.",
+        "relationship_collector": "I drove both Vale girls when they lived here.",
+        "relationship_curator": "In my view, it’s hard for Saye to refuse Mr Kersey.",
+        "relationship_investor": "Mr Kersey arranged tonight’s private sale.",
+        "relationship_player": "I used to work with your father. I’m glad to see someone from your family working with the papers again.",
+    },
+    "investor": {
+        "introduction": "I’m Hugh Kersey. My family ran the boats that carried Lorn’s guests. I arranged tonight’s private sale.",
+        "relationship_curator": "I recommended Saye for his first museum post and paid for it. I still count on him for an honest opinion.",
+        "relationship_collector": "Our parents used to settle disputes without telling Beatrice or me what was agreed.",
+        "relationship_player": "I needed you to help me record the sale prices.",
+    },
+}
+
 BRIEFING = "A priceless necklace has been stolen during a private sale at the Lorn Estate. When the curator, Edwin Saye, examines the jewel in its display cabinet, he discovers that someone has replaced it with a glass imitation.\n\nKnown as the Queen’s Fare, the necklace was once pledged by the Queen of Nerava to the boatmen who helped her people escape. Newspapers reported that it had gone down with the last ship out of Nerava, and for years no one knew otherwise. Its mysterious reappearance is what brought the guests to Lorn tonight.\n\nYou’ve come on behalf of the museum to examine the documents accompanying the necklace, but you have a personal reason for being here. Seventeen years ago, a young woman named Esther Vale disappeared from this very estate. Lorn blamed your father for her disappearance, and now his signature appears among the papers you’ve come to examine.\n\nHugh Kersey, the man behind tonight’s sale, insists that the transaction can still go ahead. At ten o’clock, the buyer is due to collect both the necklace and its records.\n\nSomeone at Lorn knows what happened tonight. They may also know what happened seventeen years ago."
 
 ROOMS = {

@@ -54,7 +54,7 @@ def reachable(case: CaseDefinition, *, blocked: frozenset[str] = frozenset()) ->
         puzzles.update(p.id for p in case.puzzles if p.id not in blocked and set(p.requires) <= evidence)
         known = evidence | claims
         claims.update(c.id for k in case.knowledge for c in k.claims if c.id not in blocked
-                      and any(set(gate.present) <= known and set(gate.recorded) <= claims for gate in c.gates))
+                      and any(set(gate.presentation) <= known and set(gate.recorded) <= claims for gate in c.gates))
         if count == len(evidence) + len(puzzles) + len(claims):
             return Reachable(evidence, puzzles, claims)
 
@@ -113,7 +113,7 @@ def validate_case(case: CaseDefinition) -> None:
         for claim in profile.claims:
             require(claim.gates and all(set(gate.present) <= refs and set(gate.recorded) <= claims.keys()
                                         for gate in claim.gates), "Unknown or empty claim prerequisites")
-            require(all(len(set(gate.present)) <= 8 for gate in claim.gates), "Claim exceeds presentation limit")
+            require(all(len(set(gate.presentation)) <= 8 for gate in claim.gates), "Claim exceeds presentation limit")
             require(set(claim.ledger_ids) <= ledger.keys() and (claim.ledger_ids or claim.kind == "belief"),
                     "Missing claim provenance")
             require(not claim.supersedes or (set(claim.supersedes) <= own_cover and claim.kind == "admission"),

@@ -313,7 +313,7 @@ def test_timeout_and_invalid_injected_runtimes_are_safe(monkeypatch, caplog):
     async def generator():
         raise RuntimeError("private exception")
 
-    monkeypatch.setattr(routes, "DIRECTOR_TIMEOUT", 0.001)
+    monkeypatch.setattr(routes, "DIRECTOR_STAGE_SECONDS", 0.001)
     test_app = FastAPI()
     test_app.include_router(routes.create_router(SessionStore(), director=director,
                                                  suspect=suspect, generator=generator))

@@ -270,7 +270,7 @@ function renderEvents(view, state, name, items, run, updates) {
 
 function renderTurn(turn, marks) {
   const row = styled("li", "vi-turn");
-  const label = turn.provenance === "deterministic_recovery" ? "Canonical response" :
+  const label = turn.provenance === "deterministic_recovery" ? "Scripted recovery" :
     attitudes[turn.attitude] ?? attitudes.neutral;
   row.append(styled("p", "vi-label", "You"), styled("p", "vi-questioned", turn.question),
     styled("p", "vi-label", label), styled("p", "vi-spoken", turn.reply));
@@ -300,7 +300,7 @@ function renderEncounter(person, history, claims, mode) {
     dialogue.append(styled("span", "vi-attitude", attitudes[mood]), styled("p", "vi-questioned", latest.question),
       styled("blockquote", "vi-reply", latest.reply));
     if (latest.provenance === "deterministic_recovery") {
-      dialogue.append(styled("small", "vi-mode", "Canonical response"));
+      dialogue.append(styled("small", "vi-mode", "Scripted recovery"));
     }
     if (latest.claim_ids.some(id => claims.get(id)?.superseded)) {
       dialogue.append(styled("p", "vi-muted", "This exchange includes a statement later retracted."));
@@ -365,9 +365,10 @@ export function renderInterviewView(el, view, action) {
     if (finish) {
       finish(response, detail);
     } else if (response) {
-      success();
-      state.message = response.turn?.provenance === "deterministic_recovery" ?
-        "Canonical response recorded." : "Reply recorded.";
+      const recovered = response.turn?.provenance === "deterministic_recovery";
+      if (!recovered) success();
+      state.message = recovered ?
+        "Scripted recovery recorded. Send the question again to retry the live reply." : "Reply recorded.";
     } else {
       state.failed = true;
       state.message = detail || "That action did not complete. You can try again.";
@@ -421,7 +422,7 @@ export function renderInterviewView(el, view, action) {
     };
     const showEvidence = picker(evidence, "Present evidence", draft.evidence, () => state.update());
     const showClaims = picker(statements, "Present a recorded statement", draft.claims, () => state.update());
-    const ask = styled("button", "vi-primary", "Ask question");
+    const ask = styled("button", "vi-primary", "Ask without references");
     ask.type = "submit";
     const confront = button("Confront with selected references", () => submit(true));
     const actions = styled("div", "vi-actions");
