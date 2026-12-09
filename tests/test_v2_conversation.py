@@ -130,17 +130,18 @@ def test_conversation_moves_from_small_talk_to_voiced_testimony_and_follow_up(ta
     deflect = next((p.text for p in talk.case.knowledge[0].phrases if p.id == "deflect"), None)
 
     intro = talk.ask("What is your role in all this?", present=False)
-    assert intro["turn"]["provenance"] == "verified" and talk.claim_ids == []
+    assert intro["turn"]["provenance"] == "generated_unverified" and talk.claim_ids == []
 
     early = talk.ask("What was that thing made for, and what became of it?", present=False)
-    assert early["turn"]["provenance"] == "verified" and early["turn"]["reply"] != deflect
+    assert early["turn"]["provenance"] == "generated_unverified" and early["turn"]["reply"] != deflect
     assert talk.claim_ids == [] and talk.claim.id not in {line.id for line in talk.suspect.contexts[-1].allowed_claims}
 
     # Collecting evidence without presenting it opens nothing.
     talk.collect()
     held = talk.ask("What was that thing made for, and what became of it?", present=False)
-    assert held["turn"]["provenance"] == "verified" and held["turn"]["reply"] != early["turn"]["reply"]
+    assert held["turn"]["provenance"] == "generated_unverified" and held["turn"]["reply"] != early["turn"]["reply"]
     assert talk.claim_ids == [] and not talk.suspect.contexts[-1].presented_evidence
+    assert not talk.verifier.reviews
 
     # Presenting it discloses the claim in the model's own words, while the record stays canonical.
     confrontation = talk.ask(CONFRONT)
@@ -164,19 +165,13 @@ def test_conversation_moves_from_small_talk_to_voiced_testimony_and_follow_up(ta
 
 def test_failed_voicing_falls_back_to_authorized_testimony_without_publishing_unverified_text(talk):
     talk.collect()
-    talk.verifier.script.append(TIMEOUT)
+    talk.suspect.script.append(TIMEOUT)
     stalled = talk.ask("Tell me about yourself.", present=False)
     assert stalled["turn"]["provenance"] == "deterministic_recovery" and stalled["turn"]["claim_ids"] == []
     assert "not discussing" not in stalled["turn"]["reply"] and talk.claim_ids == []
 
-    # A suspect timeout during confrontation records nothing and leaves the retry open.
+    # The reference opens one claim, so a suspect timeout still records its authored text.
     talk.suspect.script.append(TIMEOUT)
-    failed = talk.ask(CONFRONT)
-    assert failed["turn"]["provenance"] == "deterministic_recovery" and talk.claim_ids == []
-    assert talk.claim.text not in failed["turn"]["reply"]
-
-    # The verifier cannot answer, so the opened claim is spoken from its authored text.
-    talk.verifier.script.append(TIMEOUT)
     fallback = talk.ask(CONFRONT)
     assert fallback["turn"]["provenance"] == "deterministic_recovery"
     assert fallback["turn"]["reply"] == talk.claim.text and talk.claim_ids == [talk.claim.id]
@@ -191,17 +186,20 @@ def test_failed_voicing_falls_back_to_authorized_testimony_without_publishing_un
     assert repeated["turn"]["reply"] == talk.claim.text and talk.claim_ids == [talk.claim.id]
 
 
-def test_a_rejected_voicing_falls_back_only_when_the_claim_answers_the_question(talk):
+def test_rejected_voicing_falls_back_on_unique_confrontation_but_not_off_topic_recall(talk):
     talk.collect()
     talk.verifier.script.append(("unsupported_assertion", False))
-    off_topic = talk.ask("Who else was in the house tonight?")
-    assert off_topic["turn"]["provenance"] == "deterministic_recovery" and talk.claim_ids == []
-    assert talk.claim.text not in off_topic["turn"]["reply"]
+    confronted = talk.ask(CONFRONT)
+    assert confronted["turn"]["provenance"] == "deterministic_recovery"
+    assert confronted["turn"]["reply"] == talk.claim.text and talk.claim_ids == [talk.claim.id]
 
-    talk.verifier.script.append(("unsupported_assertion", True))
-    relevant = talk.ask(CONFRONT)
-    assert relevant["turn"]["provenance"] == "deterministic_recovery"
-    assert relevant["turn"]["reply"] == talk.claim.text and talk.claim_ids == [talk.claim.id]
+    talk.suspect.script.append(SuspectDecision(
+        segments=(DialogueSegment(kind="claim", id=talk.claim.id),), wording="An irrelevant repeat of the account.",
+    ))
+    talk.verifier.script.append(("unsupported_assertion", False))
+    off_topic = talk.ask("Who else was in the house tonight?", present=False)
+    assert off_topic["turn"]["provenance"] == "deterministic_recovery" and off_topic["turn"]["claim_ids"] == []
+    assert talk.claim.text not in off_topic["turn"]["reply"] and talk.claim_ids == [talk.claim.id]
 
 
 def test_unopened_testimony_stays_closed_even_if_the_model_proposes_it(talk):
@@ -236,9 +234,9 @@ def test_diagnostics_are_opt_in_and_record_proposals_and_verdicts(caplog, monkey
     assert [event["segments"] for event in proposals] == [[], ["claim:curator_copy"]]
     assert "Why do you ask?" in proposals[0]["wording"] and proposals[1]["presented"] == ["replica_invoice"]
     assert [(e["rejection"], e["answers_question"]) for e in events if e["event"] == "verdict"] == [
-        ("unsupported_assertion", True), (None, True),
+        ("unsupported_assertion", True),
     ]
     assert [(e["provenance"], e["claims"]) for e in events if e["event"] == "reply"] == [
-        ("deterministic_recovery", []), ("verified", ["curator_copy"]),
+        ("generated_unverified", []), ("deterministic_recovery", ["curator_copy"]),
     ]
     assert len({event["attempt"] for event in events}) == 2

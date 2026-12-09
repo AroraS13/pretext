@@ -268,6 +268,8 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
             verdict = await observed_character(Stage.WORDING_VERIFIER, wording_verifier, review, WordingVerdict,
                                                seconds=limits.verifier)
             rejection = verdict.rejection
+            if not verdict.answers_question:
+                rejection = rejection or Reason.OFF_TOPIC.value
             mark(Stage.VERIFY_WORDING_RESULT, Status.REJECTED if rejection else Status.COMPLETED,
                  details=Details(character=request.suspect_id,
                                  reason=safe_reason(rejection, Reason.INVALID_OUTPUT) if rejection else None))

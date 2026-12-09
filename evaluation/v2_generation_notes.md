@@ -16,8 +16,8 @@ Set `PRETEXT_V2_<ROLE>_MODEL` or `PRETEXT_V2_<ROLE>_THINKING_LEVEL` to override 
 | Writer | `WRITER` | Gemini 3.5 Flash | LOW | 6,144 |
 | Factual verifier | `FACTUAL_VERIFIER` | Gemini 3.5 Flash | LOW | 3,200 |
 | Independent critic | `CRITIC` | Gemini 3.5 Flash | LOW | 6,144 |
-| Suspect | `SUSPECT` | Gemini 3.5 Flash | MINIMAL | 768 |
-| Interview verifier | `INTERVIEW_VERIFIER` | Gemini 3.5 Flash | MINIMAL | 320 |
+| Suspect | `SUSPECT` | Gemini 3.5 Flash-Lite | MINIMAL | 768 |
+| Interview verifier | `INTERVIEW_VERIFIER` | Gemini 3.5 Flash-Lite | MINIMAL | 320 |
 | Director | `DIRECTOR` | Gemini 3.5 Flash-Lite | MINIMAL | 192 |
 
 Explicit role overrides take precedence. The legacy `PRETEXT_V2_VERIFIER_MODEL` can still select both verifiers, `PRETEXT_CRITIC_MODEL` can select the critic, and `PRETEXT_MODEL` can select the character stages. Remove a legacy override to use the new defaults. Vertex location uses `PRETEXT_VERTEX_LOCATION`, then `VERTEXAI_LOCATION`, then `global`. Checkpoints record the actual model, thinking level, output cap and turn bound for each stage.

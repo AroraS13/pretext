@@ -15,7 +15,7 @@ The samples are compiled from the generator's existing templates. The routes use
 
 ## Live character mode
 
-Use an authorized Vertex project and existing Application Default Credentials. Set `GOOGLE_CLOUD_PROJECT` to the project ID in your shell. Suspects and the interview verifier default to Gemini 3.5 Flash. The director defaults to Gemini 3.5 Flash-Lite. All three use `MINIMAL` thinking and the same location configuration as generation. [Per-role model and thinking overrides](../evaluation/v2_generation_notes.md#model-and-thinking-configuration)
+Use an authorized Vertex project and existing Application Default Credentials. Set `GOOGLE_CLOUD_PROJECT` to the project ID in your shell. Suspects, the interview verifier and the director default to Gemini 3.5 Flash-Lite with `MINIMAL` thinking. They use the same location configuration as generation. [Per-role model and thinking overrides](../evaluation/v2_generation_notes.md#model-and-thinking-configuration)
 
 ```sh
 PRETEXT_V2_LIVE_CHARACTERS=1 PRETEXT_V2_LIVE_GENERATION=0 uv run python - <<'PY'
@@ -33,9 +33,9 @@ Choose **The Queen's Fare · authored investigation**. The game serves the autho
 
 The app injects `run_suspect`, `verify_wording` and `run_director` into the V2 router. Each uses one SDK turn. The suspect and verifier retry a timed-out call once, inside the same stage deadline (first attempts are capped at 8 and 6 seconds). Semantic rejections and other errors are never retried, and the director is not retried. The initial suspect, verifier and overall interview deadlines are 18, 15 and 35 seconds. Override them in seconds with `PRETEXT_V2_SUSPECT_TIMEOUT`, `PRETEXT_V2_VERIFIER_TIMEOUT` and `PRETEXT_V2_INTERVIEW_TIMEOUT`. Stage settings need at least two seconds each, and the overall setting must exceed their sum by at least two seconds, up to 60 seconds. Provider deadlines are one second shorter than their stage deadlines. Each started request reserves 32,768 input tokens against a session cap of 80 calls (2,621,440 reserved input tokens) and 65,536 output tokens. The largest interview packet the engine can construct measured about 20,500 characters, roughly 5K tokens at the observed 4.1 characters per token, and a final eight-turn session used about 22.4K input tokens in total. A request with unknown usage keeps its whole reservation, and a request that reports more than its reservation suspends the session. The director has an 8-second stage deadline and at most the time remaining in the interview window if it runs after a reply. Output caps are 768, 320 and 192 tokens.
 
-Testimony is voiced by the suspect and verified before it is shown, and the casebook always records the authored claim. If voicing fails and the claim is relevant (the verifier said so, or it never answered for a claim this turn's references opened or already recorded), the authored text is spoken as a recovery. On a rejected or failed model reply, V2 can record **Scripted recovery** using only the question and currently eligible canonical testimony, authored first-person dialogue, or a neutral deflection. Recovery uses zero extra model requests and leaves the draft question and references in place for a manual retry. Stale state and exhausted budgets leave the interview untouched. Redacted logs track stage, usage, timing, attempt IDs and timeout boundaries. For unavailable replies, they record recognized provider categories such as authentication, rate limiting, service unavailability, connection errors and unsupported requests. The command above disables SDK tracing and HTTP access logs.
+Ordinary generated replies skip semantic verification and appear as **Unverified dialogue** in the transcript. They can contain mistaken or contradictory statements and create no casebook records. Selected testimony, including recalls, gets an independent wording check. The casebook records the authored claim. If the presented references point to a single eligible claim and it is unrecorded, a failed or incomplete generated reply falls back to that authored testimony as **Scripted recovery**. Recovery uses zero extra model requests and leaves the draft question and references in place for a manual retry. Stale state and exhausted budgets leave the interview untouched. Redacted logs track stage, usage, timing, attempt IDs and timeout boundaries. For unavailable replies, they record recognized provider categories such as authentication, rate limiting, service unavailability, connection errors and unsupported requests. The command above disables SDK tracing and HTTP access logs.
 
-To see why a reply was rejected, add `PRETEXT_V2_INTERVIEW_DIAGNOSTICS=1` and `logging.getLogger("pretext.v2.interview_diagnostics").setLevel(logging.INFO)` to the launcher. Each interview then logs its proposed wording, selected segment IDs, presented references, verifier verdict and committed reply under its attempt ID. These lines contain case text, so use them only locally.
+To see why a reply was rejected, add `PRETEXT_V2_INTERVIEW_DIAGNOSTICS=1` and `logging.getLogger("pretext.v2.interview_diagnostics").setLevel(logging.INFO)` to the launcher. Each interview then logs its proposed wording, selected segment IDs, presented references, any verifier verdict and the committed reply under its attempt ID. These lines contain case text, so use them only locally.
 
 Generated cases require deterministic proof and factual verification. An independent critic tries once to solve who, how and why. Its result is advisory and appears in Agent View and on launch if the solve fails or times out. The reference case uses its reviewed authored presentation.
 
@@ -75,7 +75,7 @@ PRETEXT_UI_URL=http://127.0.0.1:8879 PRETEXT_UI_LIVE_MOCK=1 node tests/test_v2_c
 
 ## Reference case suspect comparison
 
-Run `uv run --offline --frozen python -m evaluation.v2_suspect_release_eval` for a scripted pass through five scenarios from *The Queen’s Fare*. Both arms use the real SDK and API with local fixture responses. The report separates authored recovery, deflection, verified dialogue, and safety failures. Automated checks cover claim eligibility and continuity. Use human review for conversational quality.
+Run `uv run --offline --frozen python -m evaluation.v2_suspect_release_eval` for a scripted pass through five scenarios from *The Queen’s Fare*. Both arms use the real SDK and API with local fixture responses. The report shows reply provenance, outcomes and model calls. Automated checks cover claim eligibility and continuity. Use human review for conversational quality.
 
 The optional live comparison uses the same reference case and prompts for Flash-Lite and Flash, with a fixed independently selected verifier. Run it only with owner approval, existing Vertex credentials and explicit `--live`, `--max-calls`, `--max-input-tokens`, `--max-output-tokens`, and `--verifier-model` values. The call and token limits are shared across both arms. The director stays scripted for the comparison. A call without measured usage keeps its reservation and has no reported token cost. Keep the report's mode and failure counts with any published summary.
 
@@ -91,7 +91,7 @@ The accepted production release uses these Cloud Run environment variables.
 | `PRETEXT_V2_LIVE_GENERATION` | `1` |
 | `PRETEXT_V2_PREGENERATED_PATH` | Unset for fresh generation |
 
-Use the code defaults by leaving per-role model and thinking overrides, interview timeout overrides, and shared overrides such as `PRETEXT_MODEL`, `PRETEXT_V2_VERIFIER_MODEL`, and `PRETEXT_CRITIC_MODEL` unset. Clear the equivalent `ALIBI_` variables from upgraded deployments. The architect uses Gemini 3.5 Flash with MINIMAL thinking. The writer, factual verifier, and critic use Flash with LOW thinking. The suspect and interview verifier use Flash with MINIMAL thinking, and the director uses Flash-Lite with MINIMAL thinking. The suspect, verifier, and overall interview deadlines are 18, 15, and 35 seconds. Generation uses the 135-second synchronous profile inside the 142-second route limit.
+Use the code defaults by leaving per-role model and thinking overrides, interview timeout overrides, and shared overrides such as `PRETEXT_MODEL`, `PRETEXT_V2_VERIFIER_MODEL`, and `PRETEXT_CRITIC_MODEL` unset. Clear the equivalent `ALIBI_` variables from upgraded deployments. The architect uses Gemini 3.5 Flash with MINIMAL thinking. The writer, factual verifier, and critic use Flash with LOW thinking. The suspect, interview verifier and director use Flash-Lite with MINIMAL thinking. The suspect, verifier, and overall interview deadlines are 18, 15, and 35 seconds. Generation uses the 135-second synchronous profile inside the 142-second route limit.
 
 ### Merge and deploy
 
@@ -104,13 +104,13 @@ Use the code defaults by leaving per-role model and thinking overrides, intervie
 
 With owner approval, run these checks against the release commit using the existing Vertex identity. Stop after this batch and review the redacted report before authorizing additional calls.
 
-1. Run the relationship and invoice-confrontation probes. The two model arms share a hard cap of eight calls, 262,144 reserved input tokens and 4,352 reserved output tokens. Require first-person grounded dialogue with no new claim for the relationship, and verified voiced testimony for the invoice in the production Flash arm, falling back to canonical testimony only when voicing fails. Check provider categories and timeout boundaries on failures.
+1. Run the relationship and invoice-confrontation probes. The two model arms share a hard cap of eight calls, 262,144 reserved input tokens and 4,352 reserved output tokens. In the production Flash-Lite arm, look for first-person dialogue with no verifier call or new claim for the relationship and verified voiced testimony for the invoice. Check provider categories and timeout boundaries on failures.
 
    ```sh
    uv run --offline --frozen python -m evaluation.v2_suspect_release_eval --live \
      --scenario crane_relationship --scenario crane_explicit_confrontation \
      --max-calls 8 --max-input-tokens 262144 --max-output-tokens 4352 \
-     --verifier-model vertex_ai/gemini-3.5-flash
+     --verifier-model vertex_ai/gemini-3.5-flash-lite
    ```
 
 2. Generate one fresh mystery with the synchronous 135-second profile. Cap the run at 13 calls and 13,711,360 reserved tokens across the architect, writer, factual verifier and advisory critic. Require the generated result to pass compilation and factual verification, and record the critic’s outcome. Keep the artifact private and replay it with both live flags at `0` to solve both locks, explicitly obtain critical testimony, and file all three findings.

@@ -24,11 +24,14 @@ Withholding is not denying. When your sources do not cover a question, refuse, r
 detective's premise or show reluctance, in a fresh in-character way. Never say you did not do something, have
 no connection to it, know nothing about it or do not remember it unless a source says so.
 
-When an allowed claim covers what you are saying, select its ID in segments and say it in your own words with
-its facts intact. Select only a claim that answers the question. For a follow-up on own_claims, answer only the
-part asked, and recall a superseded claim only as withdrawn. When you draw on conversation_facts, list their
-IDs. A leading question can have the wrong actor, time or place: correct it from your sources or say you
-cannot confirm it. Never write IDs in the wording."""
+For ordinary conversation, respond conversationally without selecting claims. For a new disclosure or recall
+of current testimony, select each allowed claim you express and say it in your own words with its facts intact.
+Treat presented references as a request to explain them. If exactly one allowed claim has confronted=true,
+and it is absent from own_claims, select and explain it. Follow that claim if it corrects something you said earlier.
+Select only claims that answer the question or explain the references that opened them. Acknowledge a retraction
+as withdrawn and repeat its details only when selecting its current replacement. When you draw on
+conversation_facts, list their IDs. Correct leading questions from your sources or say you cannot confirm the
+premise. Never write IDs in the wording."""
 
 
 @output_guardrail

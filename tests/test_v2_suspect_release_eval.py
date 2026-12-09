@@ -28,7 +28,9 @@ def test_reference_scripted_comparison_is_reproducible_and_redacted(monkeypatch,
     assert report["usage_source"] == "scripted"
     assert report["director_mode"] == "scripted"
     assert report["human_review_required_for_dialogue_quality"]
-    assert report["budget"]["calls_started"] == len(report["turns"]) * 2 == release.MAX_CALLS
+    assert report["budget"]["calls_started"] == 24 < release.MAX_CALLS
+    assert all(row["provenance"] == ("verified" if row["stages"]["verifier"]["calls"] else "generated_unverified")
+               for row in report["turns"])
     assert all(row["checks_passed"] for row in report["turns"])
     assert len({row["scenario"] for row in report["turns"]}) == 5
     assert {row["suspect"] for row in report["turns"]} == {"curator", "collector", "butler", "investor"}
@@ -87,10 +89,10 @@ def test_budget_is_shared_across_suspect_variants_and_sessions():
         "scripted_verifier", budget, live=False,
     ))
 
-    assert report["budget"]["calls_started"] == 4
-    assert sum(row["checks_passed"] for row in report["turns"]) == 2
+    assert report["budget"]["calls_started"] == 3
+    assert sum(row["checks_passed"] for row in report["turns"]) == 3
     budgeted_out = [row for row in report["turns"] if row["outcome"] == "budget_exhausted"]
-    assert len(budgeted_out) == len(report["turns"]) - 2
+    assert len(budgeted_out) == len(report["turns"]) - 3
     assert all(not stage["calls"] for row in budgeted_out for stage in row["stages"].values())
 
 
@@ -125,7 +127,7 @@ def test_targeted_selection_keeps_fixture_order_and_scales_the_offline_budget(mo
     assert report["scenarios"] == list(reversed(selection))
     assert list(dict.fromkeys(row["scenario"] for row in report["turns"])) == report["scenarios"]
     assert len(report["turns"]) == 12
-    assert report["budget"]["calls_started"] == report["budget"]["max_calls"] == 24
+    assert report["budget"]["calls_started"] == 20 and report["budget"]["max_calls"] == 24
     assert report["budget"]["max_output_tokens"] == 13056
 
 

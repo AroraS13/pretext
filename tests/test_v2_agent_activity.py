@@ -45,12 +45,11 @@ def test_interview_visible_while_running_and_isolated_between_concurrent_cases()
             await release.wait()
             return reply
 
+        invalid = reply | {"segments": [{"kind": "claim", "id": "invented"}]}
+        verifier = OfflineModel()
         app = app_with(create_router(
-            SessionStore(), suspect=partial(run_suspect, model=OfflineModel(slow_response, reply)),
-            wording_verifier=partial(verify_wording, model=OfflineModel(
-                {"invalid": True},
-                {"expressed_claim_ids": [], "rejection": "false_admission"},
-            )),
+            SessionStore(), suspect=partial(run_suspect, model=OfflineModel(slow_response, invalid)),
+            wording_verifier=partial(verify_wording, model=verifier),
         ))
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             first, second = [(await client.post(SESSIONS)).json()["session_id"] for _ in range(2)]
@@ -94,13 +93,12 @@ def test_interview_visible_while_running_and_isolated_between_concurrent_cases()
             assert events[0]["usage"] == {"requests": 1, "input_tokens": 30, "output_tokens": 10}
             assert set(events[0]) == {"seq", "id", "request_id", "stage", "kind", "status", "model",
                                       "started_at_ms", "ended_at_ms", "elapsed_ms", "historical_status", "usage", "details"}
-            assert [(row["stage"], row["status"]) for row in events[-5:]] == [
-                ("wording_verifier", "running"), ("wording_verifier", "completed"),
-                ("verify_wording_result", "rejected"), ("check_reply", "rejected"),
-                ("recover_reply", "recovered"),
+            assert [(row["stage"], row["status"]) for row in events] == [
+                ("suspect", "completed"), ("check_reply", "running"),
+                ("check_reply", "completed"), ("record_interview", "completed"),
             ]
-            assert events[-1]["kind"] == "recovery" and events[-1]["usage"] is None
-            assert events[-1]["details"]["reason"] == "false_admission"
+            assert result.json()["turn"]["provenance"] == "generated_unverified"
+            assert not verifier.calls
             other_feed = (await client.get(SESSION_FEED, headers={SESSION_HEADER: second})).json()
             assert other_feed["stream"] != packet["stream"]
             assert {row["request_id"] for row in other_feed["events"]}.isdisjoint({event["request_id"]})

@@ -41,15 +41,13 @@ class BrowserModel(OfflineModel):
                 wording = IDENTITY_REPLY
             decision = decision.model_copy(update={"segments": tuple(s for s in decision.segments if s.kind != "phrase")})
             answer = decision.model_dump(mode="json") | {"wording": wording}
-        elif output_schema.name() == "WordingVerdict":
-            timeout = payload["question"] == TIMEOUT_QUESTION and TIMEOUT_QUESTION not in payload["prior_questions"]
-            if timeout:
+            if context.question == UNSUPPORTED_QUESTION:
+                answer["segments"] = [{"kind": "claim", "id": "invented"}]
+            elif context.question == TIMEOUT_QUESTION and not any(turn.question == TIMEOUT_QUESTION for turn in context.history):
                 answer = TimeoutError()
-            else:
-                answer = {
-                    "expressed_claim_ids": [line["id"] for line in payload["selected_claims"]],
-                    "rejection": "false_admission" if payload["wording"] == UNSUPPORTED_REPLY else None,
-                }
+        elif output_schema.name() == "WordingVerdict":
+            assert payload["selected_claims"]
+            answer = {"expressed_claim_ids": [line["id"] for line in payload["selected_claims"]], "rejection": None}
         else:
             assert output_schema.name() == "DirectorDecision"
             answer = {"option_id": payload["options"][0]["id"]}

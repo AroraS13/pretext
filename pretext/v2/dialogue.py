@@ -106,10 +106,17 @@ def dialogue_phrases(phrases: tuple[Phrase, ...]) -> tuple[Phrase, ...]:
     return (*phrases, *(Phrase(id=id, text=text) for id, text in fallback.items() if id not in authored))
 
 
+def confrontation_source(context: SuspectContext) -> DialogueSegment | None:
+    """Select testimony only when the references point to one claim that is still unrecorded."""
+    confronted = [line.id for line in context.allowed_claims if line.confronted]
+    if len(confronted) == 1 and all(claim.id != confronted[0] for claim in context.own_claims):
+        return DialogueSegment(kind="claim", id=confronted[0])
+    return None
+
+
 def suggested_source(context: SuspectContext, people: Mapping[str, Character]) -> DialogueSegment | None:
     question = " ".join(context.question.casefold().split()).removeprefix("please ")
-    # A deterministic shortcut is only for one question. Leave mixed intents
-    # and open-ended dialogue to the wording verifier.
+    # Only suggest recovery for a single, direct question.
     if re.search(r"\?(?!$)|[.!]\s+\w", question):
         return None
     matching_claims = [line.id for line in context.allowed_claims if line.id in _CLAIM_QUESTIONS
@@ -156,7 +163,7 @@ def is_deflection(context: SuspectContext, decision: SuspectDecision) -> bool:
 
 
 def repeats_profile_text(context: SuspectContext, wording: str) -> bool:
-    """Catch direct copies of narrator and acting copy before asking the verifier."""
+    """Catch direct copies of narrator and acting copy before showing generated wording."""
     def normalized(text: str) -> str:
         return " ".join(text.casefold().split()).strip(" .!?\"“”")
 

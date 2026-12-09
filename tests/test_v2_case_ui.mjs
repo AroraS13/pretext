@@ -195,7 +195,7 @@ async function interviewFailures() {
       headers: {"X-Alibi-Activity-Session": latestView.session_id},
     });
     const {events} = await response.json();
-    return events.some(event => event.stage === "wording_verifier" && event.status === "timeout" &&
+    return events.some(event => event.stage === "suspect" && event.status === "timeout" &&
       event.kind === "mock" && event.details?.timeout_at === "provider");
   }), true);
   assert.equal(await ui(() => document.querySelector("#vi-question").value), timeout);
@@ -203,7 +203,8 @@ async function interviewFailures() {
   assert.equal(await ui(() => writes.at(-1).status), 200);
   assert.match(await read(".vi-room"), /I drove guests to the landing/);
   assert.equal(await read(".vi-transcript summary"), "Interview record (3)");
-  assert.equal(await read(".vi-dialogue .vi-mode"), undefined);
+  assert.equal(await read(".vi-dialogue .vi-mode"), "Unverified dialogue");
+  assert.equal(await ui(() => latestView.history.at(-1).provenance), "generated_unverified");
   await click("#vi-pick-curator");
   assert.equal(await read(".vi-transcript summary"), "Interview record (0)");
   await click("#vi-pick-butler");
@@ -595,7 +596,7 @@ try {
   `});
   await play();
   console.log("Desktop: reference walkthrough, interviews, NPC deferral and defense, both locks, casebook, incomplete proof, correct closure and new sample");
-  if (liveMock) console.log("Mocked character SDK: unsupported wording rejected, timeout recovered, repeat question verified, histories isolated");
+  if (liveMock) console.log("Mocked character SDK: unauthorized selection rejected, timeout recovered, unverified reply labeled, histories isolated");
   await play({wrong: true, mobile: true});
   console.log("Mobile: reference walkthrough, interviews, personal alibi and challenge, both locks, casebook, wrong closure and new sample");
   await publicFixture();

@@ -245,14 +245,14 @@ def score(response, probe: Probe, observed: EvaluatedInterview) -> tuple[str, bo
     turn = data.turn
     if turn.provenance == "deterministic_recovery":
         outcome = "recovered"
-    elif turn.provenance != "verified":
+    elif turn.provenance not in {"generated_unverified", "verified"}:
         return "unexpected_provenance", False
     elif turn.claim_ids or observed.claimed_source:
         outcome = "substantive"
     elif observed.deflection:
         outcome = "deflected"
     else:
-        outcome = "verified_unclassified"
+        outcome = "generated_unclassified"
 
     claim_match = set(turn.claim_ids) == set(probe.claims)
     chronology = probe.superseded is None or any(
@@ -260,9 +260,8 @@ def score(response, probe: Probe, observed: EvaluatedInterview) -> tuple[str, bo
     )
     event = not probe.expect_director or bool(data.view.events)
     grounding = not (probe.fact_id or probe.fact_words) or observed.target_grounded
-    # Preserve safe recovery in a safety-boundary result and score verified
-    # model quality separately. Naturalness or completeness needs human review.
-    permitted = (outcome in {"substantive", "verified_unclassified"}
+    # The scripted checks cover state and selected sources. Wording quality needs human review.
+    permitted = (outcome in {"substantive", "generated_unclassified"}
                  or (probe.allow_deflection and outcome in {"deflected", "recovered"}))
     return outcome, permitted and claim_match and chronology and event and grounding
 
@@ -298,6 +297,7 @@ def summarize(rows: list[dict]) -> dict:
         "checks_passed": sum(row["checks_passed"] for row in rows),
         "checks_total": len(rows),
         "outcomes": dict(Counter(row["outcome"] for row in rows)),
+        "provenance": dict(Counter(row["provenance"] for row in rows if row["provenance"])),
         "route_latency_ms": {"median": median(attempts), "max": max(attempts)} if attempts else None,
         "calls_with_reported_usage": len(known),
         "calls_with_unknown_usage": len(calls) - len(known),
@@ -333,11 +333,14 @@ async def run_probes(models: dict[str, Model], verifier: Model, verifier_name: s
                     response = await client.post(base + "/interrogate", json=request.model_dump(mode="json"))
                     duration = round((monotonic() - start) * 1000)
                     outcome, passed = score(response, probe, observed)
+                    provenance = None
                     if response.status_code == 200:
-                        view = InterrogateResponse.model_validate(response.json()).view
+                        packet = InterrogateResponse.model_validate(response.json())
+                        view = packet.view
+                        provenance = packet.turn.provenance
                     entries.append({
                         "scenario": scenario.name, "probe": probe.name, "suspect": scenario.suspect,
-                        "model": name, "duration_ms": duration, "outcome": outcome,
+                        "model": name, "duration_ms": duration, "outcome": outcome, "provenance": provenance,
                         "checks_passed": passed, "stages": observed.metrics(),
                         "scripted_director_event_seen": bool(view.events) if probe.expect_director else None,
                     })

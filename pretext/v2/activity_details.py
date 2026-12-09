@@ -26,6 +26,7 @@ class Reason(str, Enum):
     UNAUTHORIZED_DISCLOSURE = "unauthorized_disclosure"
     CONTRADICTION = "contradiction"
     FALSE_ADMISSION = "false_admission"
+    OFF_TOPIC = "off_topic"
     UNCERTAIN = "uncertain"
     CANONICAL_ANSWER = "canonical_answer"
     INVALID_CASE = "invalid_case"

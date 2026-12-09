@@ -192,6 +192,9 @@ class PublicClaim(Model):
     superseded: bool
 
 
+InterviewProvenance = Literal["scripted", "generated_unverified", "verified", "deterministic_recovery"]
+
+
 class InterviewTurn(Model):
     sequence: int
     suspect_id: SuspectID
@@ -199,7 +202,7 @@ class InterviewTurn(Model):
     reply: str
     attitude: Attitude
     claim_ids: tuple[ID, ...]
-    provenance: Literal["scripted", "verified", "deterministic_recovery"] = "scripted"
+    provenance: InterviewProvenance = "scripted"
 
 
 class PublicEvent(Model):

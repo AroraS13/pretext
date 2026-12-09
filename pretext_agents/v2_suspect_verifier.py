@@ -30,8 +30,9 @@ Do not reject style, mood, hesitation, evasion, refusals, questions, or ordinary
 relationships that the sources allow.
 
 expressed_claim_ids lists the selected claim IDs the wording actually states in the character's own voice.
-answers_question is false if a selected claim does not answer the current question, and true otherwise. When it
-is false, reject. Rejection codes: unsupported_assertion, unauthorized_disclosure, contradiction,
+Each selected claim should answer the current question or, when marked confronted, explain the references that
+opened it. Set answers_question=false and reject if a selected claim does neither.
+Rejection codes: unsupported_assertion, unauthorized_disclosure, contradiction,
 false_admission, uncertain. Approve with rejection=null only when expressed_claim_ids equals the selected IDs.
 Do not include reasoning or any text from the review in the result."""
 
@@ -42,9 +43,10 @@ async def check_wording_verdict(
 ) -> GuardrailFunctionOutput:
     claimed = verdict.expressed_claim_ids
     selected = {line.id for line in context.context.selected_claims}
-    valid = len(set(claimed)) == len(claimed) and set(claimed) <= selected
-    if verdict.rejection is None:
-        valid = valid and set(claimed) == selected
+    expressed = set(claimed)
+    valid = expressed <= selected
+    if verdict.rejection is None and verdict.answers_question:
+        valid = expressed == selected
     if not valid:
         diagnose("verifier_guardrail", rejection=verdict.rejection, expressed=claimed, selected=sorted(selected))
     return GuardrailFunctionOutput(output_info=None, tripwire_triggered=not valid)

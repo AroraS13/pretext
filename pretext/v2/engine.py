@@ -10,12 +10,12 @@ from pretext.v2.interview_budget import CharacterBudget
 from pretext.v2.interview_diagnostics import diagnose
 from pretext.v2.contracts import (
     AccusationRequest, Casebook, CaseDefinition, ClaimLine, DialogueSegment, DirectorContext, DirectorDecision,
-    DirectorOption, EventResponseRequest, GameView, HintResponse, InterrogateRequest, InterviewTurn,
+    DirectorOption, EventResponseRequest, GameView, HintResponse, InterrogateRequest, InterviewProvenance, InterviewTurn,
     Progress, PublicClaim, PublicEvent, PublicEvidence, PublicObject, PublicResult, SuspectContext,
     SuspectDecision, Theory, UnlockRequest, WordingRejection, WordingReview, WordingVerdict, WordingVerifier,
 )
 from pretext.v2.dialogue import (
-    conversational_facts, dialogue_phrases, is_deflection, repeats_profile_text, scripted_facts, suggested_source,
+    confrontation_source, conversational_facts, dialogue_phrases, repeats_profile_text, scripted_facts, suggested_source,
 )
 from pretext.v2.filing import (
     FilingCitations, FilingReferences, FilingRequest, FilingResult, FilingReview, FilingSupport, FilingView,
@@ -242,55 +242,57 @@ class GameSession:
         self, request: InterrogateRequest, decision: SuspectDecision, revision: int,
         verifier: WordingVerifier | None = None,
     ) -> tuple[InterviewTurn, bool]:
-        """Review exact wording outside the lock, then commit only if the snapshot is still current."""
+        """Authorize each reply and review selected testimony outside the lock before committing it."""
         decision = SuspectDecision.model_validate(decision)
         diagnose("proposal", question=request.question,
                  presented=[*request.presented_evidence_ids, *request.presented_claim_ids],
                  segments=[f"{s.kind}:{s.id}" for s in decision.segments], wording=decision.wording)
-        if decision.wording is not None:
+        if decision.wording is None:
+            return self._commit_interview(request, decision, revision)
+        with self.lock:
+            context, claim_ids, _ = self._check_interview(request, decision, revision)
+            if repeats_profile_text(context, decision.wording):
+                raise ReplyRejected("selection")
+            confrontation = confrontation_source(context)
+            if confrontation and confrontation.id not in claim_ids:
+                diagnose("confrontation_unanswered", claim=confrontation.id)
+                return self._recover_interview(request, revision, (confrontation,))
+            if not claim_ids:
+                return self._commit_interview(request, decision, revision, provenance="generated_unverified")
             if verifier is None:
                 raise ReplyRejected("verification_required")
-            with self.lock:
-                context, claim_ids, _ = self._check_interview(
-                    request, decision, revision,
-                )
-                if repeats_profile_text(context, decision.wording):
-                    raise ReplyRejected("selection")
-                fact_ids = {segment.id for segment in decision.segments if segment.kind == "fact"}
-                review = WordingReview(
-                    wording=decision.wording, character=context.character, acquaintances=context.acquaintances,
-                    relationships=context.relationships, question=context.question,
-                    prior_questions=tuple(turn.question for turn in context.history),
-                    prior_replies=tuple(turn.reply for turn in context.history),
-                    selected_claims=tuple(line for line in context.allowed_claims if line.id in claim_ids),
-                    own_claims=context.own_claims, presented_evidence=context.presented_evidence,
-                    presented_claims=context.presented_claims,
-                    background=context.background,
-                    selected_facts=tuple(fact for fact in context.conversation_facts if fact.id in fact_ids),
-                )
-            verdict = WordingVerdict.model_validate(await verifier(review))
-            diagnose("verdict", rejection=verdict.rejection, expressed=verdict.expressed_claim_ids,
-                     selected=claim_ids, answers_question=verdict.answers_question)
-            if claim_ids and not verdict.answers_question:
-                return self.recover_interview(request, revision)
-            if verdict.rejection is not None:
-                # The wording failed but the verifier found the authorized claim relevant: fall back to its text.
-                return self.recover_interview(request, revision, decision, relevant=True)
-            if sorted(verdict.expressed_claim_ids) != sorted(claim_ids):
-                raise ReplyRejected("claim_mismatch")
-            if context.suggested_source and is_deflection(context, decision):
-                return self._recover_interview(
-                    request, revision, (context.suggested_source,),
-                )
-        return self._commit_interview(
-            request, decision, revision, verified_wording=decision.wording,
-        )
+            fact_ids = {segment.id for segment in decision.segments if segment.kind == "fact"}
+            review = WordingReview(
+                wording=decision.wording, character=context.character, acquaintances=context.acquaintances,
+                relationships=context.relationships, question=context.question,
+                prior_questions=tuple(turn.question for turn in context.history),
+                prior_replies=tuple(turn.reply for turn in context.history),
+                selected_claims=tuple(line for line in context.allowed_claims if line.id in claim_ids),
+                own_claims=context.own_claims, presented_evidence=context.presented_evidence,
+                presented_claims=context.presented_claims,
+                background=context.background,
+                selected_facts=tuple(fact for fact in context.conversation_facts if fact.id in fact_ids),
+            )
+        verdict = WordingVerdict.model_validate(await verifier(review))
+        diagnose("verdict", rejection=verdict.rejection, expressed=verdict.expressed_claim_ids,
+                 selected=claim_ids, answers_question=verdict.answers_question)
+        expressed, selected = set(verdict.expressed_claim_ids), set(claim_ids)
+        if not expressed <= selected:
+            raise ReplyRejected("claim_mismatch")
+        if not verdict.answers_question:
+            return self.recover_interview(request, revision, off_topic=True)
+        if verdict.rejection is not None:
+            # The verifier found the authorized claim relevant, so use its authored text.
+            return self.recover_interview(request, revision, decision, relevant=True)
+        if expressed != selected:
+            raise ReplyRejected("claim_mismatch")
+        return self._commit_interview(request, decision, revision, provenance="verified")
 
     def recover_interview(
         self, request: InterrogateRequest, revision: int, proposed: SuspectDecision | None = None, *,
-        relevant: bool = False,
+        relevant: bool = False, off_topic: bool = False,
     ) -> tuple[InterviewTurn, bool]:
-        """Recover from the question and current gates, or from testimony the suspect proposed.
+        """Recover from the presented references, the question or eligible proposed testimony.
 
         Proposed claims are spoken from their authored text, never the unverified wording. Without a
         verifier's relevance finding, only a claim opened by this turn's references or already recorded is used.
@@ -300,6 +302,8 @@ class GameSession:
             if revision != self.revision:
                 raise GameError("The case changed during this interview. Please try again.")
             _, context = self.suspect_context(request)
+            if confrontation := confrontation_source(context):
+                return self._recover_interview(request, revision, (confrontation,))
             segments = ()
             if proposed is not None:
                 usable = {line.id for line in context.allowed_claims
@@ -310,8 +314,9 @@ class GameSession:
                         self._check_interview(request, SuspectDecision(segments=segments), revision)
                     except ReplyRejected:
                         segments = ()
-            if not segments and context.suggested_source:
-                segments = (context.suggested_source,)
+            suggestion = context.suggested_source
+            if not segments and suggestion and (not off_topic or suggestion.kind != "claim"):
+                segments = (suggestion,)
             if not segments:
                 phrase = "clarify" if context.presented_evidence or context.presented_claims else "deflect"
                 segments = (DialogueSegment(kind="phrase", id=phrase),)
@@ -321,7 +326,7 @@ class GameSession:
                            segments: tuple[DialogueSegment, ...]) -> tuple[InterviewTurn, bool]:
         decision = SuspectDecision(segments=segments,
                                    attitude="guarded" if segments[0].kind == "phrase" else "neutral")
-        return self._commit_interview(request, decision, revision, recovery=True)
+        return self._commit_interview(request, decision, revision, provenance="deterministic_recovery")
 
     def _check_interview(
         self, request: InterrogateRequest, decision: SuspectDecision, revision: int,
@@ -340,7 +345,7 @@ class GameSession:
 
     def _commit_interview(
         self, request: InterrogateRequest, decision: SuspectDecision, revision: int, *,
-        verified_wording: str | None = None, recovery: bool = False,
+        provenance: InterviewProvenance = "scripted",
     ) -> tuple[InterviewTurn, bool]:
         with self.lock:
             context, claim_ids, superseded = self._check_interview(
@@ -348,7 +353,7 @@ class GameSession:
             )
             profile = self.profiles[request.suspect_id]
             claims = indexed(profile.claims)
-            reply = verified_wording
+            reply = decision.wording
             if reply is None:
                 lines = {"claim": claims, "phrase": indexed(context.phrases), "fact": indexed(context.scripted_facts)}
                 if any(segment.id not in lines[segment.kind] for segment in decision.segments):
@@ -357,9 +362,7 @@ class GameSession:
             new_claim = not set(claim_ids) <= self.recorded.keys()
             self.interviews += 1
             turn = InterviewTurn(sequence=self.interviews, suspect_id=request.suspect_id, question=request.question,
-                                 reply=reply, attitude=decision.attitude, claim_ids=claim_ids,
-                                 provenance="deterministic_recovery" if recovery else
-                                 ("verified" if verified_wording is not None else "scripted"))
+                                 reply=reply, attitude=decision.attitude, claim_ids=claim_ids, provenance=provenance)
             for id in claim_ids:
                 if id not in self.recorded:
                     self.recorded[id] = PublicClaim(id=id, suspect_id=request.suspect_id,

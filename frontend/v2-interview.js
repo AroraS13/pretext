@@ -9,6 +9,10 @@ const attitudes = {
   defensive: "Defensive",
   cooperative: "Cooperative",
 };
+const replyLabels = {
+  deterministic_recovery: "Scripted recovery",
+  generated_unverified: "Unverified dialogue",
+};
 const eventStatuses = {
   pending: "Awaiting response",
   deferred: "Set aside",
@@ -270,8 +274,7 @@ function renderEvents(view, state, name, items, run, updates) {
 
 function renderTurn(turn, marks) {
   const row = styled("li", "vi-turn");
-  const label = turn.provenance === "deterministic_recovery" ? "Scripted recovery" :
-    attitudes[turn.attitude] ?? attitudes.neutral;
+  const label = replyLabels[turn.provenance] ?? attitudes[turn.attitude] ?? attitudes.neutral;
   row.append(styled("p", "vi-label", "You"), styled("p", "vi-questioned", turn.question),
     styled("p", "vi-label", label), styled("p", "vi-spoken", turn.reply));
   if (turn.claim_ids.length) {
@@ -299,8 +302,9 @@ function renderEncounter(person, history, claims, mode) {
   if (latest) {
     dialogue.append(styled("span", "vi-attitude", attitudes[mood]), styled("p", "vi-questioned", latest.question),
       styled("blockquote", "vi-reply", latest.reply));
-    if (latest.provenance === "deterministic_recovery") {
-      dialogue.append(styled("small", "vi-mode", "Scripted recovery"));
+    const label = replyLabels[latest.provenance];
+    if (label) {
+      dialogue.append(styled("small", "vi-mode", label));
     }
     if (latest.claim_ids.some(id => claims.get(id)?.superseded)) {
       dialogue.append(styled("p", "vi-muted", "This exchange includes a statement later retracted."));

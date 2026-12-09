@@ -57,7 +57,7 @@ def test_empty_reply_and_embedded_model_approval_are_invalid():
         InterviewFailure.model_validate({"code": "unavailable", "raw_response": "Private text"})
 
 
-def test_verified_conversation_uses_scoped_profile_and_memory_without_filing_claims():
+def test_conversation_uses_scoped_profile_and_memory_without_verification_or_claims():
     session = SessionStore().create()
     initial = session.view()
     exchanges = (
@@ -72,19 +72,13 @@ def test_verified_conversation_uses_scoped_profile_and_memory_without_filing_cla
         assert context.character.role == "Butler"
         assert {person.id for person in context.acquaintances} == {"collector", "curator"}
         assert "Ida Lark" not in context.model_dump_json()
+        assert [turn.reply for turn in context.history] == [past[1] for past in exchanges[:i]]
 
-        async def verify(candidate):
-            assert candidate.wording == wording
-            assert candidate.character == context.character
-            assert candidate.relationships == context.relationships
-            assert candidate.prior_questions == tuple(past[0] for past in exchanges[:i])
-            assert candidate.selected_claims == candidate.own_claims == ()
-            assert "butler_passage" not in candidate.model_dump_json()
-            assert "ledger" not in candidate.model_dump_json()
-            assert candidate.prior_replies == tuple(past[1] for past in exchanges[:i])
-            return WordingVerdict(rejection=None, expressed_claim_ids=())
+        async def verify(_):
+            pytest.fail("Conversation needs no wording review")
 
         turn, recorded = review(session, inquiry, proposed(wording), verify)
+        assert turn.provenance == "generated_unverified"
         assert turn.reply == wording and turn.claim_ids == () and not recorded
 
     end = session.view()
@@ -154,8 +148,6 @@ def test_preflight_rejects_unpresented_or_foreign_claims_before_calling_verifier
 def test_rejected_wording_for_an_irrelevant_claim_records_nothing(wording, code):
     session = SessionStore().create()
     record_opening(session)
-    session.move("study")
-    session.inspect("prop_call_slip")
     before = session.view()
     revision = session.revision
 
@@ -163,8 +155,8 @@ def test_rejected_wording_for_an_irrelevant_claim_records_nothing(wording, code)
         assert candidate.wording == wording
         return WordingVerdict(rejection=code, expressed_claim_ids=(), answers_question=False)
 
-    inquiry = request("collector", "Who is named on the telephone slip?", "call_slip")
-    turn, recorded = review(session, inquiry, proposed(wording, "collector_call"), reject)
+    inquiry = request("collector", "How do you know the curator?")
+    turn, recorded = review(session, inquiry, proposed(wording, "collector_alibi"), reject)
     assert turn.provenance == "deterministic_recovery" and turn.reply != wording
     assert not recorded and turn.claim_ids == () and session.view().claims == before.claims
     assert session.revision == revision + 1
@@ -212,8 +204,10 @@ def test_unanswered_verifier_falls_back_only_for_claims_the_references_opened():
     assert not recorded and turn.claim_ids == ()
 
 
-@pytest.mark.parametrize("expressed", [(), ("collector_alibi",), ("collector_call", "collector_call")])
-def test_missing_or_extra_verifier_claims_cannot_advance_a_gate(expressed):
+@pytest.mark.parametrize(("expressed", "rejection"), [
+    ((), None), (("collector_alibi",), None), (("collector_call", "invented"), "uncertain"),
+])
+def test_missing_or_extra_verifier_claims_cannot_advance_a_gate(expressed, rejection):
     session = SessionStore().create()
     session.move("study")
     session.inspect("prop_call_slip")
@@ -222,7 +216,7 @@ def test_missing_or_extra_verifier_claims_cannot_advance_a_gate(expressed):
 
     async def approve(candidate):
         assert candidate.wording == "The telephone slip appears to be genuine."
-        return WordingVerdict(rejection=None, expressed_claim_ids=expressed)
+        return WordingVerdict(rejection=rejection, expressed_claim_ids=expressed)
 
     with pytest.raises(ReplyRejected) as failure:
         review(session, inquiry, proposed("The telephone slip appears to be genuine.", "collector_call"), approve)
@@ -275,15 +269,15 @@ def create_session(client):
 
 def test_http_wording_requires_external_verifier_and_failure_is_retryable(caplog):
     async def suspect(_):
-        return proposed("I’m the butler here.")
+        return proposed("I stayed by the aisle in the gallery.", "collector_alibi")
 
     client = client_for(suspect=suspect)
     base = create_session(client)
-    body = {"suspect_id": "butler", "question": "Who are you?"}
+    body = {"suspect_id": "collector", "question": "Where were you?"}
     for _ in range(2):
         response = client.post(base + "/interrogate", json=body)
         assert response.status_code == 502 and "try again" in response.text
-        assert "I’m the butler here." not in response.text + caplog.text
+        assert "I stayed by the aisle" not in response.text + caplog.text
     assert client.get(base).json()["history"] == []
     assert "stage=validation code=verification_required" in caplog.text
 
@@ -293,7 +287,7 @@ def test_http_verifier_uses_retry_after_failure_and_logs_only_safe_metadata(capl
     private = "private prompt / secret tool args / provider response"
 
     async def suspect(_):
-        return proposed("My name is Martin Fenn. I look after the manor.")
+        return proposed("I stayed by the aisle in the gallery.", "collector_alibi")
 
     async def verify(candidate):
         nonlocal calls
@@ -302,25 +296,25 @@ def test_http_verifier_uses_retry_after_failure_and_logs_only_safe_metadata(capl
             raise InterviewRuntimeError(InterviewFailure(
                 code="guardrail_rejected", usage=InterviewUsage(requests=1, input_tokens=231, output_tokens=26),
             )) from RuntimeError(private)
-        assert candidate.selected_claims == ()
-        return WordingVerdict(rejection=None, expressed_claim_ids=())
+        assert [line.id for line in candidate.selected_claims] == ["collector_alibi"]
+        return WordingVerdict(rejection=None, expressed_claim_ids=("collector_alibi",))
 
     client = client_for(suspect=suspect, wording_verifier=verify)
     base = create_session(client)
-    body = {"suspect_id": "butler", "question": "Could you introduce yourself? " + private}
+    body = {"suspect_id": "collector", "question": "Where were you? " + private}
     bad = client.post(base + "/interrogate", json=body)
     assert bad.status_code == 502 and client.get(base).json()["history"] == []
     assert "stage=verifier code=guardrail_rejected elapsed_ms=" in caplog.text
     assert "'input_tokens': 231" in caplog.text
     assert private not in bad.text + caplog.text
     success = client.post(base + "/interrogate", json=body)
-    assert success.status_code == 200 and success.json()["turn"]["reply"].startswith("My name")
-    assert success.json()["view"]["claims"] == []
+    assert success.status_code == 200 and success.json()["turn"]["reply"].startswith("I stayed")
+    assert success.json()["turn"]["claim_ids"] == ["collector_alibi"]
 
 
 def test_http_combined_timeout_in_verifier_discards_wording(caplog):
     async def suspect(_):
-        return proposed("I prepared this room.")
+        return proposed("I stayed by the aisle in the gallery.", "collector_alibi")
 
     async def verify(_):
         await asyncio.sleep(1)
@@ -329,7 +323,7 @@ def test_http_combined_timeout_in_verifier_discards_wording(caplog):
     client = client_for(suspect=suspect, wording_verifier=verify,
                         interview_deadlines=routes.InterviewDeadlines(overall=0.01))
     base = create_session(client)
-    response = client.post(base + "/interrogate", json={"suspect_id": "butler", "question": "Did you set up?"})
+    response = client.post(base + "/interrogate", json={"suspect_id": "collector", "question": "Where were you?"})
     assert response.status_code == 504
     assert "stage=verifier code=timeout" in caplog.text
     assert "timeout_boundary=route" in caplog.text
@@ -340,14 +334,14 @@ def test_malformed_verdict_is_rejected_without_logging_verifier_text(caplog):
     private = "private validator response"
 
     async def suspect(_):
-        return proposed("Martin Fenn, at your service.")
+        return proposed("I stayed by the aisle in the gallery.", "collector_alibi")
 
     async def verify(_):
         return {"rejection": private, "expressed_claim_ids": []}
 
     client = client_for(suspect=suspect, wording_verifier=verify)
     base = create_session(client)
-    response = client.post(base + "/interrogate", json={"suspect_id": "butler", "question": "Who are you?"})
+    response = client.post(base + "/interrogate", json={"suspect_id": "collector", "question": "Where were you?"})
     assert response.status_code == 502
     assert "stage=verifier code=invalid_output" in caplog.text
     assert private not in caplog.text + response.text
