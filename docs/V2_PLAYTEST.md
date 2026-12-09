@@ -79,9 +79,26 @@ The optional live comparison uses the same reference case and prompts for Flash-
 
 ## Release configuration
 
-Use `GOOGLE_CLOUD_PROJECT` for the authorized project and `ALIBI_VERTEX_LOCATION=global`. Start with both live flags at `0`. Enable `ALIBI_V2_LIVE_CHARACTERS=1` once the character probe meets its acceptance checks. Enable `ALIBI_V2_LIVE_GENERATION=1` after the generation probe and proof walk pass. Leave `ALIBI_V2_PREGENERATED_PATH` unset for fresh generation. The defaults use Gemini 3.5 Flash for the architect, writer, factual verifier and critic with MINIMAL, LOW, LOW and LOW thinking. The interview defaults remain 12, 8 and 22 seconds for suspect, verifier and overall.
+The accepted production release uses these Cloud Run environment variables.
 
-Cloud Run injects `PORT`. Use the existing one-worker entrypoint and one service instance for the in-memory sessions. A 180-second service request timeout leaves headroom above the 142-second generation route cap. Keep the course’s Columbia-only IAP configuration. [Cloud Run container contract](https://docs.cloud.google.com/run/docs/container-contract) · [Request timeout](https://docs.cloud.google.com/run/docs/configuring/request-timeout)
+| Variable | Release setting |
+| --- | --- |
+| `GOOGLE_CLOUD_PROJECT` | Authorized Vertex project ID |
+| `ALIBI_VERTEX_LOCATION` | `global` |
+| `ALIBI_V2_LIVE_CHARACTERS` | `1` |
+| `ALIBI_V2_LIVE_GENERATION` | `1` |
+| `ALIBI_V2_PREGENERATED_PATH` | Unset for fresh generation |
+
+Use the code defaults by leaving per-role model and thinking overrides, interview timeout overrides, and legacy overrides such as `ALIBI_MODEL`, `ALIBI_V2_VERIFIER_MODEL`, and `ALIBI_CRITIC_MODEL` unset. The architect uses Gemini 3.5 Flash with MINIMAL thinking. The writer, factual verifier, and critic use Flash with LOW thinking. The suspect and interview verifier use Flash with MINIMAL thinking, and the director uses Flash-Lite with MINIMAL thinking. The suspect, verifier, and overall interview deadlines are 12, 8, and 22 seconds. Generation uses the 135-second synchronous profile inside the 142-second route limit.
+
+### Merge and deploy
+
+1. Obtain the required GitHub review and owner authorization to merge and deploy. Check whether a Cloud Build or Developer Connect trigger watches `main`. A matching trigger can start a deployment as soon as the PR merges. Merge PR #68 into `main` once the deployment timing is authorized.
+2. In the authorized Cloud Run project and region, choose continuous deployment with Developer Connect, select `AroraS13/alibi` and branch `main`, and choose the root `Dockerfile` as the build configuration. Verify that Cloud Run, Cloud Build, Artifact Registry, Developer Connect, Vertex AI, and IAP APIs are available. Use an approved Cloud Run service account with `roles/aiplatform.user` or equivalent model invocation permission in the Vertex project. Cloud Run uses that service identity for ADC. [Continuous deployment](https://docs.cloud.google.com/run/docs/continuous-deployment) · [Vertex AI permissions](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/access-control)
+3. Configure the root image's one-worker entrypoint, an instance maximum of one, and a 180-second request timeout. Cloud Run injects `PORT`. Enable IAP and grant access to the approved Columbia grader group or accounts. For the initial service smoke test, use the release environment above with both live flags set to `0`. [Cloud Run container contract](https://docs.cloud.google.com/run/docs/container-contract) · [Request timeout](https://docs.cloud.google.com/run/docs/configuring/request-timeout) · [Cloud Run IAP](https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run)
+4. Confirm the ready revision was built from the merged commit. Verify that an unauthorized visitor is denied access and that an approved Columbia account can reach `/healthz` and complete the three grader walkthroughs. Apply the production live flags when authorized and check the launcher modes. Obtain a separate model-call budget before performing live interviews or generation. Record the verified grader URL in the README and the course submission.
+
+### Bounded regression probes
 
 With owner approval, run these checks against the release commit using the existing Vertex identity. Stop after this batch and review the redacted report before authorizing additional calls.
 
@@ -94,13 +111,13 @@ With owner approval, run these checks against the release commit using the exist
      --verifier-model vertex_ai/gemini-3.5-flash
    ```
 
-2. Generate one fresh mystery with the synchronous 135-second profile. Cap the run at ten calls and 10,547,200 reserved tokens across the architect, writer, factual verifier and advisory critic. Require the generated result to pass compilation and factual verification, and record the critic’s outcome. Keep the artifact private and replay it with both live flags at `0` to solve both locks, explicitly obtain critical testimony, and file all three findings.
+2. Generate one fresh mystery with the synchronous 135-second profile. Cap the run at 13 calls and 13,711,360 reserved tokens across the architect, writer, factual verifier and advisory critic. Require the generated result to pass compilation and factual verification, and record the critic’s outcome. Keep the artifact private and replay it with both live flags at `0` to solve both locks, explicitly obtain critical testimony, and file all three findings.
 
    ```sh
    umask 077
    pretext_release_case="$(mktemp -d)/case.json"
    uv run --offline --frozen python -m evaluation.v2_generation_eval --live \
-     --samples 1 --max-calls 10 --max-tokens 10547200 --deadline 135 \
+     --samples 1 --max-calls 13 --max-tokens 13711360 --deadline 135 \
      --save-case "$pretext_release_case"
    ```
 
