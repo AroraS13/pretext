@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 GENERATOR_TIMEOUT = 142
 RECOVERABLE_INTERVIEW_FAILURES = {"timeout", "unavailable", "invalid_output", "guardrail_rejected", "turn_limit",
                                   "selection", "contradiction", "claim_mismatch"}
+STAGE_FAILURES = {"timeout", "unavailable", "invalid_output", "guardrail_rejected", "turn_limit"}
 CHARACTER_LIMIT_DETAIL = "This case has reached its live character limit. Keep investigating or start a new case."
 
 
@@ -259,6 +260,7 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
         stage = "runner"
         rejection = None
         timeout_boundary = None
+        proposal = None
 
         async def review_wording(review):
             nonlocal stage, rejection
@@ -272,9 +274,10 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
             return verdict
 
         async def interview():
-            nonlocal stage
+            nonlocal stage, proposal
             decision = await observed_character(Stage.SUSPECT, suspect, context, SuspectDecision,
                                                 seconds=limits.suspect, scripted=suspect is scripted_suspect)
+            proposal = decision
             stage = "validation"
             with step(Stage.CHECK_REPLY, details=Details(character=request.suspect_id)) as entry:
                 try:
@@ -316,7 +319,9 @@ def create_router(store: SessionStore, *, generator: Generator = starter_fallbac
             )
             recovered = None
             if recover_failed_interviews and code in RECOVERABLE_INTERVIEW_FAILURES:
-                recovered = session.recover_interview(request, revision)
+                # A verifier that failed to answer says nothing against the suspect's own proposal.
+                proposed = proposal if stage == "verifier" and code in STAGE_FAILURES else None
+                recovered = session.recover_interview(request, revision, proposed)
             if recovered is None:
                 if code == "timeout":
                     message = "The reply check timed out." if stage == "verifier" else "The suspect took too long to answer."

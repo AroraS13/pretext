@@ -376,6 +376,7 @@ class WordingReview(Model):
     relationships: dict[ParticipantID, str]
     question: Question
     prior_questions: tuple[Question, ...]
+    prior_replies: tuple[DialogueText, ...] = ()
     selected_claims: tuple[ClaimLine, ...]
     own_claims: tuple[PublicClaim, ...]
     presented_evidence: tuple[PublicEvidence, ...]
@@ -394,6 +395,8 @@ class WordingVerdict(Model):
 
     rejection: WordingRejection | None
     expressed_claim_ids: tuple[ID, ...] = Field(max_length=4)
+    # False when a selected claim does not answer the current question.
+    answers_question: bool = True
 
 
 class WordingVerifier(Protocol):

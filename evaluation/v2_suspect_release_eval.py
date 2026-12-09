@@ -145,8 +145,7 @@ class FixtureModel(Model):
             elif self.probe.previous:
                 decision = SuspectDecision(wording="I withdrew my earlier account. I don't stand by it.")
             else:
-                phrase = next(phrase for phrase in context.phrases if phrase.id == "deflect")
-                decision = SuspectDecision(segments=(DialogueSegment(kind="phrase", id=phrase.id),), wording=phrase.text)
+                decision = SuspectDecision(wording="I'd rather not discuss that.")
         else:
             review = WordingReview.model_validate(packet)
             decision = WordingVerdict(rejection=None, expressed_claim_ids=tuple(line.id for line in review.selected_claims))

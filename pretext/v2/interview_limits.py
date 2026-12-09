@@ -7,16 +7,16 @@ from pretext.config import getenv
 
 @dataclass(frozen=True)
 class InterviewDeadlines:
-    suspect: float = 12
-    verifier: float = 8
-    overall: float = 22
+    suspect: float = 18
+    verifier: float = 15
+    overall: float = 35
 
     @classmethod
     def from_env(cls):
         limits = cls(
-            suspect=float(getenv("PRETEXT_V2_SUSPECT_TIMEOUT", "12")),
-            verifier=float(getenv("PRETEXT_V2_VERIFIER_TIMEOUT", "8")),
-            overall=float(getenv("PRETEXT_V2_INTERVIEW_TIMEOUT", "22")),
+            suspect=float(getenv("PRETEXT_V2_SUSPECT_TIMEOUT", "18")),
+            verifier=float(getenv("PRETEXT_V2_VERIFIER_TIMEOUT", "15")),
+            overall=float(getenv("PRETEXT_V2_INTERVIEW_TIMEOUT", "35")),
         )
         if not (2 <= limits.suspect and 2 <= limits.verifier
                 and limits.suspect + limits.verifier + 2 <= limits.overall <= 60):

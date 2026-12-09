@@ -81,8 +81,7 @@ def test_verified_conversation_uses_scoped_profile_and_memory_without_filing_cla
             assert candidate.selected_claims == candidate.own_claims == ()
             assert "butler_passage" not in candidate.model_dump_json()
             assert "ledger" not in candidate.model_dump_json()
-            if i:
-                assert exchanges[0][1] not in candidate.model_dump_json()
+            assert candidate.prior_replies == tuple(past[1] for past in exchanges[:i])
             return WordingVerdict(rejection=None, expressed_claim_ids=())
 
         turn, recorded = review(session, inquiry, proposed(wording), verify)
@@ -152,7 +151,7 @@ def test_preflight_rejects_unpresented_or_foreign_claims_before_calling_verifier
     ("I'll admit it. I took the ruby.", "false_admission"),
     ("Words chosen to evade a clear interpretation.", "uncertain"),
 ])
-def test_semantic_rejections_discard_wording_and_recover_without_unrelated_claims(wording, code):
+def test_rejected_wording_for_an_irrelevant_claim_records_nothing(wording, code):
     session = SessionStore().create()
     record_opening(session)
     session.move("study")
@@ -162,13 +161,55 @@ def test_semantic_rejections_discard_wording_and_recover_without_unrelated_claim
 
     async def reject(candidate):
         assert candidate.wording == wording
-        return WordingVerdict(rejection=code, expressed_claim_ids=())
+        return WordingVerdict(rejection=code, expressed_claim_ids=(), answers_question=False)
 
     inquiry = request("collector", "Who is named on the telephone slip?", "call_slip")
     turn, recorded = review(session, inquiry, proposed(wording, "collector_call"), reject)
     assert turn.provenance == "deterministic_recovery" and turn.reply != wording
     assert not recorded and turn.claim_ids == () and session.view().claims == before.claims
     assert session.revision == revision + 1
+
+
+@pytest.mark.parametrize("wording,code", [
+    ("I work for the king as his locksmith.", "unsupported_assertion"),
+    ("I'll admit it. I took the ruby.", "false_admission"),
+    ("Words chosen to evade a clear interpretation.", "uncertain"),
+])
+def test_rejected_wording_for_a_relevant_authorized_claim_falls_back_to_its_canonical_text(wording, code):
+    session = SessionStore().create()
+    record_opening(session)
+    session.move("study")
+    session.inspect("prop_call_slip")
+
+    async def reject(candidate):
+        return WordingVerdict(rejection=code, expressed_claim_ids=(), answers_question=True)
+
+    inquiry = request("collector", "Who is named on the telephone slip?", "call_slip")
+    turn, recorded = review(session, inquiry, proposed(wording, "collector_call"), reject)
+    canonical = next(c.text for c in session.profiles["collector"].claims if c.id == "collector_call")
+    assert turn.provenance == "deterministic_recovery" and turn.reply == canonical != wording
+    assert recorded and turn.claim_ids == ("collector_call",)
+    assert [claim.text for claim in session.view().claims if claim.id == "collector_call"] == [canonical]
+
+
+def test_unanswered_verifier_falls_back_only_for_claims_the_references_opened():
+    session = SessionStore().create()
+    record_opening(session)
+    session.move("study")
+    session.inspect("prop_call_slip")
+
+    decision = proposed("I rang her from the study.", "collector_call")
+    inquiry = request("collector", "Why did you telephone her?", "call_slip")
+    revision, _ = session.suspect_context(inquiry)
+    turn, recorded = session.recover_interview(inquiry, revision, decision)
+    assert recorded and turn.claim_ids == ("collector_call",) and turn.provenance == "deterministic_recovery"
+
+    # Without the references, the suspect's selection alone is not a relevance finding.
+    other = SessionStore().create()
+    plain = request("collector", "Where were you?")
+    revision, _ = other.suspect_context(plain)
+    turn, recorded = other.recover_interview(plain, revision, proposed("I stayed put.", "collector_alibi"))
+    assert not recorded and turn.claim_ids == ()
 
 
 @pytest.mark.parametrize("expressed", [(), ("collector_alibi",), ("collector_call", "collector_call")])

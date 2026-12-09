@@ -7,12 +7,13 @@ from typing import Literal
 
 from pretext.v2.contracts import InterviewFailure, InterviewRuntimeError, InterviewUsage
 
-# Include the full Gemini input context ceiling per started request. Unknown or
-# canceled call usage retains the whole reservation. Known usage releases space.
-INPUT_RESERVATION = 1_048_576
+# Reserve a bounded input ceiling per started request. The largest interview packet the engine can build is
+# about 5K tokens (tests/test_v2_interview_budget.py), so this leaves wide headroom and fails closed if a
+# request is ever larger. Unknown or canceled call usage retains the whole reservation. Known usage releases space.
+INPUT_RESERVATION = 32_768
 SESSION_CALLS = 80
-SESSION_INPUT_TOKENS = 8 * INPUT_RESERVATION
-SESSION_OUTPUT_TOKENS = 32_768
+SESSION_INPUT_TOKENS = SESSION_CALLS * INPUT_RESERVATION
+SESSION_OUTPUT_TOKENS = 65_536
 SUSPECT_OUTPUT_TOKENS = 768
 VERIFIER_OUTPUT_TOKENS = 320
 

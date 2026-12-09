@@ -18,6 +18,7 @@ from pydantic import BaseModel, ValidationError
 
 from pretext.v2.contracts import InterviewFailure, InterviewRuntimeError, InterviewUsage
 from pretext.v2.interview_budget import active_budget
+from pretext.v2.interview_diagnostics import diagnose
 from pretext.v2.interview_limits import active_interview, active_stage_deadline
 from pretext_agents.model import MODEL_TIMEOUT_ERRORS, model_for
 from pretext_agents.provider_errors import provider_failure
@@ -40,6 +41,10 @@ def numeric_usage(usage) -> InterviewUsage:
     )
 
 
+# Normal calls finish in seconds, so a first attempt that stalls is abandoned to leave room for one retry.
+FIRST_ATTEMPT_SECONDS = {"suspect": 8, "verifier": 6}
+
+
 async def run_structured(
     stage: Stage,
     template: Agent[Context],
@@ -50,12 +55,42 @@ async def run_structured(
     timeout: float,
     max_output_tokens: int,
 ) -> Output:
+    """One bounded SDK turn, with at most one retry after a timeout inside the same stage deadline."""
+    first = FIRST_ATTEMPT_SECONDS.get(stage)
+    attempt = active_interview.get()
+    stage_limit = getattr(attempt.limits, stage) if attempt and stage != "director" else timeout
+    started = monotonic()
+    try:
+        return await _attempt(stage, template, context, output_type, model=model, timeout=timeout,
+                              max_output_tokens=max_output_tokens, timeout_cap=first)
+    except InterviewRuntimeError as error:
+        remaining = stage_limit - (monotonic() - started)
+        if first is None or error.failure.code != "timeout" or remaining <= 0:
+            raise
+        diagnose("retry", stage=stage, boundary=error.failure.timeout_boundary)
+        return await _attempt(stage, template, context, output_type, model=model, timeout=timeout,
+                              max_output_tokens=max_output_tokens, timeout_cap=remaining)
+
+
+async def _attempt(
+    stage: Stage,
+    template: Agent[Context],
+    context: Context,
+    output_type: type[Output],
+    *,
+    model: Model | None,
+    timeout: float,
+    max_output_tokens: int,
+    timeout_cap: float | None = None,
+) -> Output:
     started = monotonic()
     budget = active_budget.get()
     attempt = active_interview.get()
     attempt_id = attempt.id if attempt else "-"
     if attempt and stage != "director":
         timeout = getattr(attempt.limits, stage)
+    if timeout_cap is not None:
+        timeout = min(timeout, timeout_cap)
     deadline = started + timeout
     route_deadline = active_stage_deadline.get()
     if route_deadline is not None:

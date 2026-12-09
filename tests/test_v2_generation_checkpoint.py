@@ -822,8 +822,8 @@ def test_private_preview_live_characters_use_production_vertex_adapters(vertex_h
         reply = post("interrogate", {"suspect_id": person["id"], "question": "What brings you to The Lorn Estate?"})
         assert reply.status_code == 200 and reply.json()["turn"]["claim_ids"] == []
         suspect_packet, review_packet = map(packet, requests[-2:])
-        assert 0 < requests[-2].extensions["timeout"]["read"] <= 11
-        assert 0 < requests[-1].extensions["timeout"]["read"] <= 7
+        assert 0 < requests[-2].extensions["timeout"]["read"] <= 17
+        assert 0 < requests[-1].extensions["timeout"]["read"] <= 14
         assert len(suspect_packet["background"]) == 6
         assert f"I am the {person['role'].lower()} at The Lorn Estate." in review_packet["background"]
         assert suspect_packet["background"] == review_packet["background"]
@@ -897,7 +897,8 @@ def test_ledger_playtest_questions_use_facts_and_gated_canonical_testimony(verte
     base = f"/api/v2/sessions/{opening['session_id']}"
 
     def ask(who, question, wording, *, segment=None, rejection=None, evidence=()):
-        segments = [{"kind": segment[0], "id": segment[1]}] if segment else []
+        # The suspect never sees the authored phrases, so a phrase selection is just the wording.
+        segments = [{"kind": segment[0], "id": segment[1]}] if segment and segment[0] != "phrase" else []
         expressed = [segment[1]] if segment and segment[0] == "claim" and not rejection else []
         responses.extend(vertex_reply(json.dumps(value)) for value in (
             {"wording": wording, "segments": segments, "attitude": "neutral"},

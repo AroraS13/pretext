@@ -7,6 +7,7 @@ from typing import Literal
 from uuid import uuid4
 
 from pretext.v2.interview_budget import CharacterBudget
+from pretext.v2.interview_diagnostics import diagnose
 from pretext.v2.contracts import (
     AccusationRequest, Casebook, CaseDefinition, ClaimLine, DialogueSegment, DirectorContext, DirectorDecision,
     DirectorOption, EventResponseRequest, GameView, HintResponse, InterrogateRequest, InterviewTurn,
@@ -243,6 +244,9 @@ class GameSession:
     ) -> tuple[InterviewTurn, bool]:
         """Review exact wording outside the lock, then commit only if the snapshot is still current."""
         decision = SuspectDecision.model_validate(decision)
+        diagnose("proposal", question=request.question,
+                 presented=[*request.presented_evidence_ids, *request.presented_claim_ids],
+                 segments=[f"{s.kind}:{s.id}" for s in decision.segments], wording=decision.wording)
         if decision.wording is not None:
             if verifier is None:
                 raise ReplyRejected("verification_required")
@@ -257,6 +261,7 @@ class GameSession:
                     wording=decision.wording, character=context.character, acquaintances=context.acquaintances,
                     relationships=context.relationships, question=context.question,
                     prior_questions=tuple(turn.question for turn in context.history),
+                    prior_replies=tuple(turn.reply for turn in context.history),
                     selected_claims=tuple(line for line in context.allowed_claims if line.id in claim_ids),
                     own_claims=context.own_claims, presented_evidence=context.presented_evidence,
                     presented_claims=context.presented_claims,
@@ -264,35 +269,58 @@ class GameSession:
                     selected_facts=tuple(fact for fact in context.conversation_facts if fact.id in fact_ids),
                 )
             verdict = WordingVerdict.model_validate(await verifier(review))
-            if verdict.rejection is not None:
+            diagnose("verdict", rejection=verdict.rejection, expressed=verdict.expressed_claim_ids,
+                     selected=claim_ids, answers_question=verdict.answers_question)
+            if claim_ids and not verdict.answers_question:
                 return self.recover_interview(request, revision)
+            if verdict.rejection is not None:
+                # The wording failed but the verifier found the authorized claim relevant: fall back to its text.
+                return self.recover_interview(request, revision, decision, relevant=True)
             if sorted(verdict.expressed_claim_ids) != sorted(claim_ids):
                 raise ReplyRejected("claim_mismatch")
             if context.suggested_source and is_deflection(context, decision):
                 return self._recover_interview(
-                    request, revision, context.suggested_source,
+                    request, revision, (context.suggested_source,),
                 )
         return self._commit_interview(
             request, decision, revision, verified_wording=decision.wording,
         )
 
     def recover_interview(
-        self, request: InterrogateRequest, revision: int,
+        self, request: InterrogateRequest, revision: int, proposed: SuspectDecision | None = None, *,
+        relevant: bool = False,
     ) -> tuple[InterviewTurn, bool]:
-        """Recover from the player's question and current gates alone."""
+        """Recover from the question and current gates, or from testimony the suspect proposed.
+
+        Proposed claims are spoken from their authored text, never the unverified wording. Without a
+        verifier's relevance finding, only a claim opened by this turn's references or already recorded is used.
+        """
         with self.lock:
             self._open()
             if revision != self.revision:
                 raise GameError("The case changed during this interview. Please try again.")
             _, context = self.suspect_context(request)
-            source = context.suggested_source
-            if source is None:
+            segments = ()
+            if proposed is not None:
+                usable = {line.id for line in context.allowed_claims
+                          if relevant or line.confronted or line.id in self.recorded}
+                segments = tuple(s for s in proposed.segments if s.kind == "claim" and s.id in usable)
+                if segments:
+                    try:
+                        self._check_interview(request, SuspectDecision(segments=segments), revision)
+                    except ReplyRejected:
+                        segments = ()
+            if not segments and context.suggested_source:
+                segments = (context.suggested_source,)
+            if not segments:
                 phrase = "clarify" if context.presented_evidence or context.presented_claims else "deflect"
-                source = DialogueSegment(kind="phrase", id=phrase)
-            return self._recover_interview(request, revision, source)
+                segments = (DialogueSegment(kind="phrase", id=phrase),)
+            return self._recover_interview(request, revision, segments)
 
-    def _recover_interview(self, request: InterrogateRequest, revision: int, source: DialogueSegment) -> tuple[InterviewTurn, bool]:
-        decision = SuspectDecision(segments=(source,), attitude="guarded" if source.kind == "phrase" else "neutral")
+    def _recover_interview(self, request: InterrogateRequest, revision: int,
+                           segments: tuple[DialogueSegment, ...]) -> tuple[InterviewTurn, bool]:
+        decision = SuspectDecision(segments=segments,
+                                   attitude="guarded" if segments[0].kind == "phrase" else "neutral")
         return self._commit_interview(request, decision, revision, recovery=True)
 
     def _check_interview(
@@ -339,6 +367,7 @@ class GameSession:
             for old in superseded & self.recorded.keys():
                 self.recorded[old] = self.recorded[old].model_copy(update={"superseded": True})
             self.history[request.suspect_id].append(turn)
+            diagnose("reply", provenance=turn.provenance, claims=claim_ids, reply=reply)
             self._changed()
             return turn, new_claim
 

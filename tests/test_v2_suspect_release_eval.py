@@ -104,12 +104,13 @@ def test_unknown_usage_stays_reserved_when_transport_fails():
         {"first": FailedTransport(), "second": FailedTransport()}, release.FixtureModel(),
         "scripted_verifier", budget, live=False,
     ))
-    assert report["budget"]["calls_started"] == 1
-    assert report["budget"]["input_reserved_or_measured"] == INPUT_RESERVATION
-    assert report["budget"]["output_reserved_or_measured"] == release.SUSPECT_OUTPUT_TOKENS
+    # The stalled call and its single retry both keep their full reservation.
+    assert report["budget"]["calls_started"] == 2
+    assert report["budget"]["input_reserved_or_measured"] == 2 * INPUT_RESERVATION
+    assert report["budget"]["output_reserved_or_measured"] == 2 * release.SUSPECT_OUTPUT_TOKENS
     first = report["turns"][0]
     assert first["stages"]["suspect"]["failure"] == "timeout"
-    assert first["stages"]["suspect"]["calls"][0]["usage"] is None
+    assert [call["usage"] for call in first["stages"]["suspect"]["calls"]] == [None, None]
     assert not first["stages"]["verifier"]["calls"]
     assert report["models"]["first"]["reported_input_tokens"] is None
     assert "PRIVATE_TRANSPORT_BODY" not in json.dumps(report)

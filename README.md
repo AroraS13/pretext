@@ -58,9 +58,32 @@ uv run --offline --frozen python -m evaluation.v2_suspect_release_eval
 
 ### Offline and scripted results
 
-The release checkout passed **316 pytest tests** before the rename and **317** after adding a compatibility check for environment settings. The scripted generation evaluator passed **8/8** checks, the scripted suspect verifier passed **16/16**, and the scripted suspect release comparison passed **16/16** across two arms. Desktop and mobile Chromium walkthroughs passed against the local scripted routes and the SDK-mocked app. These checks exercise the game and SDK enforcement with preset responses.
+The final stabilization checkout passes **352 pytest tests**. The scripted generation evaluator passes **8/8** checks, the scripted suspect verifier **16/16**, and the scripted suspect release comparison **16/16**. The optional Playwright browser scripts were not run because Playwright is not installed here, and the frontend is unchanged. The release checkout earlier passed **316 pytest tests** before the rename and **317** after adding a compatibility check for environment settings. At that release the scripted evaluators passed with the same counts, and desktop and mobile Chromium walkthroughs passed against the local scripted routes and the SDK-mocked app. These checks exercise the game and SDK enforcement with preset responses.
 
 ### Live Vertex results
+
+#### Character interviews (final stabilization)
+
+These are three single eight-turn conversations with Edwin Saye in *The Queen's Fare*. They used Gemini 3.5 Flash with MINIMAL thinking on the global endpoint and a scripted director. Each ran once with its own request cap, and none was repeated or selected after the fact. The questions were identical: role, two questions about the replica before any evidence, an ordinary question after collecting the invoice, an invoice confrontation, a follow-up, a false-premise question about Beatrice, and a relationship question.
+
+| | Verified, no retry (cap 15) | Unverified, suspect retry (cap 12, **not shipped**) | **Final: verified, one bounded timeout retry (cap 20)** |
+| --- | ---: | ---: | ---: |
+| Model dialogue shown | 3/8 | 7/8 | **6/8, all verified** |
+| Scripted recoveries | 5/8 | 1/8 | **2/8** |
+| Timed-out requests | 4/14 | 3/10 | **1/17** |
+| Retries (rescued) | none | 2 (1) | **1 (1)** |
+| Latency per turn, median / max | about 15 s / 24.6 s | 3.7 s / 17.1 s | **3.9 s / 8.2 s** |
+| Material factual errors displayed | none, but rejected drafts implied denials | 3 (two false denials, one wrong location for the original necklace) | **0 material, 1 moderate** |
+| Testimony recorded | `curator_copy` | `curator_copy` | **`curator_copy`, turn 5 only** |
+
+In the final run the invoice confrontation (turn 5) was voiced and verified in 3.4 s and recorded the authored `curator_copy` claim. The follow-up recalled it without a new record. Nothing gated was disclosed before its gate. The 8 turns used 17 requests, about 22.4K input and 0.9K output tokens.
+
+**Limitations.**
+- **Sample size.** Each run is one eight-turn session with one suspect in one case. The three runs differ in code, prompts and time of day, so the comparison is directional and not statistical.
+- **Factual grounding is not guaranteed.** The wording verifier is itself an LLM and was inconsistent. In the final run it approved Edwin's turn 4 reply, "nor do my own records or findings contain any information regarding its creation", although Edwin ordered the copy. It rejected two milder withholding drafts on turns 2 and 3. Small embellishments also pass (for example, the copy "was meant to stay there"). Recorded testimony is always the authored claim and proof depends only on recorded claims, so solvability is unaffected, but displayed dialogue can still mislead a player.
+- **Scripted recoveries remain visible.** Turns 2 and 3 fell back to the same authored line, "Show me what you're working from." A suspect call that fails after its retry still falls back to the question-matched authored line or a generic deflection, and suspect timeouts are not rescued by the verifier.
+- **Provider variability.** Timeout rates of 29%, 30% and 6% across the runs show large swings on the global endpoint. Do not assume the final run's low rate. One bounded retry per stage (first attempts capped at 8 s and 6 s inside the 18 s and 15 s stage deadlines) rescued the one stall observed.
+- **Unverified dialogue was rejected.** It was faster and more fluent, but it displayed false denials, so the experiment was removed from the codebase.
 
 The bounded character comparison used eight provider calls and reported **12,249 input tokens** and **438 output tokens**. Production Gemini 3.5 Flash gave Edwin a first-person relationship reply and recorded his invoice testimony with verified provenance in **3.084 s** and **3.082 s** respectively. The Flash-Lite comparison arm gave one verified reply and one scripted recovery after a verifier guardrail rejection. The release scorer now accepts the eligible dossier fact that grounded the production Flash relationship reply.
 

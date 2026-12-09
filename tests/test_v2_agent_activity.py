@@ -254,7 +254,7 @@ def test_activity_labels_timeout_and_real_canonical_recovery():
     provider_body = "private Vertex timeout response"
     app = app_with(create_router(
         SessionStore(),
-        suspect=partial(run_suspect, model=OfflineModel(TimeoutError(provider_body))),
+        suspect=partial(run_suspect, model=OfflineModel(TimeoutError(provider_body), TimeoutError(provider_body))),
         wording_verifier=partial(verify_wording, model=OfflineModel()),
         recover_failed_interviews=True,
     ))
