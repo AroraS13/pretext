@@ -10,7 +10,7 @@ Start each task from a fresh page.
 
 ### 1. Unlock the cabinet recorder
 
-1. Choose **The Queen's Fare · authored investigation** and select **Start investigation** and select **Start Investigation**.
+1. Choose **The Queen's Fare · authored investigation** and select **Start investigation**.
 2. Select **Lantern cue sheet** and **Examine object**. In **Security Office**, select **Recorder legend** and **Examine object**.
 3. Select **Playback compartment**, enter `683`, and select **Try combination**, then **Examine object**.
 
@@ -38,10 +38,10 @@ Start each task from a fresh page.
 
 | Concept | Implementation |
 | --- | --- |
-| Structured output | [Mystery draft](alibi_agents/v2_generation_draft.py), [agent schemas](alibi/v2/contracts.py) |
-| Run context and state | [Suspect context](alibi_agents/v2_suspect.py), [game state](alibi/v2/engine.py) |
-| Guardrails | [Suspect output guardrail](alibi_agents/v2_suspect.py), [wording verifier](alibi_agents/v2_suspect_verifier.py) |
-| Generator and independent critic | [Generation pipeline](alibi_agents/v2_generation.py), [critic review](alibi_agents/v2_critic_review.py) |
+| Structured output | [Mystery draft](pretext_agents/v2_generation_draft.py), [agent schemas](pretext/v2/contracts.py) |
+| Run context and state | [Suspect context](pretext_agents/v2_suspect.py), [game state](pretext/v2/engine.py) |
+| Guardrails | [Suspect output guardrail](pretext_agents/v2_suspect.py), [wording verifier](pretext_agents/v2_suspect_verifier.py) |
+| Generator and independent critic | [Generation pipeline](pretext_agents/v2_generation.py), [critic review](pretext_agents/v2_critic_review.py) |
 | Offline evaluation | [Generation evaluation](evaluation/v2_generation_eval.py), [suspect evaluation](evaluation/v2_suspect_offline.py) |
 
 
